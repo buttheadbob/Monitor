@@ -1,9 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Microsoft.Extensions.Logging;
 using PreviewHost;
 using SenX.Monitor.Api;
 using SenX.Monitor.Services;
@@ -24,7 +24,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        MonitorLogSink.Write = (text, exception) => System.Diagnostics.Debug.WriteLine(text + " " + exception);
+        MonitorLogSink.Write = (level, source, text, exception) => System.Diagnostics.Debug.WriteLine(level + " " + MonitorLogSink.Line(source, text) + " " + exception);
 
         using var servers = new SimulatedServers();
         using var services = new MonitorServices(servers, Path.Combine(Path.GetTempPath(), "monitor-torch-preview"));
@@ -33,13 +33,15 @@ internal static class Program
 
         if (args.Length == 2 && args[0] == "--board")
         {
-            File.WriteAllText(args[1], services.BoardAddress());
-            Thread.Sleep(Timeout.Infinite);
+            StateFiles.Write(args[1], services.BoardAddress());
+
+            // Serves until whoever started it ends the process.
+            Dispatcher.Run();
         }
 
         if (args.Length == 2 && args[0] == "--image")
         {
-            SaveImages(services, args[1]);
+            RunOnDispatcher(() => SaveImagesAsync(services, args[1]));
             return;
         }
 
@@ -95,29 +97,31 @@ internal static class Program
             var content = (tabs.Items[i] as TabItem)?.Content as DependencyObject;
             int grids = Count<DataGrid>(content);
             int bars = Count<ProgressBar>(content);
-            List<string> threadWords = Texts(content).Where(text => text is "Main" or "Worker" or "Mixed" || text.StartsWith("Main, waits", StringComparison.Ordinal)).Distinct().ToList();
+            List<string> threadWords = Texts(content).Where(text => text is "Main" or "Worker" or "Mixed" || text.StartsWith("Main, waits", StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
 
-            report.Add(header + ": tables " + grids + ", thread bars " + bars + ", thread words [" + string.Join(", ", threadWords) + "], binding errors " + (errors.Lines.Count - before));
+            report.Add(header + ": tables " + grids.ToString(CultureInfo.InvariantCulture) + ", thread bars " + bars.ToString(CultureInfo.InvariantCulture) + ", thread words [" + string.Join(", ", threadWords) + "], binding errors " + (errors.Lines.Count - before).ToString(CultureInfo.InvariantCulture));
         }
 
         report.Add(string.Empty);
-        report.Add("Binding errors: " + errors.Lines.Count);
+        report.Add("Binding errors: " + errors.Lines.Count.ToString(CultureInfo.InvariantCulture));
         report.AddRange(errors.Lines);
         File.WriteAllLines(file, report);
         view.Stop();
     }
 
+    // Runs this thread's dispatcher for a while, so pages update and their awaits come back, as they would on screen.
     private static void Pump(TimeSpan time)
     {
-        DateTime until = DateTime.UtcNow + time;
-
-        while (DateTime.UtcNow < until)
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = time };
+        timer.Tick += (_, _) =>
         {
-            var frame = new DispatcherFrame();
-            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
-            Dispatcher.PushFrame(frame);
-            Thread.Sleep(20);
-        }
+            timer.Stop();
+            frame.Continue = false;
+        };
+
+        timer.Start();
+        Dispatcher.PushFrame(frame);
     }
 
     private static int Count<T>(DependencyObject? root) where T : DependencyObject => Walk(root).OfType<T>().Count();
@@ -154,22 +158,46 @@ internal static class Program
         }
     }
 
-    private static void SaveImages(MonitorServices services, string folder)
+    // Runs async work on this thread's dispatcher until it ends, so its awaits come back here, and passes on what it threw.
+    private static void RunOnDispatcher(Func<Task> work)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var frame = new DispatcherFrame();
+        Task done = WatchAsync(work, frame);
+        Dispatcher.PushFrame(frame);
+
+        if (done.Exception is { } failure)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure.InnerException ?? failure).Throw();
+    }
+
+    private static async Task WatchAsync(Func<Task> work, DispatcherFrame frame)
+    {
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            frame.Continue = false;
+        }
+    }
+
+    private static async Task SaveImagesAsync(MonitorServices services, string folder)
     {
         const int WaitSeconds = 45;
         MonitorTools tools = services.Api.ToolsFor(services.Servers.Connected()[0].HistoryId);
 
-        Thread.Sleep(TimeSpan.FromSeconds(WaitSeconds));
+        Pump(TimeSpan.FromSeconds(WaitSeconds));
 
         foreach (MonitorChart chart in new[] { MonitorChart.FrameParts, MonitorChart.SimSpeed, MonitorChart.Traffic })
         {
             DateTime to = DateTime.UtcNow;
-            byte[]? image = tools.ChartImageAsync(chart, to.AddMinutes(-5d), to, 800, 400, CancellationToken.None).GetAwaiter().GetResult();
+            byte[]? image = await tools.ChartImageAsync(chart, to.AddMinutes(-5d), to, 800, 400, CancellationToken.None);
 
-            File.WriteAllText(Path.Combine(folder, chart + ".txt"), image == null ? "null" : image.Length + " bytes");
+            StateFiles.Write(Path.Combine(folder, chart + ".txt"), image == null ? "null" : image.Length.ToString(CultureInfo.InvariantCulture) + " bytes");
 
             if (image != null)
-                File.WriteAllBytes(Path.Combine(folder, chart + ".png"), image);
+                StateFiles.Write(Path.Combine(folder, chart + ".png"), image);
         }
     }
 }

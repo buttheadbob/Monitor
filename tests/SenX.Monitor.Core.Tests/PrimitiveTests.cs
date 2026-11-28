@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class PrimitiveTests
+public class PrimitiveTests
 {
     public PrimitiveTests() => TestSetup.Reset();
 
@@ -40,13 +42,12 @@ public unsafe class PrimitiveTests
     }
 
     [Fact]
-    public void Native_memory_is_aligned_and_zeroed()
+    public void A_new_table_is_empty()
     {
-        byte* memory = Native.AllocateZeroed(1000);
+        OpenTable<KeySlot> table = new OpenTable<KeySlot>(1024);
 
-        Assert.Equal(0L, (long)memory % Native.CacheLine);
-        for (int i = 0; i < 1000; i++)
-            Assert.Equal(0, memory[i]);
+        for (int i = 0; i < table.Capacity; i++)
+            Assert.Equal(0L, table.At(i).Key);
     }
 
     [Theory]
@@ -56,18 +57,18 @@ public unsafe class PrimitiveTests
     [InlineData(8)]
     [InlineData(9)]
     [InlineData(1023)]
-    public void Native_clear_covers_exactly_the_requested_bytes(int bytes)
+    public void Clearing_slots_covers_exactly_the_requested_slots(int count)
     {
-        byte* memory = Native.AllocateZeroed(bytes + 16);
-        for (int i = 0; i < bytes + 16; i++)
-            memory[i] = 0xAB;
+        OpenTable<KeySlot> table = new OpenTable<KeySlot>(2048);
+        for (int i = 0; i < count + 16; i++)
+            table.At(i).Samples = 0xAB;
 
-        Native.Clear(memory, bytes);
+        table.ClearSlots(0, count);
 
-        for (int i = 0; i < bytes; i++)
-            Assert.Equal(0, memory[i]);
-        for (int i = bytes; i < bytes + 16; i++)
-            Assert.Equal(0xAB, memory[i]);
+        for (int i = 0; i < count; i++)
+            Assert.Equal(0U, table.At(i).Samples);
+        for (int i = count; i < count + 16; i++)
+            Assert.Equal(0xABU, table.At(i).Samples);
     }
 
     [Fact]
@@ -91,23 +92,55 @@ public unsafe class PrimitiveTests
     [Fact]
     public void Slot_layouts_match_the_design()
     {
-        Assert.Equal(96, sizeof(EntitySlot));
-        Assert.Equal(32, sizeof(KeySlot));
-        Assert.Equal(32, sizeof(SlowEntry));
+        Assert.Equal(96, Marshal.SizeOf<EntitySlot>());
+        Assert.Equal(40, Marshal.SizeOf<KeySlot>());
+        Assert.Equal(32, Marshal.SizeOf<SlowEntry>());
+        Assert.Equal(EntitySlot.Size, Marshal.SizeOf<EntitySlot>());
+        Assert.Equal(KeySlot.Size, Marshal.SizeOf<KeySlot>());
+        Assert.Equal(SlowEntry.Size, Marshal.SizeOf<SlowEntry>());
 
-        // OpenTable reads the key at offset zero.
-        EntitySlot entity = default;
-        Assert.Equal(0L, (byte*)&entity.Id - (byte*)&entity);
+        // The key stays first, and the phases keep the place the fixed buffer had.
+        Assert.Equal(0, (int)Marshal.OffsetOf<EntitySlot>(nameof(EntitySlot.Id)));
+        Assert.Equal(0, (int)Marshal.OffsetOf<KeySlot>(nameof(KeySlot.Key)));
+        Assert.Equal(40, (int)Marshal.OffsetOf<EntitySlot>(nameof(EntitySlot.PhaseTicks)));
+        Assert.Equal(Phase.Count * sizeof(long), Marshal.SizeOf<PhaseColumns>());
+    }
 
-        KeySlot key = default;
-        Assert.Equal(0L, (byte*)&key.Key - (byte*)&key);
+    [Fact]
+    public void Each_phase_has_its_own_column()
+    {
+        var phases = default(PhaseColumns);
+
+        for (int phase = 0; phase < Phase.Count; phase++)
+            phases.Add(phase, phase + 1L);
+
+        for (int phase = 0; phase < Phase.Count; phase++)
+            Assert.Equal(phase + 1L, phases[phase]);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => phases[Phase.Count]);
+    }
+
+    [Fact]
+    public void Each_scope_has_its_own_column()
+    {
+        var scopes = default(ScopeColumns);
+
+        for (int scope = 0; scope < Scope.Count; scope++)
+            scopes[scope] = (uint)(scope * 3 + 1);
+
+        for (int scope = 0; scope < Scope.Count; scope++)
+            Assert.Equal((uint)(scope * 3 + 1), scopes[scope]);
+
+        Assert.Equal(Scope.Count, ScopeColumns.Count);
+        Assert.Equal(Scope.Count * sizeof(uint), Marshal.SizeOf<ScopeColumns>());
+        Assert.Throws<ArgumentOutOfRangeException>(() => scopes[Scope.Count]);
     }
 
     [Fact]
     public void Default_layout_fits_the_memory_budget()
     {
-        // 32 workers is a 16 core server. Merge space still has to fit under the 96 MB budget.
+        // 32 workers is a 16 core server. Merge space still has to fit under the 96 MB budget. The Who allocates table is made apart from this layout and adds about 7 MB.
         long bytes = DetailLayout.Default(32).TotalBytes;
-        Assert.True(bytes < 96L * 1024 * 1024, $"Layout needs {bytes / (1024 * 1024)} MB.");
+        Assert.True(bytes < 96L * 1024 * 1024, $"Layout needs {(bytes / (1024 * 1024)).ToString(CultureInfo.InvariantCulture)} MB.");
     }
 }

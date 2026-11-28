@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 
 namespace SenX.Monitor.Core;
@@ -31,7 +32,7 @@ public static class Sampler
         ulong hash = ((ulong)id ^ s_frameSalt ^ ((ulong)scope * ScopeMultiplier)) * HashMultiplier;
 
         // Two shifts because C# masks the count: a single shift by 64 would be a shift by 0.
-        return ((hash >> 1) >> (63 - shift)) == 0UL;
+        return (hash >> 1 >> (63 - shift)) == 0UL;
     }
 
     /// <summary>Advances the salt. Call once per frame from the game thread (splitmix64).</summary>

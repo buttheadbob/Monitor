@@ -7,7 +7,16 @@
     <AssemblyName>SenX.Monitor.Contracts</AssemblyName>
     <RootNamespace>SenX.Monitor.Contracts</RootNamespace>
     <ImplicitUsings>disable</ImplicitUsings>
+
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SenX.Monitor.Api\SenX.Monitor.Api.csproj" />

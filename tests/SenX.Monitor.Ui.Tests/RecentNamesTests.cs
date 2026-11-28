@@ -1,3 +1,4 @@
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using Xunit;
 
@@ -54,7 +55,7 @@ public sealed class RecentNamesTests
         var names = new RecentNames(3);
 
         for (long key = 1L; key <= 100L; key++)
-            names.Note(key, key.ToString());
+            names.Note(key, key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Null(names.Find(97L));
         Assert.Equal("98", names.Find(98L));

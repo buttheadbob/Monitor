@@ -1,7 +1,10 @@
 @using System.Globalization
 @using SenX.Monitor.Components.Charts
+@using Microsoft.JSInterop
 @using SenX.Monitor.Contracts
 @inject HistoryStore Store
+@inject IJSRuntime JS
+@inject ReaderClock Zone
 
 <ClientCharts View="mods" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
     <p class="monitor-hint">Time by whose code it is, from background totals, so use this for trends and a run to settle a cause. Open a row to see where that mod or plugin spends its time.</p>
@@ -12,19 +15,22 @@
     }
 
     <div class="monitor-charts">
-        <ChartBox Id="mods" Title="Mods and plugins, costliest 6" Wide="true" />
+        <ChartBox Id="mods" Title="Mods and plugins, costliest 6" Wide="true" Caption="@("Top " + ChartBuilder.LinesPerList + " by time")" />
     </div>
 
     @if (_mods.Count > 0)
     {
+        <p class="monitor-caption">Latest total, @Zone.ClockSeconds(_mods[0].Time)</p>
         <table class="monitor-table">
-            <thead><tr><th>Mod or plugin</th><th>Main ms/f</th><th>Workers ms/f</th><th>Peak ms</th><th>Calls/f</th><th>Thread</th></tr></thead>
+            <thead><tr><th>Mod or plugin</th><th>Main ms/f</th><th>Work ms/f</th><th>Peak ms</th><th>Calls/f</th><th class="monitor-text">Thread</th></tr></thead>
             <tbody>
                 @foreach (StoredGroup mod in _mods)
                 {
-                    <tr aria-current="@(mod.Name == _open ? "true" : null)">
+                    bool open = mod.Name == _open;
+
+                    <tr aria-current="@(open ? "true" : null)">
                         <td title="@mod.Name">
-                            <button type="button" class="monitor-tree-toggle" aria-expanded="@(mod.Name == _open)" @onclick="() => Toggle(mod.Name)">@(mod.Name == _open ? "-" : "+")</button>
+                            <button type="button" class="monitor-tree-toggle" aria-expanded="@(open ? "true" : "false")" aria-label="@("Parts of " + mod.Name)" @onclick="() => ToggleAsync(mod.Name)">@(open ? "\u25BE" : "\u25B8")</button>
                             @mod.Name
                         </td>
                         <td>@Num(mod.MainMs)</td>
@@ -39,6 +45,7 @@
     }
 </ClientCharts>
 
+<div @ref="_parts_area">
 @if (_open != null)
 {
     <h2>Where @_open spends its time</h2>
@@ -56,7 +63,7 @@
     else
     {
         <table class="monitor-table">
-            <thead><tr><th>Part</th><th>Main ms/f</th><th>Workers ms/f</th><th>Peak ms</th><th>Calls/f</th><th>Thread</th><th></th></tr></thead>
+            <thead><tr><th>Part</th><th>Main ms/f</th><th>Work ms/f</th><th>Peak ms</th><th>Calls/f</th><th class="monitor-text">Thread</th>@if (CanLookInside){<th></th>}</tr></thead>
             <tbody>
                 @foreach (StoredGroup part in _parts)
                 {
@@ -69,19 +76,25 @@
                         <td>@Num(part.PeakMs)</td>
                         <td>@part.CallsPerFrame.ToString("0.#", CultureInfo.InvariantCulture)</td>
                         <ThreadCell Main="part.MainMs" Worker="part.WorkerMs" />
-                        <td class="monitor-actions"><button type="button" @onclick="() => OnLookInside.InvokeAsync(name)">Look inside</button></td>
+                        @if (CanLookInside)
+                        {
+                            <td class="monitor-actions"><button type="button" @onclick="() => OnLookInside.InvokeAsync(name)">Look inside</button></td>
+                        }
                     </tr>
                 }
             </tbody>
         </table>
     }
 }
+</div>
 
 @code {
     private List<StoredGroup> _mods = [];
     private List<StoredGroup> _parts = [];
     private string? _open;
     private string? _loadedServer;
+    private ElementReference _parts_area;
+    private bool _scrollToParts;
 
     [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
 
@@ -95,6 +108,9 @@
     /// <summary>Called with a part's name, to look inside it on the Inside tab.</summary>
     [Parameter] public EventCallback<string> OnLookInside { get; set; }
 
+    /// <summary>Looking inside changes a running server, so it's offered only to those who may control servers.</summary>
+    [Parameter] public bool CanLookInside { get; set; }
+
     protected override void OnParametersSet()
     {
         if (ServerId != _loadedServer)
@@ -106,10 +122,30 @@
         Load();
     }
 
-    private void Toggle(string mod)
+    // Opening a mod brings its parts into view, under the list.
+    private Task ToggleAsync(string mod)
     {
         _open = mod == _open ? null : mod;
+        _scrollToParts = _open != null;
         Load();
+        return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollToParts)
+            return;
+
+        _scrollToParts = false;
+
+        try
+        {
+            await JS.InvokeVoidAsync("HTMLElement.prototype.scrollIntoView.call", _parts_area, new { behavior = "smooth", block = "start" });
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException)
+        {
+            // The parts are still there below the list.
+        }
     }
 
     private void Load()

@@ -1,5 +1,5 @@
+using System.Globalization;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -20,7 +20,7 @@ public sealed class MonitorRunsTests : IDisposable
     public MonitorRunsTests()
     {
         _settings = new MonitorSettings(_directory);
-        _runs = new MonitorRuns(_servers, _directory, _settings, new FakeLifetime(), NullLogger<MonitorRuns>.Instance)
+        _runs = new MonitorRuns(_servers, _directory, _settings, new FakeLifetime(), NoLog.Instance)
         {
             PollEvery = TimeSpan.FromMilliseconds(1),
         };
@@ -48,6 +48,9 @@ public sealed class MonitorRunsTests : IDisposable
     private sealed class FakeServers : IMonitorServers
     {
         public bool Refuse { get; set; }
+
+        /// <summary>When set, starting a run waits for this, as a slow server would.</summary>
+        public TaskCompletionSource? HoldStart { get; set; }
 
         public RunResultResponse Result { get; set; } = new() { State = RunState.Finished, Seconds = 10d, SimSpeed = 0.9d, AverageFrameMs = 15d };
 
@@ -86,8 +89,13 @@ public sealed class MonitorRunsTests : IDisposable
         public Task<IdentityResponse> LookUpAsync(string serverId, IdentityRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<RunStartResponse> StartRunAsync(string serverId, RunStartRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(new RunStartResponse { Started = !Refuse, RunId = 1L, Message = Refuse ? "Busy." : null });
+        public async Task<RunStartResponse> StartRunAsync(string serverId, RunStartRequest request, CancellationToken cancellationToken)
+        {
+            if (HoldStart is { } hold)
+                await hold.Task.WaitAsync(cancellationToken);
+
+            return new RunStartResponse { Started = !Refuse, RunId = 1L, Message = Refuse ? "Busy." : null };
+        }
 
         public Task<RunResultResponse> RunResultAsync(string serverId, RunResultRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(Result);
@@ -103,6 +111,91 @@ public sealed class MonitorRunsTests : IDisposable
         Assert.False(_runs.Running(Server));
     }
 
+    private static async Task WaitUntilAsync(Func<bool> done)
+    {
+        for (int i = 0; i < 2000 && !done(); i++)
+            await Task.Delay(5);
+
+        Assert.True(done());
+    }
+
+    private static RunResultResponse Finished() => new() { State = RunState.Finished, Seconds = 10d, SimSpeed = 0.9d, AverageFrameMs = 15d };
+
+    [Fact]
+    public async Task A_plugin_that_stops_waiting_leaves_the_run_going_for_everyone_else()
+    {
+        _servers.Result = new RunResultResponse { State = RunState.Running };
+        Task<RunOutcome> first = _runs.RunAsync(s_server, new RunStartRequest(), "PluginA", CancellationToken.None);
+        await WaitUntilAsync(() => _runs.Running(Server));
+
+        using var giveUp = new CancellationTokenSource();
+        Task<RunOutcome> second = _runs.RunAsync(s_server, new RunStartRequest(), "PluginB", giveUp.Token);
+        Task<RunOutcome> third = _runs.RunAsync(s_server, new RunStartRequest(), "PluginC", CancellationToken.None);
+        await giveUp.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.True(_runs.Running(Server));
+        Assert.False(first.IsCompleted);
+
+        _servers.Result = Finished();
+        RunOutcome outcome = await first.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        Assert.NotNull(outcome.Result);
+        Assert.Equal(Assert.Single(_runs.List(Server)).Id, outcome.RunId);
+        Assert.Same(outcome, await third.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Every_plugin_waiting_on_a_run_hears_how_it_went()
+    {
+        _servers.Result = new RunResultResponse { State = RunState.Running };
+        Task<RunOutcome> first = _runs.RunAsync(s_server, new RunStartRequest(), "PluginA", CancellationToken.None);
+        await WaitUntilAsync(() => _runs.Running(Server));
+
+        var waiting = new List<Task<RunOutcome>> { first };
+
+        for (int plugin = 0; plugin < 50; plugin++)
+            waiting.Add(_runs.RunAsync(s_server, new RunStartRequest(), "Plugin" + plugin.ToString(CultureInfo.InvariantCulture), CancellationToken.None));
+
+        _servers.Result = Finished();
+        RunOutcome[] outcomes = await Task.WhenAll(waiting).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.NotNull(outcomes[0].Result);
+        Assert.All(outcomes, outcome => Assert.Same(outcomes[0], outcome));
+        Assert.Single(_runs.List(Server));
+    }
+
+    [Fact]
+    public async Task A_run_over_before_its_plugin_starts_waiting_still_gives_its_outcome()
+    {
+        // A refused start is over before the plugin's wait begins, so the wait is told straight away.
+        _servers.Refuse = true;
+
+        RunOutcome outcome = await _runs.RunAsync(s_server, new RunStartRequest(), "PluginA", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("Busy.", outcome.Refused);
+        Assert.False(_runs.Running(Server));
+    }
+
+    [Fact]
+    public async Task Giving_up_on_a_start_still_follows_and_saves_the_run()
+    {
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _servers.HoldStart = hold;
+
+        using var giveUp = new CancellationTokenSource();
+        Task<string?> start = _runs.StartAsync(s_server, new RunStartRequest(), giveUp.Token);
+        await giveUp.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.True(_runs.Running(Server));
+
+        hold.SetResult();
+        await WaitUntilAsync(() => !_runs.Running(Server));
+
+        Assert.Single(_runs.List(Server));
+    }
+
     private string RunFile(string id) => Path.Combine(_directory, StateFiles.FolderFor(Server), "runs", id + ".json");
 
     [Fact]
@@ -113,7 +206,7 @@ public sealed class MonitorRunsTests : IDisposable
         SavedRunInfo run = Assert.Single(_runs.List(Server));
 
         Assert.Equal(0.9d, run.SimSpeed, 6);
-        Assert.Equal(15d, _runs.Load(Server, run.Id)!.AverageFrameMs, 6);
+        Assert.Equal(15d, (await _runs.LoadAsync(Server, run.Id, CancellationToken.None))!.AverageFrameMs, 6);
     }
 
     [Fact]
@@ -161,17 +254,78 @@ public sealed class MonitorRunsTests : IDisposable
     }
 
     [Fact]
-    public void Runs_past_retention_are_deleted()
+    public async Task Runs_past_retention_are_left_out_and_pruning_deletes_them()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(RunFile("x"))!);
 
-        string old = DateTime.UtcNow.AddDays(-4).ToString("yyyyMMdd-HHmmss");
-        string recent = DateTime.UtcNow.AddDays(-1).ToString("yyyyMMdd-HHmmss");
-        File.WriteAllText(RunFile(old), "{}");
-        File.WriteAllText(RunFile(recent), "{}");
+        string old = DateTime.UtcNow.AddDays(-4).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        string recent = DateTime.UtcNow.AddDays(-1).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        StateFiles.Write(RunFile(old), "{}");
+        StateFiles.Write(RunFile(recent), "{}");
+        MonitorRuns runs = await IndexedAsync();
 
-        Assert.Equal(recent, Assert.Single(_runs.List(Server)).Id);
+        Assert.Equal(recent, Assert.Single(runs.List(Server)).Id);
+
+        runs.Prune(Server);
+
         Assert.False(File.Exists(RunFile(old)));
+        Assert.Equal(recent, Assert.Single(runs.List(Server)).Id);
+    }
+
+    // A fresh MonitorRuns over what's on disk now, once it has read the saved runs in.
+    private async Task<MonitorRuns> IndexedAsync()
+    {
+        var runs = new MonitorRuns(_servers, _directory, _settings, new FakeLifetime(), NoLog.Instance);
+        runs.StartIndexing();
+
+        for (int i = 0; i < 2000 && !runs.Indexed; i++)
+            await Task.Delay(5);
+
+        Assert.True(runs.Indexed);
+        return runs;
+    }
+
+    [Fact]
+    public async Task Runs_saved_before_a_restart_are_listed_from_memory_after_it()
+    {
+        await RunAndWaitAsync();
+        string id = Assert.Single(_runs.List(Server)).Id;
+
+        MonitorRuns restarted = await IndexedAsync();
+
+        SavedRunInfo listed = Assert.Single(restarted.List(Server));
+        Assert.Equal(id, listed.Id);
+        Assert.Equal(0.9d, listed.SimSpeed, 6);
+
+        // The list is kept in memory: a file changed behind its back isn't read again to list it.
+        File.Delete(RunFile(id));
+        Assert.Single(restarted.List(Server));
+    }
+
+    [Fact]
+    public async Task Saving_and_deleting_keep_the_list_up_to_date_without_reading_files()
+    {
+        MonitorRuns runs = await IndexedAsync();
+        Assert.Empty(runs.List(Server));
+
+        await RunAndWaitAsync();
+        string id = Assert.Single(_runs.List(Server)).Id;
+        _runs.Delete(Server, id);
+
+        Assert.Empty(_runs.List(Server));
+        Assert.False(File.Exists(RunFile(id)));
+    }
+
+    [Fact]
+    public async Task A_run_file_that_cant_be_read_is_left_out_of_the_list()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(RunFile("x"))!);
+        string id = DateTime.UtcNow.AddHours(-1).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        StateFiles.Write(RunFile(id), "{ not json");
+
+        MonitorRuns runs = await IndexedAsync();
+
+        Assert.Empty(runs.List(Server));
     }
 
     [Theory]
@@ -179,14 +333,14 @@ public sealed class MonitorRunsTests : IDisposable
     [InlineData("..")]
     [InlineData("")]
     [InlineData("20260301")]
-    public void Anything_but_a_run_id_never_reaches_a_path(string id)
+    public async Task Anything_but_a_run_id_never_reaches_a_path(string id)
     {
         // What the first of those would reach if it were ever put in a path. Nothing here would notice otherwise.
         string target = Path.Combine(_directory, "settings.json");
         Directory.CreateDirectory(_directory);
-        File.WriteAllText(target, "{}");
+        StateFiles.Write(target, "{}");
 
-        Assert.Null(_runs.Load(Server, id));
+        Assert.Null(await _runs.LoadAsync(Server, id, CancellationToken.None));
 
         _runs.Delete(Server, id);
 

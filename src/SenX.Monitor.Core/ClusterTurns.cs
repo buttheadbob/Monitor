@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 
 namespace SenX.Monitor.Core;
@@ -95,5 +96,5 @@ public static class ClusterTurns
     public static bool IsAlone(int clusterId) => s_alone.Count != 0 && s_alone.Contains(clusterId);
 
     /// <summary>The cluster id a row in <see cref="CaptureResult.Clusters"/> belongs to.</summary>
-    public static int ClusterIdOf(in RollupRow row) => (int)(row.Key - 1L);
+    public static int ClusterIdOf(RollupRow row) => (int)(row.Key - 1L);
 }

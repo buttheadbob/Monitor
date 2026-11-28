@@ -5,18 +5,42 @@
 @inject HistoryWindows Windows
 @inject MonitorSettings Settings
 @inject MonitorCollector Collector
+@inject ReaderClock Zone
 
 <ClientCharts View="world" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
     <div class="monitor-charts">
         <ChartBox Id="online" Title="Who was online" Wide="true" />
         <ChartBox Id="players" Title="Players online" />
         <ChartBox Id="blocks" Title="Total blocks" />
+        <ChartBox Id="gridKinds" Title="Grids: stations and ships" Caption="Concealed grids are in the bands too." />
         <ChartBox Id="pcu" Title="PCU" />
         <ChartBox Id="ping" Title="Server ping" />
-        <Donut Title="Blocks by faction" Slices="@_blocksByFaction" Unit="" MinimumToShow="1" />
-        <Donut Title="Online members by faction" Slices="@_membersByFaction" Unit="" MinimumToShow="1" />
+        <Donut Title="Blocks by faction" Slices="@_blocksByFaction" Unit="" MinimumToShow="1" Whole="true" />
+        <Donut Title="Online members by faction" Slices="@_membersByFaction" Unit="" MinimumToShow="1" Whole="true" />
     </div>
 </ClientCharts>
+
+<ClientCharts View="blocktypes" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@ClientCharts.CollectionPassMs">
+    <div class="monitor-charts">
+        <ChartBox Id="blockTypes" Title="Blocks by type" Wide="true" Caption="@("The " + ChartBuilder.BlockTypeLines + " biggest types now. Armor and blocks with no logic are in the table below.")" />
+    </div>
+</ClientCharts>
+
+@if (_blockTypes.Count > 0)
+{
+    <section>
+        <p class="monitor-caption">Every block type now, and how much it changed over the range shown.</p>
+        <table class="monitor-table">
+            <thead><tr><th>Block type</th><th>Blocks now</th><th>Change</th></tr></thead>
+            <tbody>
+                @foreach (BlockTypeChange type in _blockTypes)
+                {
+                    <tr><td title="@type.Name">@type.Name</td><td>@type.Now.ToString("N0", CultureInfo.InvariantCulture)</td><td>@Signed(type.Change)</td></tr>
+                }
+            </tbody>
+        </table>
+    </section>
+}
 
 <div class="monitor-columns">
     @if (_offline.Count > 0)
@@ -24,8 +48,9 @@
         <section>
             <h2>Costing time while offline</h2>
             <p class="monitor-hint">From the latest background total, so it only shows owners in that total's top 20.</p>
+            <p class="monitor-caption">Latest total, @Zone.ClockSeconds(_offline[0].Time)</p>
             <table class="monitor-table">
-                <thead><tr><th>Owner</th><th>Main ms/f</th><th>Workers ms/f</th><th>Thread</th></tr></thead>
+                <thead><tr><th>Owner</th><th>Main ms/f</th><th>Work ms/f</th><th class="monitor-text">Thread</th></tr></thead>
                 <tbody>
                     @foreach (StoredGroup owner in _offline)
                     {
@@ -39,7 +64,12 @@
     <section>
         <h2>Capacity</h2>
         <p class="monitor-hint">How frame time has moved with players, over all the history kept. This reads a lot of files, so it only runs when asked.</p>
-        <button type="button" @onclick="WorkOutCapacity">Work it out</button>
+        <button type="button" disabled="@_working" @onclick="WorkOutCapacityAsync">@(_working ? "Working…" : "Work it out")</button>
+
+        @if (_capacityMessage != null)
+        {
+            <p class="monitor-notice">@_capacityMessage</p>
+        }
 
         @if (_capacity is { } capacity)
         {
@@ -74,11 +104,17 @@
     <section>
         <h2>Players online</h2>
         <table class="monitor-table">
-            <thead><tr><th>Player</th><th>Faction</th><th>Ping ms</th></tr></thead>
+            <thead><tr><th>Player</th><th class="monitor-text">Faction</th><th>Ping ms</th></tr></thead>
             <tbody>
                 @foreach (HistoryPlayer player in _world.Players.OrderByDescending(player => player.PingMs))
                 {
-                    <tr><td>@Name(HistoryDimension.Owners, player.IdentityId)</td><td>@Name(HistoryDimension.Factions, player.FactionId)</td><td>@player.PingMs</td></tr>
+                    string name = Name(HistoryDimension.Owners, player.IdentityId);
+                    string faction = Name(HistoryDimension.Factions, player.FactionId);
+                    <tr><td title="@name">@name</td><td class="monitor-text" title="@faction">@faction</td><td>@player.PingMs</td></tr>
+                }
+                @if (_world.Players.Count == 0)
+                {
+                    <tr><td colspan="3" class="monitor-empty-row">Nobody online</td></tr>
                 }
             </tbody>
         </table>
@@ -91,7 +127,12 @@
             <tbody>
                 @foreach (HistoryFaction faction in _world.Factions.OrderByDescending(faction => faction.Blocks))
                 {
-                    <tr><td>@Name(HistoryDimension.Factions, faction.FactionId)</td><td>@faction.OnlineMembers</td><td>@faction.Grids</td><td>@faction.Blocks.ToString("N0", CultureInfo.CurrentCulture)</td><td>@faction.Pcu.ToString("N0", CultureInfo.CurrentCulture)</td></tr>
+                    string name = Name(HistoryDimension.Factions, faction.FactionId);
+                    <tr><td title="@name">@name</td><td>@faction.OnlineMembers.ToString("N0", CultureInfo.InvariantCulture)</td><td>@faction.Grids.ToString("N0", CultureInfo.InvariantCulture)</td><td>@faction.Blocks.ToString("N0", CultureInfo.InvariantCulture)</td><td>@faction.Pcu.ToString("N0", CultureInfo.InvariantCulture)</td></tr>
+                }
+                @if (_world.Factions.Count == 0)
+                {
+                    <tr><td colspan="5" class="monitor-empty-row">No factions yet</td></tr>
                 }
             </tbody>
         </table>
@@ -105,6 +146,13 @@
     private List<StoredGroup> _offline = [];
     private CapacityReport? _capacity;
     private string? _capacityServer;
+    private string? _capacityMessage;
+    private bool _working;
+    // Counts capacity reports, so one worked out for the server before, or before a newer one, is dropped when it comes back.
+    private int _capacityRun;
+    private string? _shownServer;
+    private List<BlockTypeChange> _blockTypes = [];
+    private (string Server, int Minutes, DateTime Latest) _blockTypesFor;
 
     [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
 
@@ -127,12 +175,74 @@
 
         if (ServerId != _capacityServer)
             _capacity = null;
+
+        // A report still being worked out is for the server before, so it no longer holds this one up.
+        if (ServerId != _shownServer)
+        {
+            _shownServer = ServerId;
+            _capacityRun++;
+            _working = false;
+            _capacityMessage = null;
+        }
+
+        LoadBlockTypes();
     }
 
-    private void WorkOutCapacity()
+    // A pass comes every 30 seconds, so the table is only worked out again when one does, or the range changes.
+    private void LoadBlockTypes()
     {
-        _capacityServer = ServerId;
-        _capacity = Windows.Capacity(ServerId, DateTime.UtcNow - Settings.Retention, DateTime.UtcNow);
+        List<StoredBlockType> latest = Store.LatestBlockTypes(ServerId);
+        DateTime time = latest.Count > 0 ? latest[0].Time : default;
+        var wanted = (ServerId, RangeMinutes, time);
+
+        if (wanted == _blockTypesFor)
+            return;
+
+        DateTime to = DateTime.UtcNow;
+        _blockTypes = HistoryWindows.BlockTypeChanges(Store.FirstBlockTypes(ServerId, to.AddMinutes(-RangeMinutes), to), latest);
+        _blockTypesFor = wanted;
+    }
+
+    private static string Signed(long change) => change > 0L
+        ? "+" + change.ToString("N0", CultureInfo.InvariantCulture)
+        : change.ToString("N0", CultureInfo.InvariantCulture);
+
+    // It reads all the history kept, so it runs off the page's thread, and is limited like the charts' long ranges.
+    private async Task WorkOutCapacityAsync()
+    {
+        if (_working)
+            return;
+
+        string server = ServerId;
+        DateTime to = DateTime.UtcNow;
+        DateTime from = to - Settings.Retention;
+        int run = ++_capacityRun;
+
+        _working = true;
+        _capacityMessage = null;
+
+        try
+        {
+            CapacityReport? report = await Task.Run(() => BoardRequest.Limited(from, to, () => Windows.Capacity(server, from, to)));
+
+            // Another server was picked while this worked, so its figures don't belong on this tab.
+            if (run != _capacityRun)
+                return;
+
+            if (report == null)
+            {
+                _capacityMessage = "Busy with other long ranges. Try again in a moment.";
+                return;
+            }
+
+            _capacityServer = server;
+            _capacity = report;
+        }
+        finally
+        {
+            if (run == _capacityRun)
+                _working = false;
+        }
     }
 
     private List<ChartSlice> Slices(Func<HistoryFaction, double> value) => _world.Factions

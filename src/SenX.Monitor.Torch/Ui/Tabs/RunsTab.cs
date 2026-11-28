@@ -1,4 +1,4 @@
-using System.Globalization;
+#nullable enable
 using System.Windows;
 using System.Windows.Controls;
 using SenX.Monitor.Contracts;
@@ -19,9 +19,8 @@ public sealed class RunsTab : MonitorTab
     private readonly Notice _problem = new();
     private readonly ReportGrid _saved;
     private readonly StackPanel _shownPanel = new();
+    private readonly ShownRun _shown = new();
     private List<SavedRunInfo> _runs = [];
-    private string? _shownId;
-    private RunResultResponse? _shown;
 
     public RunsTab(MonitorView page) : base(page)
     {
@@ -51,7 +50,7 @@ public sealed class RunsTab : MonitorTab
             _shownPanel);
 
         // A run that finishes shows itself, wherever the admin was on this page.
-        Services.Runs.Changed += () => Dispatcher.BeginInvoke(new Action(OnRunsChanged));
+        Services.Runs.Changed += () => _ = Dispatcher.BeginInvoke(new Action(OnRunsChanged));
     }
 
     private bool Running => Services.Runs.Running(ServerId);
@@ -66,7 +65,7 @@ public sealed class RunsTab : MonitorTab
         _start.IsEnabled = !Running;
         _start.Content = Running ? "Measuring..." : "Start run";
 
-        if (_shownId == null && _runs.Count > 0)
+        if (_shown.Id == null && _runs.Count > 0)
             Show(_runs[0].Id);
     }
 
@@ -74,7 +73,7 @@ public sealed class RunsTab : MonitorTab
     {
         _runs = Services.Runs.List(ServerId);
         _saved.Visibility = Look.VisibleIf(_runs.Count > 0);
-        _saved.Show(_runs.Select(run => new SavedLine(run.Id, run.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), run.Seconds, run.SimSpeed, run.AverageFrameMs)).ToList());
+        _saved.Show(_runs.ConvertAll(run => new SavedLine(run.Id, Look.When(run.Time), run.Seconds, run.SimSpeed, run.AverageFrameMs)));
     }
 
     private void OnRunsChanged()
@@ -84,7 +83,7 @@ public sealed class RunsTab : MonitorTab
         _start.IsEnabled = !Running;
         _start.Content = Running ? "Measuring..." : "Start run";
 
-        if (!Running && _runs.Count > 0 && _runs[0].Id != _shownId && !_runs[0].ByLagTrip)
+        if (!Running && _runs.Count > 0 && _runs[0].Id != _shown.Id && !_runs[0].ByLagTrip)
             Show(_runs[0].Id);
     }
 
@@ -110,21 +109,40 @@ public sealed class RunsTab : MonitorTab
         },
         message => _message.Text = message);
 
-    private void Show(string id)
+    // A run is read from its file off the UI thread, and only the last one asked for is shown.
+    private void Show(string id) => Guarded(
+        async () =>
+        {
+            _shown.Loading(id);
+            RunResultResponse? loaded = await Services.Runs.LoadAsync(ServerId, id, CancellationToken.None);
+
+            if (!_shown.Loaded(id, loaded))
+                return;
+
+            _shownPanel.Children.Clear();
+
+            if (loaded != null)
+                _shownPanel.Children.Add(new RunReportView(loaded));
+        },
+        message => _message.Text = message);
+
+    private void CompareWith(string id, string when) => Guarded(
+        async () =>
+        {
+            // Nothing to compare with until the run on show has loaded, or the run would be compared with itself.
+            if (!_shown.CanCompareWith(id) || _shown.Value is not { } result)
+                return;
+
+            RunResultResponse? baseline = await Services.Runs.LoadAsync(ServerId, id, CancellationToken.None);
+
+            // Another run was asked for while that was reading.
+            if (baseline != null && _shown.Still(result))
+                ShowComparison(baseline, result, when);
+        },
+        message => _message.Text = message);
+
+    private void ShowComparison(RunResultResponse baseline, RunResultResponse result, string when)
     {
-        _shownId = id;
-        _shown = Services.Runs.Load(ServerId, id);
-        _shownPanel.Children.Clear();
-
-        if (_shown != null)
-            _shownPanel.Children.Add(new RunReportView(_shown));
-    }
-
-    private void CompareWith(string id, string when)
-    {
-        if (id == _shownId || _shown is not { } result || Services.Runs.Load(ServerId, id) is not { } baseline)
-            return;
-
         _shownPanel.Children.Clear();
 
         _shownPanel.Children.Add(Look.Heading("Comparing with the run from " + when));
@@ -134,7 +152,7 @@ public sealed class RunsTab : MonitorTab
             new Tile("Frame worst") { Value = Look.Num(baseline.WorstFrameMs, "0.0") + " to " + Look.Num(result.WorstFrameMs, "0.0") + " ms" }));
         _shownPanel.Children.Add(Look.Hint("Lists hold each run's top rows, so a dash means a row wasn't in that run's top, not that it cost nothing."));
 
-        var lists = new FlowGrid(380d, 14d);
+        var lists = new FlowGrid(FlowGrid.TableColumn, FlowGrid.TableGap);
 
         foreach ((string title, string list) in RunReportView.Lists)
         {
@@ -155,13 +173,56 @@ public sealed class RunsTab : MonitorTab
         Services.Runs.Delete(ServerId, id);
         LoadList();
 
-        if (id == _shownId)
-        {
-            _shownId = null;
-            _shown = null;
+        if (_shown.Forget(id))
             _shownPanel.Children.Clear();
-        }
     }
 
     public sealed record SavedLine(string Id, string When, double Seconds, double SimSpeed, double AverageFrameMs);
+}
+
+/// <summary>
+/// Which run the Runs tab is showing. A run is read from its file, so the one asked for and the one loaded can differ for
+/// a moment, and only a loaded run can be compared with another.
+/// </summary>
+internal sealed class ShownRun
+{
+    /// <summary>The run last asked for, which may still be loading. Null when none is.</summary>
+    public string? Id { get; private set; }
+
+    /// <summary>That run, once it has loaded. Null while it loads, or when its file was gone.</summary>
+    public RunResultResponse? Value { get; private set; }
+
+    /// <summary>A run was asked for. Until it loads, nothing is on show to compare with.</summary>
+    public void Loading(string id)
+    {
+        Id = id;
+        Value = null;
+    }
+
+    /// <summary>A run has loaded. False when another was asked for meanwhile, and then it isn't shown.</summary>
+    public bool Loaded(string id, RunResultResponse? value)
+    {
+        if (id != Id)
+            return false;
+
+        Value = value;
+        return true;
+    }
+
+    /// <summary>True when another run can be compared with the one on show: it has loaded, and it isn't that run.</summary>
+    public bool CanCompareWith(string id) => Value != null && Id != null && id != Id;
+
+    /// <summary>True while this result is still the run on show.</summary>
+    public bool Still(RunResultResponse result) => ReferenceEquals(Value, result);
+
+    /// <summary>A run was deleted. True when it was the one on show, which is then no longer.</summary>
+    public bool Forget(string id)
+    {
+        if (id != Id)
+            return false;
+
+        Id = null;
+        Value = null;
+        return true;
+    }
 }

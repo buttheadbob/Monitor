@@ -1,3 +1,5 @@
+#nullable enable
+using System.Globalization;
 using System.Windows.Controls;
 using SenX.Monitor.Contracts;
 
@@ -20,7 +22,7 @@ public sealed class PatchesTab : MonitorTab
     private readonly TextBox _filter = Look.Input();
     private readonly NumberBox _seconds = new(30d);
     private readonly Button _start;
-    private readonly HashSet<string> _chosen = [];
+    private readonly HashSet<string> _chosen = new(StringComparer.Ordinal);
     private List<PatchedMethodRow> _loaded = [];
     private bool _read;
     private bool _auditing;
@@ -38,7 +40,7 @@ public sealed class PatchesTab : MonitorTab
             .Number("Transpilers", nameof(PluginLine.Transpilers), "0");
 
         _methods = new ReportGrid()
-            .Tick<MethodLine>(nameof(MethodLine.Chosen), Choose)
+            .CheckBoxes<MethodLine>(nameof(MethodLine.Chosen), Choose)
             .Text("Method", nameof(MethodLine.Method))
             .Text("Patched by", nameof(MethodLine.PatchedBy));
 
@@ -95,7 +97,7 @@ public sealed class PatchesTab : MonitorTab
 
             _plugins.Show(methods
                 .SelectMany(method => method.Patches.Select(patch => (method, patch)))
-                .GroupBy(row => row.patch.Plugin)
+                .GroupBy(row => row.patch.Plugin, StringComparer.Ordinal)
                 .OrderByDescending(group => group.Count())
                 .Select(group => new PluginLine(
                     group.Key,
@@ -120,7 +122,7 @@ public sealed class PatchesTab : MonitorTab
         _methods.Show(_loaded
             .Where(method => filter.Length == 0
                 || method.Method.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || method.Patches.Any(patch => patch.Plugin.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                || method.Patches.Exists(patch => patch.Plugin.Contains(filter, StringComparison.OrdinalIgnoreCase)))
             .Take(MaxRowsShown)
             .Select(method => new MethodLine(
                 method.Method,
@@ -139,7 +141,7 @@ public sealed class PatchesTab : MonitorTab
         else
             _chosen.Remove(line.Method);
 
-        _start.Content = "Audit " + _chosen.Count + " chosen";
+        _start.Content = "Audit " + _chosen.Count.ToString(CultureInfo.InvariantCulture) + " chosen";
         return true;
     }
 
@@ -164,7 +166,7 @@ public sealed class PatchesTab : MonitorTab
                 {
                     _auditing = false;
                     _start.IsEnabled = true;
-                    _start.Content = "Audit " + _chosen.Count + " chosen";
+                    _start.Content = "Audit " + _chosen.Count.ToString(CultureInfo.InvariantCulture) + " chosen";
                 }
             },
             message => _message.Text = message);
@@ -210,16 +212,16 @@ public sealed class PatchesTab : MonitorTab
             .Number("Original ms/f", nameof(AuditLine.OriginalMs), "0.000")
             .Number("Postfixes ms/f", nameof(AuditLine.PostfixMs), "0.000");
 
-        table.Show(audit.Rows.Select(row => new AuditLine(
+        table.Show(audit.Rows.ConvertAll(row => new AuditLine(
             row.Method + (row.Transpiled ? " (transpiled)" : string.Empty),
             row.Problem ?? string.Join(", ", row.Plugins),
             row.CallsPerFrame,
             row.PrefixMs,
             row.OriginalMs,
-            row.PostfixMs)).ToList());
+            row.PostfixMs)));
 
         _audit.Children.Add(Look.Section(
-            "Last audit, over " + audit.Seconds + " s",
+            "Last audit, over " + audit.Seconds.ToString(CultureInfo.InvariantCulture) + " s",
             Look.Hint("Times are per frame, added up across threads. A method with several plugins has their time together, because Monitor can't tell one plugin's prefix from another's. A transpiler's changes are inside the original, so they can't be split out."),
             table));
     }

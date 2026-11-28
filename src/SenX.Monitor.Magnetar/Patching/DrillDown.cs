@@ -1,5 +1,7 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -62,7 +64,7 @@ internal static partial class DrillDown
     private static readonly long[] s_totals = new long[(MaxSites + 1) * ColumnsPerSite];
     private static readonly MethodBase?[] s_callees = new MethodBase?[MaxSites + 1];
     private static readonly Dictionary<MethodBase, int> s_sites = new();
-    private static readonly Dictionary<string, MethodBase> s_known = new();
+    private static readonly Dictionary<string, MethodBase> s_known = new(StringComparer.Ordinal);
 
     private static MethodBase? s_patched;
     private static Action<DrillResultResponse>? s_done;
@@ -81,6 +83,16 @@ internal static partial class DrillDown
 
     /// <summary>True while one is going.</summary>
     public static bool Running => s_running;
+
+    /// <summary>Seconds until the running drill-down ends, or zero.</summary>
+    public static int SecondsLeft => s_running ? (int)Math.Max(0L, (s_deadline - Clock.Now()) / Clock.Frequency) : 0;
+
+    /// <summary>True when a search found this method and it's still remembered, so it can be started.</summary>
+    public static bool Knows(string id)
+    {
+        lock (s_known)
+            return s_known.ContainsKey(id);
+    }
 
     /// <summary>Things to start from, by part of their name. Game thread, because it reads session components.</summary>
     public static List<DrillRoot> Roots(string? text)
@@ -182,7 +194,7 @@ internal static partial class DrillDown
             return new DrillStartResponse { Message = "A drill-down is already going." };
 
         if (request.Seconds < 1 || request.Seconds > MaxSeconds)
-            return new DrillStartResponse { Message = "A drill-down lasts from 1 to " + MaxSeconds + " seconds." };
+            return new DrillStartResponse { Message = "A drill-down lasts from 1 to " + MaxSeconds.ToString(CultureInfo.InvariantCulture) + " seconds." };
 
         MethodBase? method;
 
@@ -213,7 +225,7 @@ internal static partial class DrillDown
         }
         catch (Exception exception)
         {
-            MonitorLog.Warning("Monitor could not look inside " + s_name + ": " + exception.Message);
+            MonitorLog.Warning("Monitor could not look inside " + s_name + ": " + exception.Message, exception);
             return new DrillStartResponse { Message = "That method can't be patched: " + exception.Message };
         }
 
@@ -285,7 +297,7 @@ internal static partial class DrillDown
         }
         catch (Exception exception)
         {
-            MonitorLog.Warning("Monitor could not take out a drill-down: " + exception.Message);
+            MonitorLog.Warning("Monitor could not take out a drill-down: " + exception.Message, exception);
         }
 
         s_running = false;
@@ -385,11 +397,8 @@ internal static partial class DrillDown
     /// <summary>The state of the latest drill-down, as JSON. Safe from any thread.</summary>
     public static string ResultJson()
     {
-        string? json = Volatile.Read(ref s_resultJson);
-        if (json != null)
-            return json;
-
-        return JsonConvert.SerializeObject(new DrillResultResponse { State = s_running ? RunState.Running : RunState.Unknown });
+        return Volatile.Read(ref s_resultJson)
+            ?? JsonConvert.SerializeObject(new DrillResultResponse { State = s_running ? RunState.Running : RunState.Unknown });
     }
 
     /// <summary>Takes out anything left in. Monitor shutting down must leave nothing behind.</summary>

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Reflection;
 using PluginSdk.Commands;
@@ -13,6 +14,9 @@ namespace SenX.Monitor.Magnetar;
 public sealed class MonitorPlugin : IPlugin
 {
     private readonly Worker _worker = new();
+
+    // How other server plugins reach Monitor: topics on PluginSdk's message channel, answered from the server API.
+    private readonly MessageApi _messages = new(static () => SenX.Monitor.Api.MonitorServerApi.Current);
 
     public void Init(object gameInstance)
     {
@@ -37,9 +41,46 @@ public sealed class MonitorPlugin : IPlugin
         {
             MonitorLog.Error("Monitor's chat commands are unavailable, measuring continues.", exception);
         }
+
+        try
+        {
+            _messages.Start();
+        }
+        catch (Exception exception)
+        {
+            MonitorLog.Error("Other plugins can't reach Monitor's API, measuring continues.", exception);
+        }
     }
 
-    public void Update() => _worker.Update();
+    public void Update()
+    {
+        _worker.Update();
 
-    public void Dispose() => _worker.Shutdown();
+        try
+        {
+            _messages.Step();
+        }
+        catch (Exception exception)
+        {
+            MonitorLog.Error("Other plugins can't reach Monitor's API any more, measuring continues.", exception);
+            _messages.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        // Taking the message handlers out can fail, and Monitor's patches and hooks must still come out whatever it does.
+        try
+        {
+            _messages.Dispose();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or ObjectDisposedException)
+        {
+            MonitorLog.Error("Monitor could not take its message handlers out, and carries on shutting down.", exception);
+        }
+        finally
+        {
+            _worker.Unload();
+        }
+    }
 }

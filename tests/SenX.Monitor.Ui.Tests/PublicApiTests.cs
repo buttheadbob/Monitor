@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Reflection;
-using Microsoft.Extensions.Logging.Abstractions;
 using SenX.Monitor.Api;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
@@ -20,23 +20,26 @@ public sealed class PublicApiTests : IDisposable
     private readonly HistoryStore _store;
     private readonly MonitorRuns _runs;
     private readonly MonitorApi _api;
+    private readonly MonitorCollector _collector;
 
     public PublicApiTests()
     {
         var settings = new MonitorSettings(_directory);
-        _store = new HistoryStore(_directory, settings, NullLogger<HistoryStore>.Instance);
-        _runs = new MonitorRuns(_servers, _directory, settings, new NoLifetime(), NullLogger<MonitorRuns>.Instance) { PollEvery = TimeSpan.FromMilliseconds(1) };
+        _store = new HistoryStore(_directory, settings, NoLog.Instance);
+        _runs = new MonitorRuns(_servers, _directory, settings, new NoLifetime(), NoLog.Instance) { PollEvery = TimeSpan.FromMilliseconds(1) };
 
-        var baselines = new MonitorBaselines(_store, settings, NullLogger<MonitorBaselines>.Instance);
-        var incidents = new MonitorIncidents(_servers, _directory, settings, baselines, NullLogger<MonitorIncidents>.Instance);
-        var collector = new MonitorCollector(_servers, _store, incidents, _runs, settings, NullLogger<MonitorCollector>.Instance);
+        var baselines = new MonitorBaselines(_store, settings, NoLog.Instance);
+        var incidents = new MonitorIncidents(_servers, _directory, settings, baselines, NoLog.Instance);
+        _collector = new MonitorCollector(_servers, _store, incidents, _runs, settings, NoLog.Instance);
 
-        _api = new MonitorApi(_servers, _store, new HistoryWindows(_store), _runs, collector, incidents, settings, new NoLifetime(), NullLogger<MonitorApi>.Instance);
+        _api = new MonitorApi(_servers, _store, new HistoryWindows(_store), _runs, _collector, incidents, settings, new NoLifetime(), NoLog.Instance);
         _servers.Servers.Add(s_server);
     }
 
     public void Dispose()
     {
+        _collector.Dispose();
+
         if (Directory.Exists(_directory))
             Directory.Delete(_directory, recursive: true);
     }
@@ -82,7 +85,7 @@ public sealed class PublicApiTests : IDisposable
         batch.Rollups.Add(new HistoryRollup { UnitsSinceStart = TimeSpan.FromSeconds(10).Ticks, Frames = 60U, SimulatedFrames = 60U, WindowUnits = 10_000_000U, ScopeUnits = rollups });
         batch.RollupHead = 1L;
 
-        _store.Add(History, batch, (_, key) => "Grid " + key);
+        _store.Add(History, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
     }
 
     // Two totals far enough apart that both are kept, with a census just before each.
@@ -131,7 +134,7 @@ public sealed class PublicApiTests : IDisposable
         Grid(secondSecond, 1L, 2U);
         Grid(secondSecond, 2L, 6U);
 
-        _store.Add(History, batch, (_, key) => "Grid " + key);
+        _store.Add(History, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
     }
 
     private Task<IReadOnlyList<MonitorSample>> SamplesAsync(params MonitorList[] lists) =>
@@ -302,7 +305,7 @@ public sealed class PublicApiTests : IDisposable
         Grid(250, 8U);
         Grid(310, 8U);
 
-        _store.Add(History, batch, (_, key) => "Grid " + key);
+        _store.Add(History, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         MonitorReply reply = await AskAsync(FromHistory(MonitorList.Grids));
 
@@ -434,13 +437,13 @@ public sealed class PublicApiTests : IDisposable
     {
         var first = new HistoryBatch { StartedUtcTicks = _started.Ticks, GroupFirst = 0L, GroupHead = 2L };
         first.Groups.Add(new HistoryGroup { UnitsSinceStart = TimeSpan.FromSeconds(10).Ticks, Dimension = HistoryDimension.Grids, Key = 1L });
-        _store.Add(History, first, (_, key) => "Grid " + key);
+        _store.Add(History, first, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Empty(await SamplesAsync(MonitorList.Grids));
 
         var rest = new HistoryBatch { StartedUtcTicks = _started.Ticks, GroupFirst = 1L, GroupHead = 2L };
         rest.Groups.Add(new HistoryGroup { UnitsSinceStart = TimeSpan.FromSeconds(10).Ticks, Dimension = HistoryDimension.Grids, Key = 2L });
-        _store.Add(History, rest, (_, key) => "Grid " + key);
+        _store.Add(History, rest, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Equal(2, Assert.Single(await SamplesAsync(MonitorList.Grids)).Lists[0].Rows.Count);
     }
@@ -512,7 +515,7 @@ public sealed class PublicApiTests : IDisposable
         for (long key = 1L; key <= 25L; key++)
             batch.Groups.Add(new HistoryGroup { UnitsSinceStart = TimeSpan.FromSeconds(10).Ticks, Dimension = HistoryDimension.Grids, Key = key, MainUnits = 10000U });
 
-        _store.Add(History, batch, (_, key) => "Grid " + key);
+        _store.Add(History, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         MonitorReply reply = await AskAsync(FromHistory(MonitorList.Grids));
 
@@ -534,7 +537,7 @@ public sealed class PublicApiTests : IDisposable
         var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };
         batch.Players.Add(new HistoryPlayer { IdentityId = 5L });
         batch.Factions.Add(new HistoryFaction { FactionId = 6L });
-        _store.Add(History, batch, (_, key) => "Thing " + key);
+        _store.Add(History, batch, (_, key) => "Thing " + key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Single(await _api.For(History).PlayersAsync(CancellationToken.None).WaitAsync(s_wait));
 
@@ -555,7 +558,7 @@ public sealed class PublicApiTests : IDisposable
         _servers.Servers.Add(new MonitorServer("node-2", "Two", "gone"));
 
         MonitorInside next = await tools.LookInsideAsync("id", 5, "a test", CancellationToken.None).WaitAsync(s_wait);
-        Assert.DoesNotContain("once a minute", next.Message ?? string.Empty);
+        Assert.DoesNotContain("once a minute", next.Message ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -586,15 +589,15 @@ public sealed class PublicApiTests : IDisposable
         Task<MonitorReply> asked = _api.RequestAsync(Run(MonitorList.Grids), cancel.Token);
 
         for (int i = 0; i < 2000 && !_runs.Running(History); i++)
-            await Task.Delay(5);
+            await Task.Delay(5, cancel.Token);
 
         await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(s_wait));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(s_wait, CancellationToken.None));
 
         _servers.HoldStart.SetResult();
 
         for (int i = 0; i < 2000 && _runs.Running(History); i++)
-            await Task.Delay(5);
+            await Task.Delay(5, CancellationToken.None);
 
         Assert.Single(_runs.List(History));
     }
@@ -905,7 +908,7 @@ public sealed class PublicApiTests : IDisposable
         Add(1L, 100U);
         Add(2L, 900U);
 
-        _store.Add(History, batch, (_, key) => "Rpc " + key);
+        _store.Add(History, batch, (_, key) => "Rpc " + key.ToString(CultureInfo.InvariantCulture));
 
         MonitorListReply list = Assert.Single((await AskAsync(FromHistory(MonitorList.RpcsSent))).Lists);
 
@@ -936,7 +939,7 @@ public sealed class PublicApiTests : IDisposable
         batch.Census.Add(new HistoryCensus { UnitsSinceStart = TimeSpan.FromSeconds(10).Ticks, Blocks = 500U, ConcealedGrids = 2U, ConcealedBlocks = 100U });
         batch.CensusHead = 1L;
 
-        _store.Add(History, batch, (_, key) => "Grid " + key);
+        _store.Add(History, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         MonitorLatest latest = _api.Latest(History)!;
 
@@ -1089,12 +1092,12 @@ public sealed class PublicApiTests : IDisposable
         await UntilStartedAsync(1);
 
         await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(s_wait));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(s_wait, CancellationToken.None));
 
         _servers.Hold.SetResult();
 
         for (int i = 0; i < 2000 && _runs.Running(History); i++)
-            await Task.Delay(5);
+            await Task.Delay(5, CancellationToken.None);
 
         Assert.Single(_runs.List(History));
     }
@@ -1139,7 +1142,7 @@ public sealed class PublicApiTests : IDisposable
     {
         _store.NoteServer(s_server);
 
-        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
 
         Assert.Equal("One", Assert.Single(reopened.KnownServers()).Name);
     }
@@ -1149,9 +1152,9 @@ public sealed class PublicApiTests : IDisposable
     {
         _store.NoteServer(s_server);
         string file = Directory.GetFiles(_directory, "server.json", SearchOption.AllDirectories).Single();
-        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new KnownServer(History, "One", string.Empty, DateTime.UtcNow.AddDays(-30))));
+        StateFiles.Write(file, System.Text.Json.JsonSerializer.Serialize(new KnownServer(History, "One", string.Empty, DateTime.UtcNow.AddDays(-30))));
 
-        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
         reopened.PruneQuietServers();
 
         Assert.Empty(reopened.KnownServers());
@@ -1172,7 +1175,7 @@ public sealed class PublicApiTests : IDisposable
         MonitorLatest latest = _api.Latest(History)!;
 
         Assert.Equal(1d, latest.Frame.SimSpeed, 3);
-        Assert.Contains(FrameParts.IdleName, latest.PartsMs.Keys);
+        Assert.Contains(FrameParts.IdleName, latest.PartsMs.Keys, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -1207,6 +1210,7 @@ public sealed class PublicApiTests : IDisposable
         _store.ServerStarted(History, _started.Ticks, [], []);
 
         await heard.Task.WaitAsync(s_wait);
+        Assert.True(heard.Task.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -1222,6 +1226,9 @@ public sealed class PublicApiTests : IDisposable
                 _store.ServerStarted(History, _started.Ticks, [], []);
                 _store.ServerStarted(History, _started.AddMinutes(1).Ticks, [], []);
             }).WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Collection finished while the subscriber was still stuck.
+            Assert.False(release.IsSet);
         }
         finally
         {
@@ -1249,7 +1256,7 @@ public sealed class PublicApiTests : IDisposable
             batch.Rollups.Add(new HistoryRollup { UnitsSinceStart = TimeSpan.FromSeconds(second).Ticks, Frames = 60U, SimulatedFrames = 60U, WindowUnits = 10_000_000U, ScopeUnits = scopes });
         }
 
-        _store.Add(History, batch, (_, key) => "Row " + key);
+        _store.Add(History, batch, (_, key) => "Row " + key.ToString(CultureInfo.InvariantCulture));
 
         DateTime to = DateTime.UtcNow;
         byte[]? image = await _api.For(History).ChartImageAsync(MonitorChart.SimSpeed, to.AddMinutes(-20), to, 640, 320, CancellationToken.None);
@@ -1271,7 +1278,7 @@ public sealed class PublicApiTests : IDisposable
     public async Task A_cancelled_chart_image_stops()
     {
         using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
+        await cancelled.CancelAsync();
         DateTime to = DateTime.UtcNow;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _api.For(History).ChartImageAsync(MonitorChart.SimSpeed, to.AddMinutes(-20), to, 640, 320, cancelled.Token));
@@ -1286,7 +1293,10 @@ public sealed class PublicApiTests : IDisposable
         DateTime to = DateTime.UtcNow;
         IMonitorTools tools = _api.For(History);
 
-        await Task.WhenAll(Enum.GetValues<MonitorChart>().Select(chart => tools.ChartImageAsync(chart, to.AddMinutes(-20), to, 640, 320, CancellationToken.None)));
+        MonitorChart[] charts = Enum.GetValues<MonitorChart>();
+        byte[]?[] images = await Task.WhenAll(charts.Select(chart => tools.ChartImageAsync(chart, to.AddMinutes(-20), to, 640, 320, CancellationToken.None)));
+
+        Assert.Equal(charts.Length, images.Length);
     }
 
     [Fact]

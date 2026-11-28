@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 using SenX.Monitor.Core;
 using VRage.Game.Components;
@@ -60,8 +61,9 @@ public static class SessionHooks
             return;
         }
 
+        long allocated = Allocations.Before();
         long started = Clock.Now();
         default(T).Invoke(component);
-        KeyedRecord.AddType(default(T).Site, component.GetType(), Clock.Now() - started, shift);
+        KeyedRecord.AddType(default(T).Site, component.GetType(), Clock.Now() - started, shift, Allocations.Since(allocated));
     }
 }

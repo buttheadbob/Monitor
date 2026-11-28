@@ -1,4 +1,6 @@
+#nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using Sandbox.Engine.Multiplayer;
 using Sandbox.Engine.Networking;
@@ -10,6 +12,7 @@ using VRage.Game.Entity;
 using VRage.GameServices;
 using VRage.ModAPI;
 using VRage.Network;
+using VRage.ObjectBuilders;
 using VRage.Serialization;
 
 namespace SenX.Monitor.Magnetar.World;
@@ -19,7 +22,7 @@ namespace SenX.Monitor.Magnetar.World;
 /// comes from the game, because that's the one figure Monitor can't measure for itself. If anything
 /// here fails, the census stops and everything else carries on.
 /// </summary>
-internal struct CensusWalker : ICensusSource
+internal readonly struct CensusWalker : ICensusSource
 {
     // Concealment's own mark on what it has stopped, in both its Torch and Magnetar builds. The game doesn't use this bit.
     private const EntityFlags ConcealedFlag = (EntityFlags)4;
@@ -27,6 +30,7 @@ internal struct CensusWalker : ICensusSource
     // Plain references, held only between a snapshot and the visit that clears them.
     private static MyEntity?[] s_entities = new MyEntity?[1 << 14];
     private static bool s_stopped;
+    private static bool s_noTypes;
 
     // Kept, because making one for each pass is the costly part of asking.
     private static Process? s_process;
@@ -54,9 +58,7 @@ internal struct CensusWalker : ICensusSource
     public int Snapshot()
     {
         var entities = MyEntities.GetEntities();
-
-        if (entities.Count > s_entities.Length)
-            s_entities = new MyEntity?[entities.Count * 2];
+        MakeRoom(entities.Count);
 
         int count = 0;
 
@@ -71,6 +73,13 @@ internal struct CensusWalker : ICensusSource
         return count;
     }
 
+    // The snapshot only grows, and only when the world has grown past it.
+    private static void MakeRoom(int count)
+    {
+        if (count > s_entities.Length)
+            s_entities = new MyEntity?[count * 2];
+    }
+
     public void Visit(int index)
     {
         MyEntity? entity = s_entities[index];
@@ -83,7 +92,8 @@ internal struct CensusWalker : ICensusSource
         switch (entity)
         {
             case MyCubeGrid grid when !grid.IsPreview:
-                Census.AddGrid(FactionOfGrid(grid), grid.BlocksCount, grid.BlocksPCU, (grid.Flags & ConcealedFlag) != 0, grid.EntityId, OwnerOfGrid(grid), grid.IsStatic);
+                Census.AddGrid(FactionOfGrid(grid), grid.BlocksCount, grid.BlocksPCU, ((int)grid.Flags & (int)ConcealedFlag) != 0, grid.EntityId, OwnerOfGrid(grid), grid.IsStatic);
+                CountBlockTypes(grid);
                 break;
             case MyCharacter _:
                 Census.AddCharacter();
@@ -134,6 +144,35 @@ internal struct CensusWalker : ICensusSource
         ReadCpu();
     }
 
+    // The grid's own count by type, which the game keeps up as blocks come and go, so no block is looked at. The
+    // dictionary's enumerator is a struct, and a type's handle is a number it already has, so this allocates nothing.
+    private static void CountBlockTypes(MyCubeGrid grid)
+    {
+        if (s_noTypes)
+            return;
+
+        try
+        {
+            foreach (KeyValuePair<MyObjectBuilderType, int> pair in grid.BlocksCounters)
+            {
+                Type type = pair.Key;
+                if (type == null)
+                    continue;
+
+                long key = type.TypeHandle.Value.ToInt64();
+
+                if (Census.AddBlockType(key, pair.Value))
+                    CensusTypes.Note(key, type);
+            }
+        }
+        catch (Exception exception)
+        {
+            // The types are one chart, and the rest of the census still counts the blocks.
+            s_noTypes = true;
+            MonitorLog.Error("Monitor could not count blocks by type, so that chart stops. The rest of the census carries on.", exception);
+        }
+    }
+
     // One figure going missing is no reason to lose the rest of the census.
     private static void ReadCpu()
     {
@@ -148,7 +187,7 @@ internal struct CensusWalker : ICensusSource
         catch (Exception exception)
         {
             s_noCpu = true;
-            MonitorLog.Warning("Monitor can't read the server's CPU use here, so that figure stays at zero: " + exception.Message);
+            MonitorLog.Warning("Monitor can't read the server's CPU use here, so that figure stays at zero: " + exception.Message, exception);
         }
     }
 

@@ -1,12 +1,13 @@
+#nullable enable
 using Newtonsoft.Json;
 
-// What the shared services take from System.Text.Json, over the Newtonsoft that Torch already loads. Only
-// this plugin reads these files, so they don't have to match what Quasar's build writes.
-namespace System.Text.Json;
+namespace SenX.Monitor.Services;
 
-internal sealed class JsonException(string message, Exception inner) : Exception(message, inner);
-
-internal static class JsonSerializer
+/// <summary>
+/// The Torch build's copy of StateJson, over the Newtonsoft that Torch already loads. Only this plugin reads these
+/// files, so they don't have to match what Quasar's build writes.
+/// </summary>
+internal static class StateJson
 {
     public static string Serialize<T>(T value) => JsonConvert.SerializeObject(value);
 
@@ -16,9 +17,9 @@ internal static class JsonSerializer
         {
             return JsonConvert.DeserializeObject<T>(json);
         }
-        catch (Newtonsoft.Json.JsonException exception)
+        catch (JsonException exception)
         {
-            throw new JsonException(exception.Message, exception);
+            throw new InvalidDataException(exception.Message, exception);
         }
     }
 }

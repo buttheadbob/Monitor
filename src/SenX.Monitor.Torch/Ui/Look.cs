@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -29,7 +30,7 @@ public static class Look
 
     private static readonly Thickness s_rowGap = new(0, 0, 14, 6);
 
-    public static Brush Frozen(byte alpha, byte red, byte green, byte blue)
+    public static SolidColorBrush Frozen(byte alpha, byte red, byte green, byte blue)
     {
         var brush = new SolidColorBrush(Color.FromArgb(alpha, red, green, blue));
         brush.Freeze();
@@ -39,6 +40,15 @@ public static class Look
     public static string Num(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 
     public static string Num(double? value, string format) => value?.ToString(format, CultureInfo.InvariantCulture) ?? "-";
+
+    /// <summary>A count, such as "1,204", the same as Quasar's page whatever Windows' language. Null is a dash.</summary>
+    public static string Count(double? value) => value is { } count ? Math.Round(count, MidpointRounding.ToEven).ToString("N0", CultureInfo.InvariantCulture) : "-";
+
+    /// <summary>When something happened, in this machine's time, written as Quasar's page writes it, such as "2026-11-19 13:47".</summary>
+    public static string When(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>A time of day in this machine's time, such as "13:47:05".</summary>
+    public static string Clock(DateTime utc) => utc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
     /// <summary>The page's own heading size, for a section.</summary>
     public static TextBlock Heading(string text = "") => new()

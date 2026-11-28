@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -30,6 +31,7 @@ public sealed class FigureBox : Border
 
     public string Title
     {
+        get => _heading.Text;
         set => _heading.Text = value;
     }
 }
@@ -47,12 +49,15 @@ public sealed class Donut : FrameworkElement
 
     private readonly string _unit;
     private readonly double _smallest;
+    private readonly bool _whole;
     private List<ChartSlice> _slices = [];
 
-    public Donut(string unit = " ms", double smallest = 0.1d)
+    /// <param name="whole">Counts, such as blocks or players, which show with no decimals, as on the page.</param>
+    public Donut(string unit = " ms", double smallest = 0.1d, bool whole = false)
     {
         _unit = unit;
         _smallest = smallest;
+        _whole = whole;
     }
 
     /// <summary>Puts the slices in a frame with a title.</summary>
@@ -84,23 +89,23 @@ public sealed class Donut : FrameworkElement
             InvalidateVisual();
     }
 
-    protected override void OnRender(DrawingContext context)
+    protected override void OnRender(DrawingContext drawingContext)
     {
         Brush text = (Brush)GetValue(TextElement.ForegroundProperty);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
         if (_slices.Count == 0)
         {
-            context.PushOpacity(Look.SecondaryOpacity);
-            context.DrawText(new FormattedText("No data yet.", CultureInfo.CurrentCulture, FlowDirection.LeftToRight, s_typeface, TextSize, text, dpi), new Point(0d, 0d));
-            context.Pop();
+            drawingContext.PushOpacity(Look.SecondaryOpacity);
+            drawingContext.DrawText(new FormattedText("No data yet.", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, s_typeface, TextSize, text, dpi), new Point(0d, 0d));
+            drawingContext.Pop();
             return;
         }
 
         double total = Math.Max(_slices.Sum(slice => slice.Value), double.Epsilon);
         double angle = -90d;
         var center = new Point(RingSize / 2d, RingSize / 2d);
-        double radius = (RingSize - RingThickness) / 2d;
+        const double radius = (RingSize - RingThickness) / 2d;
 
         foreach (ChartSlice slice in _slices)
         {
@@ -110,9 +115,9 @@ public sealed class Donut : FrameworkElement
 
             // An arc can't go all the way round, so one slice takes the whole ring as a circle.
             if (sweep >= 359.99d)
-                context.DrawEllipse(null, pen, center, radius, radius);
+                drawingContext.DrawEllipse(null, pen, center, radius, radius);
             else
-                context.DrawGeometry(null, pen, Arc(center, radius, angle, sweep));
+                drawingContext.DrawGeometry(null, pen, Arc(center, radius, angle, sweep));
 
             angle += sweep;
         }
@@ -121,20 +126,25 @@ public sealed class Donut : FrameworkElement
 
         foreach (ChartSlice slice in _slices)
         {
-            context.DrawRectangle(ChartPaints.Of(slice.Color), null, new Rect(RingSize + LegendGap, top + 4d, 10d, 10d));
+            drawingContext.DrawRectangle(ChartPaints.Of(slice.Color), null, new Rect(RingSize + LegendGap, top + 4d, 10d, 10d));
 
-            string line = slice.Name + "  " + slice.Value.ToString("0.00", CultureInfo.InvariantCulture) + _unit;
-            var label = new FormattedText(line, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, s_typeface, TextSize, text, dpi)
+            var label = new FormattedText(LineOf(slice), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, s_typeface, TextSize, text, dpi)
             {
                 MaxTextWidth = Math.Max(1d, ActualWidth - RingSize - LegendGap - 15d),
                 MaxLineCount = 1,
                 Trimming = TextTrimming.CharacterEllipsis,
             };
 
-            context.DrawText(label, new Point(RingSize + LegendGap + 15d, top));
+            drawingContext.DrawText(label, new Point(RingSize + LegendGap + 15d, top));
             top += RowHeight;
         }
     }
+
+    private string LineOf(ChartSlice slice) =>
+        slice.Name + "  " + (_whole ? Look.Count(slice.Value) : slice.Value.ToString("0.00", CultureInfo.InvariantCulture)) + _unit;
+
+    /// <summary>What the legend says, biggest first. For tests.</summary>
+    internal List<string> Lines() => _slices.ConvertAll(LineOf);
 
     internal static StreamGeometry Arc(Point center, double radius, double startDegrees, double sweepDegrees)
     {
@@ -182,14 +192,24 @@ public sealed class Gauge : FrameworkElement
 
     public double Value
     {
+        get => _value;
         set
         {
-            if (value.Equals(_value))
+            // The same reading, or still no reading, needs no redraw.
+            if (double.IsNaN(value) ? double.IsNaN(_value) : Math.Abs(value - _value) < 1e-9)
                 return;
 
             _value = value;
             InvalidateVisual();
         }
+    }
+
+    private static string ColorFor(double share)
+    {
+        if (share >= 0.9d)
+            return ChartColors.Good;
+
+        return share >= 0.6d ? ChartColors.Network : ChartColors.Bad;
     }
 
     private static Pen FrozenPen(Brush brush)
@@ -209,29 +229,29 @@ public sealed class Gauge : FrameworkElement
             InvalidateVisual();
     }
 
-    protected override void OnRender(DrawingContext context)
+    protected override void OnRender(DrawingContext drawingContext)
     {
         var center = new Point(GaugeWidth / 2d, GaugeHeight - 8d);
         double value = double.IsNaN(_value) ? 0d : _value;
         double share = Math.Max(0d, Math.Min(1d, value));
 
-        context.DrawGeometry(null, s_track, Donut.Arc(center, Radius, 180d, 180d));
+        drawingContext.DrawGeometry(null, s_track, Donut.Arc(center, Radius, 180d, 180d));
 
         if (share > 0d)
         {
-            string color = share >= 0.9d ? ChartColors.Good : share >= 0.6d ? ChartColors.Network : ChartColors.Bad;
-            context.DrawGeometry(null, FrozenPen(ChartPaints.Of(color)), Donut.Arc(center, Radius, 180d, share * 180d));
+            string color = ColorFor(share);
+            drawingContext.DrawGeometry(null, FrozenPen(ChartPaints.Of(color)), Donut.Arc(center, Radius, 180d, share * 180d));
         }
 
         var text = new FormattedText(
             value.ToString("0.00", CultureInfo.InvariantCulture),
-            CultureInfo.CurrentCulture,
+            CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
             s_typeface,
             20d,
             (Brush)GetValue(TextElement.ForegroundProperty),
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-        context.DrawText(text, new Point(center.X - (text.Width / 2d), center.Y - text.Height));
+        drawingContext.DrawText(text, new Point(center.X - (text.Width / 2d), center.Y - text.Height));
     }
 }

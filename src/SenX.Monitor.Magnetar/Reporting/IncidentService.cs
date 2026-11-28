@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -20,7 +21,7 @@ namespace SenX.Monitor.Magnetar.Reporting;
 /// A spike is over by the time a run could start, so its evidence is the frames and calls around it.
 /// If Quasar is away, the oldest reports are dropped, and the worker carries on regardless.
 /// </summary>
-internal static unsafe class IncidentService
+internal static class IncidentService
 {
     private const int KeptReports = 8;
     private const int RowsPerList = 20;
@@ -33,7 +34,10 @@ internal static unsafe class IncidentService
     private static readonly ConcurrentDictionary<long, IncidentResultResponse> s_finished = new();
     private static readonly Queue<long> s_order = new();
 
-    private static TriggerSettings s_settings = new();
+    // Settings come from Quasar on the companion's thread and from chat commands on the game thread. Each change makes
+    // a new copy under this lock, and a published copy is never changed, so no change can be lost or seen half done.
+    private static readonly object s_settingsGate = new();
+    private static volatile TriggerSettings s_settings = new();
     private static Trip? s_waiting;
     private static string? s_notice;
     private static long s_lastId;
@@ -54,13 +58,22 @@ internal static unsafe class IncidentService
     {
         LagWatch.Tripped = OnTripped;
         LagWatch.JoinHitch = OnJoinHitch;
+        Capture.PhaseChanged = OnCapturePhase;
     }
 
     public static void Stop()
     {
         LagWatch.Tripped = null;
         LagWatch.JoinHitch = null;
+        Capture.PhaseChanged = null;
     }
+
+    // Written so the server log shows when a run was asked for and when it began measuring.
+    private static void OnCapturePhase(bool measuring, int seconds) =>
+        MonitorLog.Info(CapturePhaseText(measuring, seconds));
+
+    internal static string CapturePhaseText(bool measuring, int seconds) =>
+        (measuring ? "Monitor capture measuring: " : "Monitor capture requested: ") + seconds.ToString(CultureInfo.InvariantCulture) + " s";
 
     // Recorded so the hitch has a reason on the charts, and told to nobody, because it isn't lag anyone can act on.
     private static void OnJoinHitch(double ms) =>
@@ -69,9 +82,35 @@ internal static unsafe class IncidentService
 
     public static bool Enabled => LagWatch.Limits.Enabled;
 
-    /// <summary>Takes new limits, from Quasar or a command.</summary>
+    /// <summary>Takes new limits, from Quasar or a command. It keeps a copy, so the caller's object stays its own.</summary>
     public static void Configure(TriggerSettings settings)
     {
+        lock (s_settingsGate)
+            Apply(Copy(settings));
+    }
+
+    // Only under the lock. Everything that follows the settings is set from the one copy.
+    // What Quasar sends is limited there, and is limited again here, because this runs inside the game: a number out of range
+    // or not a number must never turn a cooldown off or make every second a slow one.
+    internal static TriggerSettings Limited(TriggerSettings given)
+    {
+        TriggerSettings settings = given.Copy();
+        settings.SimBelow = Within(settings.SimBelow, 0.1d, 0.98d, 0.8d);
+        settings.RecoverAbove = Within(settings.RecoverAbove, 0.11d, 0.99d, 0.95d);
+        settings.FrameP95AboveMs = Within(settings.FrameP95AboveMs, 0d, 60000d, 0d);
+        settings.SpikeMs = Within(settings.SpikeMs, 0d, 600000d, 0d);
+        settings.PlayerTestLowestSim = Within(settings.PlayerTestLowestSim, 0d, 1d, 0.8d);
+        settings.PlayerTestSeconds = Math.Min(Math.Max(settings.PlayerTestSeconds, 1), 60);
+        settings.PlayerTestCooldownSeconds = Math.Min(Math.Max(settings.PlayerTestCooldownSeconds, 60), 86400);
+        return settings;
+    }
+
+    private static double Within(double value, double least, double most, double otherwise) =>
+        double.IsNaN(value) || double.IsInfinity(value) ? otherwise : Math.Min(Math.Max(value, least), most);
+
+    private static void Apply(TriggerSettings given)
+    {
+        TriggerSettings settings = Limited(given);
         s_settings = settings;
         PlayerCommands.Configure(settings);
 
@@ -79,20 +118,70 @@ internal static unsafe class IncidentService
         {
             Enabled = settings.Enabled,
             SimBelow = settings.SimBelow,
+            RecoverAbove = Math.Max(settings.RecoverAbove, settings.SimBelow),
             FrameP95AboveMs = settings.FrameP95AboveMs,
             Seconds = Math.Max(settings.Seconds, 1),
             SpikeMs = settings.SpikeMs,
             CooldownSeconds = Math.Max(settings.CooldownSeconds, 0),
             JoinGraceSeconds = Math.Max(settings.JoinGraceSeconds, 0),
         };
+
+        ThreadCpu.Enabled = settings.NotRunning;
+        Allocations.Enabled = settings.Allocations;
+        MonitorDebugLogs.On = settings.DebugLogs;
+    }
+
+    /// <summary>Turns Monitor's info and warning lines in the log on or off, and keeps it in the settings, so a later <see cref="Configure"/> agrees.</summary>
+    public static void SetDebugLogs(bool on)
+    {
+        lock (s_settingsGate)
+        {
+            TriggerSettings next = Copy(s_settings);
+            next.DebugLogs = on;
+            s_settings = next;
+            MonitorDebugLogs.On = on;
+        }
     }
 
     /// <summary>Turns noticing lag on or off, leaving the limits alone.</summary>
     public static void SetEnabled(bool enabled)
     {
-        s_settings.Enabled = enabled;
-        Configure(s_settings);
+        lock (s_settingsGate)
+        {
+            TriggerSettings next = Copy(s_settings);
+            next.Enabled = enabled;
+            Apply(next);
+        }
     }
+
+    /// <summary>Turns the Advanced "Not running" measurement on or off, and keeps it in the settings, so a later <see cref="Configure"/> agrees.</summary>
+    public static void SetNotRunning(bool on)
+    {
+        lock (s_settingsGate)
+        {
+            TriggerSettings next = Copy(s_settings);
+            next.NotRunning = on;
+            s_settings = next;
+            ThreadCpu.Enabled = on;
+        }
+    }
+
+    /// <summary>Turns the Advanced "Who allocates" measurement on or off, and keeps it in the settings, so a later <see cref="Configure"/> agrees.</summary>
+    public static void SetAllocations(bool on)
+    {
+        lock (s_settingsGate)
+        {
+            TriggerSettings next = Copy(s_settings);
+            next.Allocations = on;
+            s_settings = next;
+            Allocations.Enabled = on;
+        }
+    }
+
+    /// <summary>The settings in use, for tests. Never change it: it's shared, and a change goes through the setters.</summary>
+    internal static TriggerSettings Settings => s_settings;
+
+    private static TriggerSettings Copy(TriggerSettings settings) => settings.Copy();
 
     // At the end of a frame, on the game thread.
     private static void OnTripped(LagReason reason, double value)
@@ -107,10 +196,10 @@ internal static unsafe class IncidentService
         };
 
         Markers.AddLag((uint)trip.Id);
-        MonitorLog.Info("Monitor noticed lag: " + reason + ".");
         s_notice = "Monitor noticed lag, and is gathering the evidence.";
 
         int seconds = Math.Min(s_settings.RunSeconds, CaptureArgs.MaxSeconds);
+        string noticed = LagText(reason, value, LagWatch.Limits);
 
         if (reason == LagReason.Spike)
             trip.NoRun = "a spike is over before a run could start";
@@ -119,6 +208,7 @@ internal static unsafe class IncidentService
 
         if (trip.NoRun != null)
         {
+            MonitorLog.Info(noticed + (reason == LagReason.Spike ? " A spike gets no run." : " No run, because " + trip.NoRun + "."));
             s_waiting = trip;
             return;
         }
@@ -131,17 +221,36 @@ internal static unsafe class IncidentService
             clusters = trip.ClusterProblem == null;
         }
 
-        CaptureStart started = Capture.TryStart(seconds, null, result => Finish(trip, result), clusters);
+        CaptureStart started = Capture.TryStart(seconds, null, result => Finish(trip, result), clusters, RunWords.LagLabel);
 
         if (started == CaptureStart.Started)
         {
+            MonitorLog.Info(noticed + " Measuring for " + seconds.ToString(CultureInfo.InvariantCulture) + " s; the evidence goes to the Incidents tab.");
             Volatile.Write(ref s_runningId, trip.Id);
             ServerApi.Instance.NoteTriggeredRun(seconds);
             return;
         }
 
-        trip.NoRun = "the run didn't start: " + started;
+        trip.NoRun = RunWords.Why(started);
+        MonitorLog.Info(noticed + " No run, because " + trip.NoRun + ".");
         s_waiting = trip;
+    }
+
+    /// <summary>What was noticed, with the limit it passed, for the log.</summary>
+    internal static string LagText(LagReason reason, double value, LagLimits limits)
+    {
+        switch (reason)
+        {
+            case LagReason.Spike:
+                return "Monitor noticed lag: one frame took " + value.ToString("0", CultureInfo.InvariantCulture) + " ms (limit "
+                       + limits.SpikeMs.ToString("0", CultureInfo.InvariantCulture) + " ms).";
+            case LagReason.FrameTime:
+                return "Monitor noticed lag: frame p95 " + value.ToString("0.00", CultureInfo.InvariantCulture) + " ms, over "
+                       + limits.FrameP95AboveMs.ToString("0.00", CultureInfo.InvariantCulture) + " ms for " + limits.Seconds.ToString(CultureInfo.InvariantCulture) + " s.";
+            default:
+                return "Monitor noticed lag: sim speed " + value.ToString("0.00", CultureInfo.InvariantCulture) + ", under "
+                       + limits.SimBelow.ToString("0.00", CultureInfo.InvariantCulture) + " for " + limits.Seconds.ToString(CultureInfo.InvariantCulture) + " s.";
+        }
     }
 
     /// <summary>Reports a trip that has no run. Called each frame on the game thread, off the frame hook.</summary>
@@ -178,7 +287,7 @@ internal static unsafe class IncidentService
         }
         catch (Exception exception)
         {
-            MonitorLog.Warning("Monitor could not tell admins about lag: " + exception.Message);
+            MonitorLog.Warning("Monitor could not tell admins about lag: " + exception.Message, exception);
         }
     }
 
@@ -187,13 +296,23 @@ internal static unsafe class IncidentService
         RunRow? grid = report.Run?.Rows.Find(row => row.List == RunLists.Grids);
 
         if (grid != null)
-            return "Monitor's evidence is in. The costliest grid was " + grid.Name + ", at " + (grid.MainMsPerFrame + grid.WorkerMsPerFrame).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ms/f.";
+            return "Monitor's evidence is in. The costliest grid was " + ChatName(grid.Name) + ": " + grid.MainMsPerFrame.ToString("0.00", CultureInfo.InvariantCulture) + " ms/f on the game thread. The Incidents tab has the rest.";
 
         SlowCallRow? call = report.SlowCalls.Count > 0 ? report.SlowCalls[0] : null;
 
         return call == null
             ? "Monitor's evidence is in, on the Incidents tab."
-            : "Monitor's evidence is in. The slowest call was " + call.Name + ", at " + call.Ms.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms.";
+            : "Monitor's evidence is in. The slowest call was " + ChatName(call.Name) + ", at " + call.Ms.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " ms.";
+    }
+
+    private const int ChatNameLimit = 80;
+
+    // A grid is named by a player and a call by a plugin, and this goes to every admin's chat as one line. A name with a line
+    // break could pose as another message, and a long one could push the whole notice past what the game accepts.
+    private static string ChatName(string name)
+    {
+        string oneLine = name.Replace('\r', ' ').Replace('\n', ' ');
+        return oneLine.Length <= ChatNameLimit ? oneLine : oneLine.Substring(0, ChatNameLimit) + "...";
     }
 
     private static void Finish(Trip trip, CaptureResult? result)
@@ -218,7 +337,12 @@ internal static unsafe class IncidentService
             }
             else
             {
-                if (trip.NoRun == null)
+                // An admin ended it, which isn't a failure.
+                if (trip.NoRun == null && Capture.Stopped)
+                {
+                    report.NoRun = "an admin stopped the run";
+                }
+                else if (trip.NoRun == null)
                 {
                     report.NoRun = "the run failed, and the details are in the server log";
                     MonitorLog.Error("The run after a lag trip failed.", Capture.Fault ?? new InvalidOperationException("The run ended with no result."));
@@ -247,13 +371,13 @@ internal static unsafe class IncidentService
     // because the window is still in it. Should a long run outlast it, there are fewer frames to show.
     private static List<IncidentFrame> FramesAround(Trip trip)
     {
-        RecordRing ring = FrameEngine.Flight;
+        var ring = FrameEngine.Flight;
         var worst = new List<FrameRecord>(WorstFrames + 1);
         FrameRecord row = default;
 
         for (long sequence = Math.Max(trip.FlightHead - FramesBefore, 0L); sequence < trip.FlightHead; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row))
+            if (!ring.TryCopy(sequence, out row))
                 continue;
 
             if (worst.Count == WorstFrames && row.BusyUnits <= worst[worst.Count - 1].BusyUnits)
@@ -270,7 +394,7 @@ internal static unsafe class IncidentService
                 worst.RemoveAt(WorstFrames);
         }
 
-        return worst.Select(ToFrame).ToList();
+        return worst.ConvertAll(ToFrame);
     }
 
     private static IncidentFrame ToFrame(FrameRecord row)
@@ -280,9 +404,19 @@ internal static unsafe class IncidentService
         for (int scope = 1; scope < Scope.Count; scope++)
             scopes[scope] = row.ScopeUnits[scope];
 
-        int collection = (row.Flags & FrameFlags.Gen2) != 0 ? 2 : (row.Flags & FrameFlags.Gen1) != 0 ? 1 : (row.Flags & FrameFlags.Gen0) != 0 ? 0 : -1;
+        return new IncidentFrame { Frame = (long)row.Frame, Ms = row.BusyUnits / 10000d, ScopeUnits = scopes, Collection = CollectionOf(row.Flags) };
+    }
 
-        return new IncidentFrame { Frame = (long)row.Frame, Ms = row.BusyUnits / 10000d, ScopeUnits = scopes, Collection = collection };
+    // The highest garbage collection generation that ran in the frame, or -1 for none.
+    private static int CollectionOf(FrameFlags flags)
+    {
+        if (flags.Has(FrameFlags.Gen2))
+            return 2;
+
+        if (flags.Has(FrameFlags.Gen1))
+            return 1;
+
+        return flags.Has(FrameFlags.Gen0) ? 0 : -1;
     }
 
     // A report holds a whole run, so it only becomes JSON when it's asked for, off the game thread. Lag is no time for a big string.

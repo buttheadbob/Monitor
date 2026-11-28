@@ -1,6 +1,6 @@
+#nullable enable
 using System.Windows;
 using System.Windows.Controls;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 
@@ -34,10 +34,16 @@ public sealed class ChartBoard(MonitorServices services)
 
     public IReadOnlyList<ChartMarker> Markers { get; private set; } = [];
 
-    /// <summary>A titled chart that belongs to this board.</summary>
-    public ChartBox Chart(string id, string title, bool wide = false)
+    /// <summary>
+    /// Fetches no more often than this, for charts that read more history and only change with each collection pass,
+    /// as the browser's pages ask for them. Zero keeps the usual pace.
+    /// </summary>
+    public int MinimumRefreshSeconds { get; init; }
+
+    /// <summary>A titled chart that belongs to this board, with a line under the title that says how to read it, if given.</summary>
+    public ChartBox Chart(string id, string title, bool wide = false, string? caption = null)
     {
-        var box = new ChartBox(this, id, title);
+        var box = new ChartBox(this, id, title, caption);
         FlowGrid.SetWide(box, wide);
         _boxes.Add(box);
         return box;
@@ -77,13 +83,13 @@ public sealed class ChartBoard(MonitorServices services)
         if (_request == null || _request.To != null || second < _nextRefresh)
             return;
 
-        _nextRefresh = second + (_request.Minutes > LongRangeMinutes ? LongRangeRefreshSeconds : ShortRangeRefreshSeconds);
+        _nextRefresh = second + Math.Max(MinimumRefreshSeconds, _request.Minutes > LongRangeMinutes ? LongRangeRefreshSeconds : ShortRangeRefreshSeconds);
         Refresh();
     }
 
     public void MoveCursor(double? time)
     {
-        if (time == Cursor)
+        if (SameTime(time, Cursor))
             return;
 
         Cursor = time;
@@ -107,39 +113,63 @@ public sealed class ChartBoard(MonitorServices services)
         Redraw();
     }
 
+    // Cursor times come from mouse positions, which are seconds apart on any chart, so closer than a microsecond is the same place.
+    private static bool SameTime(double? first, double? second)
+    {
+        if (first is not { } a || second is not { } b)
+            return first.HasValue == second.HasValue;
+
+        return Math.Abs(a - b) < 1e-6;
+    }
+
     private void Redraw()
     {
         foreach (ChartBox box in _boxes)
             box.Chart.Redraw();
     }
 
-    // An event handler in all but name, so nothing may escape it.
-    private async void Refresh()
+    private void Refresh()
     {
         if (_busy || _request is not { } request)
             return;
 
         _busy = true;
+        _ = BuildAndApplyAsync(request);
+    }
 
+    // Nothing may escape this, because nobody waits for it: the whole body is guarded and every failure is logged.
+    private async Task BuildAndApplyAsync(ChartRequest request)
+    {
         try
         {
-            ChartsResponse charts = await Task.Run(() => Build(request));
+            try
+            {
+                ChartsResponse charts = await Task.Run(() => Build(request), services.ApplicationStopping);
 
-            if (request == _request)
-                Apply(charts);
+                if (request == _request)
+                    Apply(charts);
+            }
+            catch (OperationCanceledException) when (services.ApplicationStopping.IsCancellationRequested)
+            {
+                // Torch is closing, and that's no failure.
+            }
+            catch (Exception exception)
+            {
+                MonitorLogSink.Warning(nameof(ChartBoard), "Monitor could not build its charts.", exception);
+            }
+            finally
+            {
+                _busy = false;
+            }
+
+            // What's wanted changed while that was building, and a fixed stretch gets no second chance from the clock.
+            if (_request != null && request != _request)
+                Refresh();
         }
         catch (Exception exception)
         {
-            MonitorLogSink.Write?.Invoke("Monitor could not build its charts.", exception);
+            MonitorLogSink.Warning(nameof(ChartBoard), "Monitor could not refresh its charts.", exception);
         }
-        finally
-        {
-            _busy = false;
-        }
-
-        // What's wanted changed while that was building, and a fixed stretch gets no second chance from the clock.
-        if (_request != null && request != _request)
-            Refresh();
     }
 
     private ChartsResponse Build(ChartRequest request)
@@ -176,7 +206,7 @@ public sealed class ChartBox : Border
     private readonly TextBlock _empty = new() { Text = "No data for this range yet.", Opacity = Look.SecondaryOpacity, Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBlock _title;
 
-    public ChartBox(ChartBoard board, string id, string title)
+    public ChartBox(ChartBoard board, string id, string title, string? caption = null)
     {
         Id = id;
         Chart = new ChartView(board);
@@ -191,6 +221,10 @@ public sealed class ChartBox : Border
 
         var stack = new StackPanel();
         stack.Children.Add(_title);
+
+        if (caption != null)
+            stack.Children.Add(Look.Hint(caption));
+
         stack.Children.Add(Chart);
         stack.Children.Add(_empty);
         Child = stack;
@@ -203,6 +237,7 @@ public sealed class ChartBox : Border
 
     public string Title
     {
+        get => _title.Text;
         set => _title.Text = value;
     }
 

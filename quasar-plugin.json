@@ -1,7 +1,7 @@
 {
   "id": "senx.monitor",
   "displayName": "Monitor",
-  "version": "0.1.0",
+  "version": "0.1.0.1",
   "entryAssembly": "SenX.Monitor.Quasar.dll",
   "entryType": "SenX.Monitor.Quasar.MonitorQuasarPlugin",
   "projectPath": "src/SenX.Monitor.Quasar/SenX.Monitor.Quasar.csproj",

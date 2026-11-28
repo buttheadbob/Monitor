@@ -1,3 +1,4 @@
+#nullable enable
 using System.Windows;
 using System.Windows.Controls;
 using SenX.Monitor.Services;
@@ -57,9 +58,9 @@ public abstract class MonitorTab : ContentControl
     /// <summary>Whether it's time for <see cref="Refresh"/>.</summary>
     public bool Refreshes(int second) => RefreshSeconds > 0 && second % RefreshSeconds == 0;
 
-    protected ChartBoard NewBoard()
+    protected ChartBoard NewBoard(int minimumRefreshSeconds = 0)
     {
-        var board = new ChartBoard(Services);
+        var board = new ChartBoard(Services) { MinimumRefreshSeconds = minimumRefreshSeconds };
         _boards.Add(board);
         return board;
     }
@@ -71,7 +72,10 @@ public abstract class MonitorTab : ContentControl
     }
 
     /// <summary>Runs an action that talks to the server, saying what went wrong rather than letting it escape.</summary>
-    protected async void Guarded(Func<Task> action, Action<string> report)
+    protected void Guarded(Func<Task> action, Action<string> report) => _ = GuardedAsync(action, report);
+
+    // Nothing may escape this, because nobody waits for it, so every failure is caught here.
+    private static async Task GuardedAsync(Func<Task> action, Action<string> report)
     {
         try
         {
@@ -87,6 +91,8 @@ public abstract class MonitorTab : ContentControl
         }
         catch (Exception exception)
         {
+            // The page shows the short reason, and the log gets the whole of it for whoever looks into it.
+            MonitorLogSink.Error(nameof(MonitorTab), "A Monitor page action failed.", exception);
             report("That failed: " + exception.Message);
         }
     }

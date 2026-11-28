@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Text;
@@ -52,7 +53,7 @@ internal static class CodeOwners
         catch (Exception exception)
         {
             // One odd type shouldn't stop the totals, and it only costs its own row.
-            MonitorLog.Warning("Monitor could not tell whose code a type is: " + exception.Message);
+            MonitorLog.Warning("Monitor could not tell whose code a type is: " + exception.Message, exception);
             return NoOwner;
         }
     }

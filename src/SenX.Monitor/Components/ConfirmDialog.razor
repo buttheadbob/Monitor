@@ -1,0 +1,118 @@
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject MonitorAssets Files
+
+@* Asks before something that can't be undone, in the browser's own dialog. The message names the dialog and describes it, and
+   Cancel has the focus, so Enter straight after it opens never confirms. *@
+<dialog class="monitor-dialog" @ref="_dialog" open="@_fallback" aria-labelledby="@_id" aria-describedby="@_id" @oncancel="EscapedAsync">
+    <p id="@_id">@(_text.Length > 0 ? _text : Message)</p>
+    <div class="monitor-row">
+        <button type="button" class="monitor-danger" @onclick="ConfirmAsync">@ConfirmLabel</button>
+        <button type="button" class="monitor-secondary" autofocus @ref="_cancel" @onclick="CancelAsync">Cancel</button>
+    </div>
+</dialog>
+
+@code {
+    private readonly string _id = "monitor-dialog-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+    private ElementReference _dialog;
+    private ElementReference _cancel;
+    private IJSObjectReference? _module;
+    private bool _fallback;
+    private bool _pendingOpen;
+    private string _text = string.Empty;
+
+    [Parameter] public string Message { get; set; } = string.Empty;
+
+    [Parameter] public string ConfirmLabel { get; set; } = "Delete";
+
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    /// <summary>Asked when the dialog was closed without confirming, by Cancel or by Escape.</summary>
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    /// <summary>
+    /// Shows the dialog with a message. It is drawn first and opened after, so what it says is in it when it opens, and
+    /// the browser reads its name and description from the first.
+    /// </summary>
+    public Task OpenAsync(string? message = null)
+    {
+        _text = message ?? Message;
+        _pendingOpen = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_pendingOpen)
+            return;
+
+        _pendingOpen = false;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Navigation.ToAbsoluteUri(Files.Base + "monitor-dialog.js").ToString());
+
+            // Over the page, with the focus on Cancel. The browser would give it to the first button, which deletes.
+            if (await _module.InvokeAsync<bool>("open", _dialog, _cancel))
+                return;
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // Falls through to showing it in the page.
+        }
+
+        // A browser without modal dialogs still shows it, just not over the page.
+        _fallback = true;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmAsync()
+    {
+        await CloseAsync();
+        await OnConfirm.InvokeAsync();
+    }
+
+    private async Task CancelAsync()
+    {
+        await CloseAsync();
+        await OnCancel.InvokeAsync();
+    }
+
+    // Escape closes the dialog by itself, and says so here.
+    private Task EscapedAsync() => OnCancel.InvokeAsync();
+
+    private async Task CloseAsync()
+    {
+        _fallback = false;
+
+        if (_module == null)
+            return;
+
+        try
+        {
+            await _module.InvokeVoidAsync("close", _dialog);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // The page is gone or already closed the dialog, so there's nothing left to close.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module == null)
+            return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // The browser went away first, which cleaned up for us.
+        }
+    }
+}

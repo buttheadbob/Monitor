@@ -1,4 +1,6 @@
+#nullable enable
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 
 namespace SenX.Monitor.Services;
 
@@ -10,6 +12,9 @@ internal sealed class ImageCanvas
 {
     private static readonly byte[] s_signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly uint[] s_crcTable = MakeCrcTable();
+    private static readonly byte[] s_headerName = [(byte)'I', (byte)'H', (byte)'D', (byte)'R'];
+    private static readonly byte[] s_dataName = [(byte)'I', (byte)'D', (byte)'A', (byte)'T'];
+    private static readonly byte[] s_endName = [(byte)'I', (byte)'E', (byte)'N', (byte)'D'];
 
     private readonly byte[] _pixels;
     private readonly byte[] _mask;
@@ -62,8 +67,16 @@ internal sealed class ImageCanvas
         }
     }
 
+    /// <summary>A straight line between two points.</summary>
+    public void Line((double X, double Y) from, (double X, double Y) to, double thickness, int color, double alpha = 1d)
+    {
+        var area = new Area(this);
+        Mark(from, to, thickness, ref area);
+        Composite(ref area, color, alpha);
+    }
+
     /// <summary>A line through these points, drawn all at once, so its joins aren't darker than the rest of it.</summary>
-    public void Stroke(IReadOnlyList<(double X, double Y)> points, double thickness, int color, double alpha = 1d)
+    public void Stroke(List<(double X, double Y)> points, double thickness, int color, double alpha = 1d)
     {
         if (points.Count < 2)
             return;
@@ -76,19 +89,8 @@ internal sealed class ImageCanvas
         Composite(ref area, color, alpha);
     }
 
-    /// <summary>Several separate strokes as one shape, which is how a letter is drawn.</summary>
-    public void StrokeAll(IEnumerable<IReadOnlyList<(double X, double Y)>> strokes, double thickness, int color)
-    {
-        var area = new Area(this);
-
-        foreach (IReadOnlyList<(double X, double Y)> stroke in strokes)
-        {
-            for (int point = 1; point < stroke.Count; point++)
-                Mark(stroke[point - 1], stroke[point], thickness, ref area);
-        }
-
-        Composite(ref area, color, 1d);
-    }
+    /// <summary>Starts a shape made of several strokes, such as a letter, so it's composited once with <see cref="Composite"/>.</summary>
+    public Area StartShape() => new(this);
 
     public void Dashed((double X, double Y) from, (double X, double Y) to, double thickness, int color, double dash = 6d, double gap = 4d)
     {
@@ -99,17 +101,17 @@ internal sealed class ImageCanvas
             double start = at / length;
             double end = Math.Min(at + dash, length) / length;
 
-            Stroke(
-                [
-                    (from.X + ((to.X - from.X) * start), from.Y + ((to.Y - from.Y) * start)),
-                    (from.X + ((to.X - from.X) * end), from.Y + ((to.Y - from.Y) * end)),
-                ],
+            Line(
+                (from.X + ((to.X - from.X) * start), from.Y + ((to.Y - from.Y) * start)),
+                (from.X + ((to.X - from.X) * end), from.Y + ((to.Y - from.Y) * end)),
                 thickness,
                 color);
         }
     }
 
-    private struct Area(ImageCanvas canvas)
+    /// <summary>The box a shape's marks fall in, so only that part is composited. Never marshalled, so its layout is free.</summary>
+    [StructLayout(LayoutKind.Auto)]
+    public struct Area(ImageCanvas canvas)
     {
         public int Left = canvas.Width;
         public int Right = -1;
@@ -117,8 +119,8 @@ internal sealed class ImageCanvas
         public int Bottom = -1;
     }
 
-    // Each pixel keeps how much of it the line covers, measured by its distance from the line.
-    private void Mark((double X, double Y) from, (double X, double Y) to, double thickness, ref Area area)
+    /// <summary>Marks one segment of a shape. Each pixel keeps how much of it the line covers, measured by its distance from the line.</summary>
+    public void Mark((double X, double Y) from, (double X, double Y) to, double thickness, ref Area area)
     {
         double half = thickness / 2d;
         int left = Math.Max((int)Math.Floor(Math.Min(from.X, to.X) - half - 1d), 0);
@@ -158,7 +160,8 @@ internal sealed class ImageCanvas
         area.Bottom = Math.Max(area.Bottom, bottom);
     }
 
-    private void Composite(ref Area area, int color, double alpha)
+    /// <summary>Paints a shape's marks in one colour and clears them.</summary>
+    public void Composite(ref Area area, int color, double alpha)
     {
         for (int y = area.Top; y <= area.Bottom; y++)
         {
@@ -188,35 +191,43 @@ internal sealed class ImageCanvas
     private static byte Mix(byte under, int over, double alpha) => (byte)(under + ((over - under) * alpha) + 0.5d);
 
     /// <summary>The picture as a PNG file.</summary>
-    public byte[] ToPng()
+    public async Task<byte[]> ToPngAsync(CancellationToken cancellationToken = default)
     {
-        using var file = new MemoryStream();
-
-        file.Write(s_signature, 0, s_signature.Length);
+        byte[] packed = await PackedAsync(cancellationToken).ConfigureAwait(false);
 
         var header = new byte[13];
         WriteBigEndian(header, 0, (uint)Width);
         WriteBigEndian(header, 4, (uint)Height);
         header[8] = 8; // Bits a channel
         header[9] = 2; // Red, green and blue
-        WriteChunk(file, "IHDR", header, header.Length);
 
-        byte[] packed = Packed();
-        WriteChunk(file, "IDAT", packed, packed.Length);
-        WriteChunk(file, "IEND", [], 0);
+        // The file's size is known up front, so it's written straight into one array.
+        var file = new byte[s_signature.Length + ChunkBytes(header.Length) + ChunkBytes(packed.Length) + ChunkBytes(0)];
+        Buffer.BlockCopy(s_signature, 0, file, 0, s_signature.Length);
+        int at = s_signature.Length;
+        at = WriteChunk(file, at, s_headerName, header, header.Length);
+        at = WriteChunk(file, at, s_dataName, packed, packed.Length);
+        WriteChunk(file, at, s_endName, [], 0);
 
-        return file.ToArray();
+        return file;
     }
 
+    // Length, name, data and check.
+    private static int ChunkBytes(int length) => 4 + 4 + length + 4;
+
     // Each row is stored as its difference from the row above, which leaves a chart's flat colours mostly zeros.
-    private byte[] Packed()
+    private async Task<byte[]> PackedAsync(CancellationToken cancellationToken)
     {
         const byte UpFilter = 2;
         int rowBytes = Width * 3;
         var row = new byte[rowBytes + 1];
         row[0] = UpFilter;
 
+#if NETCOREAPP
+        await using var packed = new MemoryStream();
+#else
         using var packed = new MemoryStream();
+#endif
 
         // The two bytes zlib starts with: deflate with a 32 KB window, at the default level.
         packed.WriteByte(0x78);
@@ -225,7 +236,11 @@ internal sealed class ImageCanvas
         uint low = 1U;
         uint high = 0U;
 
+#if NETCOREAPP
+        await using (var deflate = new DeflateStream(packed, CompressionLevel.Optimal, leaveOpen: true))
+#else
         using (var deflate = new DeflateStream(packed, CompressionLevel.Optimal, leaveOpen: true))
+#endif
         {
             for (int y = 0; y < Height; y++)
             {
@@ -234,7 +249,11 @@ internal sealed class ImageCanvas
                 for (int i = 0; i < rowBytes; i++)
                     row[i + 1] = (byte)(_pixels[start + i] - (y == 0 ? 0 : _pixels[start + i - rowBytes]));
 
-                deflate.Write(row, 0, row.Length);
+#if NETCOREAPP
+                await deflate.WriteAsync(row.AsMemory(), cancellationToken).ConfigureAwait(false);
+#else
+                await deflate.WriteAsync(row, 0, row.Length, cancellationToken).ConfigureAwait(false);
+#endif
 
                 // Adler-32, which is the check zlib ends with.
                 foreach (byte value in row)
@@ -245,22 +264,20 @@ internal sealed class ImageCanvas
             }
         }
 
-        var check = new byte[4];
-        WriteBigEndian(check, 0, (high << 16) | low);
-        packed.Write(check, 0, check.Length);
+        // The Adler-32 check goes on the end of what deflate wrote.
+        byte[] deflated = packed.ToArray();
+        var result = new byte[deflated.Length + 4];
+        Buffer.BlockCopy(deflated, 0, result, 0, deflated.Length);
+        WriteBigEndian(result, deflated.Length, (high << 16) | low);
 
-        return packed.ToArray();
+        return result;
     }
 
-    private static void WriteChunk(Stream file, string kind, byte[] data, int length)
+    private static int WriteChunk(byte[] file, int at, byte[] name, byte[] data, int length)
     {
-        var size = new byte[4];
-        WriteBigEndian(size, 0, (uint)length);
-        file.Write(size, 0, size.Length);
-
-        byte[] name = System.Text.Encoding.ASCII.GetBytes(kind);
-        file.Write(name, 0, name.Length);
-        file.Write(data, 0, length);
+        WriteBigEndian(file, at, (uint)length);
+        Buffer.BlockCopy(name, 0, file, at + 4, name.Length);
+        Buffer.BlockCopy(data, 0, file, at + 8, length);
 
         uint crc = 0xFFFFFFFFU;
 
@@ -270,9 +287,8 @@ internal sealed class ImageCanvas
         for (int i = 0; i < length; i++)
             crc = s_crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
 
-        var end = new byte[4];
-        WriteBigEndian(end, 0, crc ^ 0xFFFFFFFFU);
-        file.Write(end, 0, end.Length);
+        WriteBigEndian(file, at + 8 + length, crc ^ 0xFFFFFFFFU);
+        return at + ChunkBytes(length);
     }
 
     private static void WriteBigEndian(byte[] target, int at, uint value)

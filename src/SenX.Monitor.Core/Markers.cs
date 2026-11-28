@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -40,24 +41,24 @@ public struct MarkerRecord
 /// and the ring has one writer, so a moment is only counted here, and the game thread writes it on its
 /// next frame. Restarts and plugin or mod changes aren't here, because Quasar works those out itself.
 /// </summary>
-public static unsafe class Markers
+public static class Markers
 {
     /// <summary>About a day of five-minute saves, far longer than Quasar is ever away for.</summary>
     public const int RingRows = 1 << 8;
 
-    private static RecordRing? s_rows;
+    private static RecordRing<MarkerRecord>? s_rows;
     private static int s_saved;
     private static int s_saveFailed;
     private static long s_lastSave;
     private static long s_lastSpawn;
     private static int s_detail;
 
-    public static RecordRing Rows => s_rows!;
+    public static RecordRing<MarkerRecord> Rows => s_rows!;
 
     internal static void Initialize()
     {
         if (s_rows == null)
-            s_rows = new RecordRing(sizeof(MarkerRecord), RingRows);
+            s_rows = new RecordRing<MarkerRecord>(RingRows);
     }
 
     /// <summary>Says a world save ended. From any thread.</summary>
@@ -139,10 +140,10 @@ public static unsafe class Markers
 
     private static void Write(MarkerKind kind, uint value)
     {
-        var record = (MarkerRecord*)s_rows!.Reserve();
-        record->UnitsSinceStart = FrameEngine.UnitsSinceStart(Clock.Now());
-        record->Kind = (uint)kind;
-        record->Value = value;
+        ref MarkerRecord record = ref s_rows!.Reserve();
+        record.UnitsSinceStart = FrameEngine.UnitsSinceStart(Clock.Now());
+        record.Kind = (uint)kind;
+        record.Value = value;
         s_rows.Commit();
     }
 }

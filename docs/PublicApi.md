@@ -1,13 +1,14 @@
 # Public API
 
-Other plugins can read Monitor's data and ask for runs. There are two ways in, and both lead to the same tools for one server, `IMonitorTools`:
+Other plugins can read Monitor's data and ask for runs. There are three ways in, and all lead to the same tools for one server, `IMonitorTools`, with the same replies:
 
 | | For | Reaches | Get it from |
 |---|---|---|---|
 | `IMonitorApi` | Quasar plugins | Every server Quasar has data on, connected or not | Quasar's services, then `For(server)` for one server's tools |
-| `IMonitorServerApi` | Server plugins, on Magnetar and Torch | Only the server it's running on | `MonitorServerApi.Current` |
+| Monitor's topics | Server plugins on Magnetar | Only the server it's running on | PluginSdk's plugin message channel, with JSON in and out. See [On a Magnetar server](#on-a-magnetar-server) |
+| `IMonitorServerApi` | Torch plugins (Torch isn't supported) | Only the server it's running on | `MonitorServerApi.Current` |
 
-Everything is in `SenX.Monitor.Api`, which is netstandard2.0 so Legacy servers can load it.
+The types are in `SenX.Monitor.Api`, which is netstandard2.0 so Legacy servers can load it. A Magnetar server plugin doesn't reference it: it copies the records it needs, or just their JSON shapes.
 
 The tools work the same everywhere, and they reach as far as the host's data does:
 
@@ -17,9 +18,7 @@ The tools work the same everywhere, and they reach as far as the host's data doe
 | Saved runs | All of them | All of them | The latest one |
 | Incidents | Yes | Yes | No, because Quasar keeps those |
 
-Monitor itself has been tested on all three hosts, but no other plugin has called this API on a real server yet.
-
-`samples/ApiConsumer` is a working example.
+`samples/ApiConsumer` is a working Quasar plugin, and `samples/ServerApiConsumer` a working Magnetar server plugin.
 
 ## Referencing it
 
@@ -31,13 +30,11 @@ Monitor is open source, so link straight to its project and don't ship the assem
 
 Quasar loads every plugin into one context, and resolves assemblies by name from every enabled plugin's folder. So a copy in your plugin's folder could load in place of Monitor's, and an old one could break Monitor itself. Monitor brings the one copy.
 
-On MagnetarHub, put Monitor's id, `f58cf508-46b1-4964-9836-fd42429adbe0`, in `DependencyIds`, so Monitor is enabled with your plugin.
+That's for Quasar and Torch plugins. A Magnetar server plugin references nothing of Monitor's, so there's nothing to link: see [On a Magnetar server](#on-a-magnetar-server). On MagnetarHub, put Monitor's id, `f58cf508-46b1-4964-9836-fd42429adbe0`, in `DependencyIds`, so Monitor is enabled with your plugin.
 
 ### Plugins a hub builds
 
-This isn't solved yet. Linking to the project works for a plugin you build yourself, such as a Torch zip. A hub builds a plugin from its own repository, so `..\Monitor` isn't there, and MagnetarHub's loader gives a plugin no reference to any other plugin. A plugin published through a hub can't compile against this project as things stand.
-
-On Magnetar, the loader compiles Monitor's API into Monitor's own plugin, under a name of its own. Monitor answers requests for `SenX.Monitor.Api` with that assembly, so that a plugin built against the project finds it there, but that hasn't been tried with a real plugin.
+A Magnetar server plugin that a hub builds works, because it only sends JSON and copies Monitor's records into its own code. For a Quasar plugin this isn't solved yet: linking to the project works for a plugin you build yourself, but a hub builds a plugin from its own repository, where `..\Monitor` isn't there.
 
 ## Monitor might not be there
 
@@ -63,9 +60,64 @@ Then show it with `<DynamicComponent Type="@_panel" />`. Inside `MonitorPanel`, 
 
 Don't resolve anything in `ConfigureServices`. Plugins register in no fixed order, and services only exist once they've all finished.
 
-## On a server
+## On a Magnetar server
 
-A server plugin has no shared services to ask, so Monitor registers itself with a small locator:
+Since version 6 (`IMonitorServerApi` 5), a server plugin on Magnetar reaches Monitor through PluginSdk's plugin message channel (`PluginSdk.Clustering`), on standalone servers and in clusters. Monitor registers one handler per topic, under its plugin id `f58cf508-46b1-4964-9836-fd42429adbe0`. Your plugin sends a request to that id, on its own node, and gets JSON back. Nothing of Monitor's is loaded into your plugin, so there's no assembly to find, and your plugin still loads when Monitor isn't installed.
+
+This is a fragment. It needs `using PluginSdk.Clustering;` and `using System.Text;`, and `channel` is null when there are no plugin services, so check it before using it.
+
+```csharp
+IPluginClusterProvider? channel = PluginCluster.Current;   // null: no plugin services, so no Monitor either
+NodeContext node = channel.Context;
+PluginResult result = await channel.RequestAsync(
+    "f58cf508-46b1-4964-9836-fd42429adbe0",                // Monitor's plugin id
+    new PluginTarget { Kind = PluginTargetKind.Node, Node = node.Node, Incarnation = node.Incarnation },
+    "latest",                                               // the topic
+    Encoding.UTF8.GetBytes("{}"),                           // the request, as JSON
+    Guid.NewGuid(),
+    TimeSpan.FromSeconds(30),                               // the channel's longest wait
+    cancellationToken);
+// result.Code is Success with result.Payload, Unsupported when Monitor isn't installed, or why it failed.
+```
+
+- **Every reply is a `MonitorMessageReply<T>`:** `Version`, `Ok`, `Pending`, `Error` and `Result`. `Ok` false means Monitor couldn't answer, and `Error` says why in words, for example when the request isn't JSON or the reply would be over the channel's 64 KB. A normal "no", such as a refused run, is in `Result`, as in the typed API.
+- **JSON shapes are the records in `SenX.Monitor.Api`**, property names as they are there. Enum values go as their names, such as `"Grids"`, times are UTC in ISO 8601, and a `TimeSpan` is `"hh:mm:ss"`. Copy the records you need into your own code (`samples/ServerApiConsumer/MonitorRecords.cs` copies a few), or read the JSON however you like. Fields you don't copy are skipped. The request records are in `MonitorMessages.cs`, with the topic names in `MonitorTopics`.
+- **Pending:** the channel waits 30 seconds at most, so Monitor answers a run, a look inside or an audit that takes longer than 25 seconds with `Pending` true. The work goes on: the run's result follows on `saved-run` and `runs-finished`. For a look inside or an audit, ask the same again, with the same `RequestedBy` and the same methods: the answer is `Pending` while it runs, then its result, once. A finished one waits 2 minutes to be asked for. Asking after that, or after its result was given, starts a new one. `!lagnotes inside` in `samples/ServerApiConsumer` does this: run once, it says the look inside is going, and run again after it, it shows the result.
+- **Events:** the channel has no events for other plugins, so they're polled. `runs-finished` takes the cursor from its last answer, and gives the runs that finished since, oldest first. Monitor keeps the last 32, and `Missed` says when a poller fell behind that. Events by time come from `events` with `From` set to the last one you saw, and samples from `samples` the same way. `IncidentChanged` is never raised on Magnetar, because Quasar keeps incidents.
+- **Threads:** handlers start on the game thread, and Monitor moves each answer to the thread pool straight away, so asking never costs a frame. Never wait on a request on the game thread: `await` it.
+- **Before the game is ready**, and after Monitor shuts itself down, every topic answers `Ok` false.
+- **More than an hour:** a plugin that wants more can poll the `samples` topic and keep what it reads. Samples can be read for about 90 minutes, but timings only go back about an hour, so older ones have no `Frame`, `PartsMs`, `Seconds` or `Frames`.
+- A Monitor loaded from a plain DLL without its `Monitor.xml` has a different plugin id. It writes that id in the server log whatever Debug logs says, and a warning if other plugins can't reach it at all.
+
+| Topic | Request | `Result` |
+|---|---|---|
+| `latest` | nothing | `MonitorLatest`, or null before the first data |
+| `status` | nothing | `MonitorStatus` |
+| `request` | `MonitorRequest` | `MonitorReply`. A run can come back pending |
+| `players` | nothing | list of `MonitorPlayerNow` |
+| `factions` | nothing | list of `MonitorFactionNow` |
+| `top` | `MonitorTopRequest` (`List`, `Count` 1 to 50) | list of `MonitorRow` |
+| `samples` | `MonitorSamplesRequest` (`From`, `To`, `Lists`, `Top`) | list of `MonitorSample` |
+| `history` | `MonitorRange` (`From`, `To`) | `MonitorHistory` |
+| `costs` | `MonitorCostsRequest` (`From`, `To`, `Lists`) | `MonitorReply` |
+| `cost-history` | `MonitorCostHistoryRequest` (`List`, `Name` or `Id`, `From`, `To`) | list of `MonitorCostPoint` |
+| `chart-image` | `MonitorChartRequest` | always null on Magnetar |
+| `events` | `MonitorRange` | list of `MonitorEvent`, newest first |
+| `compare` | `MonitorCompareRequest` (`Before`, `After`, `Lists`) | `MonitorComparison` |
+| `measure` | `MonitorRunOptions` | `MonitorReply`, or pending while it runs |
+| `current-run` | nothing | `MonitorRunProgress`, or null |
+| `saved-runs` | nothing | list of `MonitorSavedRun` (only the latest on Magnetar) |
+| `saved-run` | `MonitorSavedRunRequest` (`Id` or null for the newest, `Lists`) | `MonitorReply` |
+| `incidents` | nothing | an empty list on Magnetar |
+| `find-methods` | `MonitorFindMethodsRequest` (`Text`) | list of `MonitorMethod` |
+| `look-inside` | `MonitorLookInsideRequest` (`MethodId`, `Seconds`, `RequestedBy`) | `MonitorInside`, or pending |
+| `patches` | nothing | list of `MonitorPatchedMethod` |
+| `audit` | `MonitorAuditRequest` (`Methods`, `Seconds`, `RequestedBy`) | `MonitorAudit`, or pending |
+| `runs-finished` | `MonitorRunsFinishedRequest` (`After`, a cursor) | `MonitorRunsFinished` (`Cursor`, `Runs`, `Missed`) |
+
+### On Torch
+
+A Torch plugin gets the typed API from a small locator:
 
 ```csharp
 IMonitorServerApi? monitor = MonitorServerApi.Current;
@@ -83,14 +135,12 @@ if (monitor != null)
 ```
 
 - `Current` is null until the game is ready, and if Monitor has shut itself down, so read it each time and don't keep it.
+- Only Monitor calls `MonitorServerApi.Register` and `Unregister`. The first Monitor registered stays until it unregisters itself, so a second copy can't replace it or remove it.
 - It only ever answers about this server. `Server` in a request is ignored, and `Server` on the tools and on a sample is empty on Magnetar and `local` on Torch. For any other server, use a Quasar plugin.
-- On Magnetar, a plugin that wants more than an hour can listen to `SampleRecorded` and keep what it hears. Samples can be read for about 90 minutes, but timings only go back about an hour, so older ones have no `Frame`, `PartsMs`, `Seconds` or `Frames`.
 - Never wait on a task from this on the game thread. Some answers need the game thread to finish, so `.Result` there would freeze the server. Use `await`, which is safe anywhere: everything that can take a while happens off your thread.
 - Events are raised off the game thread, so don't touch the game from a handler.
 
-### On Torch
-
-Torch plugins use this same API, in the same way. Monitor's Torch build holds the whole history itself, so these tools read all of it, with the same code Quasar's do, and `Latest()` reads the worker directly, so it's as fresh as Magnetar's. `Server` is `local`. `IMonitorApi` is for Quasar plugins, so it isn't there.
+Monitor's Torch build holds the whole history itself, so these tools read all of it, with the same code Quasar's do, and `Latest()` reads the worker directly, so it's as fresh as Magnetar's. `Server` is `local`. `IMonitorApi` is for Quasar plugins, so it isn't there.
 
 Link to the project without shipping it, as above, and list Monitor in your `manifest.xml`, so Torch loads it first:
 
@@ -294,15 +344,17 @@ None of these reach a game server. Only a run, looking inside, an audit and the 
 | `EventRecorded` | A save, lag, a run starting, or detail changing. Through Quasar or on Torch, also a restart or a change of plugins or mods, which a Magnetar server plugin can't see because it restarts with the server |
 | `IncidentChanged` | Lag began or ended. Never raised on a Magnetar server plugin, because Quasar tracks incidents |
 
-`IMonitorApi` raises the last three for every server, and a server's tools raise them for that server only.
+`IMonitorApi` raises the last three for every server, and a server's tools raise them for that server only. A Magnetar server plugin polls instead, as [On a Magnetar server](#on-a-magnetar-server) says.
 
 These arrive on Monitor's own queue, one at a time, so a slow handler holds up other plugins' events and never collection. Keep them short, and hand real work off. A handler that throws is logged, and the next one still runs. If the queue fills, the oldest are dropped, so don't rely on hearing every one.
 
 ## Versions
 
 - `Version` goes up with each addition. Check it before using anything newer than you need, because calling something the installed Monitor doesn't have throws `MissingMethodException`.
-- Nothing is removed or changed. A breaking change would be a new interface beside this one.
+- No type or member is removed or changed. A breaking change to the types would be a new interface beside this one. Two things behave differently from before. On Magnetar in version 6: see below. And `MonitorServerApi.Register`, on every host, keeps the first Monitor registered and ignores a second, where it used to take the last.
 - The assembly version stays at 1.0.0.0 while changes only add things, so a plugin built against a newer API still loads against an older Monitor.
 - A test pins everything public, in `tests/SenX.Monitor.Ui.Tests/PublicApi.approved.txt`.
 - Version 3 (`IMonitorServerApi` 2) adds `MonitorEventKind.JoinHitch`: one long frame just after a character spawned, while the game loaded voxel files. It's on the charts, and isn't an alert. Code that switches on `MonitorEventKind` should treat a value it doesn't know as information.
 - Version 4 (`IMonitorServerApi` 3) adds which threads a row ran on. `MonitorRow`, `MonitorCostPoint` and `MonitorInsideRow` have `Thread`: `Main`, `Worker`, `Mixed`, or `Unknown` for no time and for clusters. `MonitorThreads.Of` is the rule: a side under 5% of the time doesn't count. `MonitorEventKind.ThreadJump` says something's time moved between the game thread and workers and held for two background totals, and is never an alert. A jump is named only from names Monitor already has, so its text can show `#` and an id. A total with more than 40 jumps adds one event saying how many more weren't listed. `MonitorRunDetails` gains `MainWaitMs`, the game thread's time waiting for workers, which can read slightly high because it includes handing work out, and `ParallelWorkerMs`.
+- Version 5 (`IMonitorApi` 5) adds the two Advanced measurements, for `IMonitorServerApi` too. No build reports `IMonitorServerApi` 4: it goes from 3 to 5 with version 6. `MonitorRunDetails.NotRunningMs` is the game thread's time per frame when it was off its CPU core in the busy part of the frame, for any reason, and `MonitorRow.AllocKb` is KB allocated per frame. Both are null when their setting was off. See the wiki page Advanced.
+- Version 6 (`IMonitorApi` stays at 5, `IMonitorServerApi` 5): on Magnetar, server plugins reach Monitor through PluginSdk's plugin message channel, by topic, with JSON in and out. **On Magnetar, `MonitorServerApi.Current` is now always null**, because Monitor no longer loads the `SenX.Monitor.Api` assembly for other plugins there. A Magnetar plugin that used `Current` must move to the topics. `Current` is for Torch plugins. Adds `MonitorTopics`, `MonitorMessageReply<T>`, the request records in `MonitorMessages.cs`, and `MonitorServerApi.Unregister`. No type or member was removed, and `IMonitorApi` for Quasar plugins is unchanged.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using SenX.Monitor.Core;
 using Xunit;
@@ -10,9 +11,15 @@ namespace SenX.Monitor.Core.Tests;
 /// The rule that matters most here: every active cluster steps exactly once per frame, however turns
 /// fall. A cluster stepping twice or not at all would change the game's physics.
 /// </summary>
-public unsafe class ClusterTurnsTests
+public class ClusterTurnsTests
 {
-    private readonly FrameRecord* _record = Native.Allocate<FrameRecord>(1);
+    private static readonly string[] WordsInspect0 = { "--inspect=0" };
+    private static readonly string[] WordsInspect2 = { "--inspect=2" };
+    private static readonly string[] WordsSecs5 = { "--secs=5" };
+    private static readonly string[] WordsTakeme3 = { "--takeme=3" };
+    private static readonly string[] WordsTakemeDone = { "--takeme=done" };
+
+    private FrameRecord _record;
 
     public ClusterTurnsTests()
     {
@@ -65,6 +72,7 @@ public unsafe class ClusterTurnsTests
             long until = Clock.Now() + (long)(cluster.Cost.TotalSeconds * Clock.Frequency);
             while (Clock.Now() < until)
             {
+                // Busy on purpose: this stands in for a cluster that takes this long to step.
             }
         }
     }
@@ -169,7 +177,7 @@ public unsafe class ClusterTurnsTests
         for (int frame = 0; frame < 60; frame++)
             Step(clusters);
 
-        Assert.All(clusters, cluster => Assert.True(cluster.TimesAlone > 0, "Cluster " + cluster.Id + " had no turn."));
+        Assert.All(clusters, cluster => Assert.True(cluster.TimesAlone > 0, "Cluster " + cluster.Id.ToString(CultureInfo.InvariantCulture) + " had no turn."));
     }
 
     [Fact]
@@ -207,11 +215,11 @@ public unsafe class ClusterTurnsTests
             Step(clusters);
 
         double spentSeconds = (Clock.Now() - started) / (double)Clock.Frequency;
-        double budgetSeconds = Frames / 60d * ClusterTurns.FrameShare;
+        const double budgetSeconds = Frames / 60d * ClusterTurns.FrameShare;
 
         // One step can overshoot, and that's paid back later.
-        Assert.True(spentSeconds < budgetSeconds * 1.5d, $"Spent {spentSeconds:0.000} s of a {budgetSeconds:0.000} s budget.");
-        Assert.All(clusters, cluster => Assert.True(cluster.TimesAlone >= 2, "Cluster " + cluster.Id + " was barely timed."));
+        Assert.True(spentSeconds < budgetSeconds * 1.5d, $"Spent {spentSeconds.ToString("0.000", CultureInfo.InvariantCulture)} s of a {budgetSeconds.ToString("0.000", CultureInfo.InvariantCulture)} s budget.");
+        Assert.All(clusters, cluster => Assert.True(cluster.TimesAlone >= 2, "Cluster " + cluster.Id.ToString(CultureInfo.InvariantCulture) + " was barely timed."));
     }
 
     [Fact]
@@ -325,7 +333,7 @@ public unsafe class ClusterTurnsTests
         RollupRow[] rows = result.Clusters.Top(3, row => row.TotalUnits / (double)row.Calls);
         Assert.Equal(5, ClusterTurns.ClusterIdOf(rows[0]));
         Assert.Contains(rows, row => ClusterTurns.ClusterIdOf(row) == 0);
-        Assert.True(rows[0].MainUnits / rows[0].Calls >= 9_000L, "A 1 ms step read " + (rows[0].MainUnits / rows[0].Calls) + " units.");
+        Assert.True(rows[0].MainUnits / rows[0].Calls >= 9_000L, "A 1 ms step read " + (rows[0].MainUnits / rows[0].Calls).ToString(CultureInfo.InvariantCulture) + " units.");
         Assert.Equal(clusters[1].TimesAlone, (int)rows[0].Calls);
     }
 
@@ -365,19 +373,19 @@ public unsafe class ClusterTurnsTests
     [Fact]
     public void Cluster_options_are_read()
     {
-        Assert.Equal(2, CaptureArgs.Parse(new[] { "--inspect=2" }, out _)!.Inspect);
-        Assert.Equal(3, CaptureArgs.Parse(new[] { "--takeme=3" }, out _)!.TakeMe);
-        Assert.True(CaptureArgs.Parse(new[] { "--takeme=done" }, out _)!.TakeMeDone);
-        Assert.True(CaptureArgs.Parse(new[] { "--inspect=0" }, out _)!.ForPhysicsOnly);
-        Assert.False(CaptureArgs.Parse(new[] { "--secs=5" }, out _)!.ForPhysicsOnly);
+        Assert.Equal(2, CaptureArgs.Parse(WordsInspect2, out _)!.Inspect);
+        Assert.Equal(3, CaptureArgs.Parse(WordsTakeme3, out _)!.TakeMe);
+        Assert.True(CaptureArgs.Parse(WordsTakemeDone, out _)!.TakeMeDone);
+        Assert.True(CaptureArgs.Parse(WordsInspect0, out _)!.ForPhysicsOnly);
+        Assert.False(CaptureArgs.Parse(WordsSecs5, out _)!.ForPhysicsOnly);
     }
 
     private void RunToMeasuring(bool clusters)
     {
-        Assert.Equal(CaptureStart.Started, Capture.TryStart(60, null, result => s_result = result, clusters));
+        Assert.Equal(CaptureStart.Started, Capture.TryStart(60, null, result => _result = result, clusters));
 
         for (int i = 0; i < 16 && Capture.State != CaptureState.Measuring; i++)
-            Capture.OnFrame(_record, true, false);
+            Capture.OnFrame(ref _record, true, false);
 
         Assert.Equal(CaptureState.Measuring, Capture.State);
     }
@@ -387,11 +395,11 @@ public unsafe class ClusterTurnsTests
         Capture.ExpireForTests();
 
         for (int i = 0; i < 16 && Capture.State != CaptureState.Idle; i++)
-            Capture.OnFrame(_record, true, false);
+            Capture.OnFrame(ref _record, true, false);
 
         Capture.Deliver();
-        result = s_result;
+        result = _result;
     }
 
-    private static CaptureResult? s_result;
+    private CaptureResult? _result;
 }

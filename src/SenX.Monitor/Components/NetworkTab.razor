@@ -3,6 +3,7 @@
 @using SenX.Monitor.Contracts
 @inject HistoryStore Store
 @inject MonitorCollector Collector
+@inject ReaderClock Zone
 
 <ClientCharts View="network" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
     <p class="monitor-hint">Bytes are counted all the time, as they're handed to Steam or EOS and as they arrive. Sim speed can read 1.00 while players rubberband, and that usually shows here: a queue that keeps growing means a player can't take what the server's sending.</p>
@@ -16,11 +17,14 @@
         </div>
     }
 
+    @* One place for notices, under the tiles, so one appearing never moves the tiles. *@
+    <div class="monitor-notices" aria-live="polite">@Notices</div>
+
     <div class="monitor-charts">
         <ChartBox Id="traffic" Title="Sent and received" />
         <ChartBox Id="trafficKinds" Title="What's being sent" />
         <ChartBox Id="rpcRate" Title="RPCs from clients" />
-        <ChartBox Id="rpcs" Title="RPCs received, costliest 6" />
+        <ChartBox Id="rpcs" Title="RPCs received, costliest 6" Caption="@("Top " + ChartBuilder.LinesPerList + " by time")" />
     </div>
 </ClientCharts>
 
@@ -31,10 +35,14 @@
         <table class="monitor-table">
             <thead><tr><th>Player</th><th>Down KB/s</th><th>Up KB/s</th><th>RPCs/s</th><th>Queued KB</th><th>Refused</th><th>Ping ms</th></tr></thead>
             <tbody>
+                @if (_players.Count == 0)
+                {
+                    <tr><td colspan="7" class="monitor-empty-row">Nobody online</td></tr>
+                }
                 @foreach (HistoryPlayer player in _players)
                 {
                     <tr>
-                        <td>@Name(player)</td>
+                        <td title="@Name(player)">@Name(player)</td>
                         <td>@Kb(player.SentBytesPerSecond)</td>
                         <td>@Kb(player.ReceivedBytesPerSecond)</td>
                         <td>@player.RpcsPerSecond</td>
@@ -57,13 +65,14 @@
         }
         else
         {
+            <p class="monitor-caption">Latest total, @Zone.ClockSeconds(_sent[0].Time)</p>
             <table class="monitor-table">
                 <thead><tr><th>RPC</th><th>KB/s</th><th>Events/f</th></tr></thead>
                 <tbody>
                     @foreach (StoredGroup rpc in _sent)
                     {
                         <tr>
-                            <td>@rpc.Name</td>
+                            <td title="@rpc.Name">@rpc.Name</td>
                             <td>@((rpc.BytesPerSecond / 1024f).ToString("0.0", CultureInfo.InvariantCulture))</td>
                             <td>@rpc.CallsPerFrame.ToString("0.#", CultureInfo.InvariantCulture)</td>
                         </tr>
@@ -83,17 +92,21 @@
         }
         else
         {
+            <p class="monitor-caption">Latest total, @Zone.ClockSeconds(_rpcs[0].Time)</p>
             <table class="monitor-table">
-                <thead><tr><th>RPC</th><th>Main ms/f</th><th>Peak ms</th><th>Calls/f</th><th></th></tr></thead>
+                <thead><tr><th>RPC</th><th>Main ms/f</th><th>Peak ms</th><th>Calls/f</th>@if (CanLookInside){<th></th>}</tr></thead>
                 <tbody>
                     @foreach (StoredGroup rpc in _rpcs)
                     {
                         <tr>
-                            <td>@rpc.Name</td>
+                            <td title="@rpc.Name">@rpc.Name</td>
                             <td>@Num(rpc.MainMs)</td>
                             <td>@Num(rpc.PeakMs)</td>
                             <td>@rpc.CallsPerFrame.ToString("0.#", CultureInfo.InvariantCulture)</td>
-                            <td class="monitor-actions"><button type="button" @onclick="() => OnLookInside.InvokeAsync(rpc.Name)">Look inside</button></td>
+                            @if (CanLookInside)
+                            {
+                                <td class="monitor-actions"><button type="button" @onclick="() => OnLookInside.InvokeAsync(rpc.Name)">Look inside</button></td>
+                            }
                         </tr>
                     }
                 </tbody>
@@ -108,6 +121,8 @@
     private List<StoredGroup> _rpcs = [];
     private List<StoredGroup> _sent = [];
 
+    private readonly ReloadGate _reload = new();
+
     [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
 
     [Parameter, EditorRequired] public int RangeMinutes { get; set; }
@@ -120,8 +135,19 @@
     /// <summary>Called with an RPC's name, to look inside it on the Inside tab.</summary>
     [Parameter] public EventCallback<string> OnLookInside { get; set; }
 
+    /// <summary>Looking inside changes a running server, so it's offered only to those who may control servers.</summary>
+    [Parameter] public bool CanLookInside { get; set; }
+
+    /// <summary>The page's own notices, such as lag going on, shown under the tiles.</summary>
+    [Parameter] public RenderFragment? Notices { get; set; }
+
     protected override void OnParametersSet()
     {
+        // The notices come in as a fragment, which Blazor always counts as changed, so this tab is set again whenever the
+        // page draws. It reads again only for a new tick, server or range, so Live off holds it still.
+        if (!_reload.Due(ServerId, RangeMinutes, Tick))
+            return;
+
         _latest = Store.Latest(ServerId);
         _players = Store.World(ServerId).Players.OrderByDescending(player => player.SentBytesPerSecond).ToList();
         _rpcs = Store.LatestGroups(ServerId, HistoryDimension.Rpcs);

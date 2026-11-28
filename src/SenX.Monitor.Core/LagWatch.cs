@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 
 namespace SenX.Monitor.Core;
@@ -34,8 +35,14 @@ public sealed class LagLimits
     /// <summary>One frame over this counts at once. Zero is off.</summary>
     public double SpikeMs { get; set; } = 1000d;
 
-    /// <summary>The least time between two trips, so lag can't keep setting off runs.</summary>
-    public int CooldownSeconds { get; set; } = 900;
+    /// <summary>
+    /// After lag of sim speed or frame time trips, it can't trip again until sim speed has been over this, with frames
+    /// back under their limit. Recovery counts at any time after the trip, during the cooldown too.
+    /// </summary>
+    public double RecoverAbove { get; set; } = 0.95d;
+
+    /// <summary>The least time between two trips, so lag can't keep setting off runs. Lag also has to recover first.</summary>
+    public int CooldownSeconds { get; set; } = 300;
 
     /// <summary>How long after a character spawns a spike counts as a join hitch, which is recorded but sets off nothing. Zero is off.</summary>
     public int JoinGraceSeconds { get; set; } = 15;
@@ -46,7 +53,7 @@ public sealed class LagLimits
 /// row at the end of a frame, on the game thread, and allocates nothing. Running out of budget can't
 /// stop it, because it only reads a row the frame engine has already written.
 /// </summary>
-public static unsafe class LagWatch
+public static class LagWatch
 {
     // Saves stop the game by design, and they have their own marker.
     private const int SaveGraceSeconds = 2;
@@ -54,12 +61,16 @@ public static unsafe class LagWatch
     private static volatile LagLimits s_limits = new();
     private static int s_slowSeconds;
     private static long s_nextTrip;
+    private static bool s_awaitingRecovery;
+
+    /// <summary>True after lag tripped, until sim speed has recovered over <see cref="LagLimits.RecoverAbove"/>.</summary>
+    public static bool AwaitingRecovery => s_awaitingRecovery;
 
     /// <summary>Told when lag is noticed, at the end of a frame on the game thread.</summary>
-    public static Action<LagReason, double>? Tripped;
+    public static Action<LagReason, double>? Tripped { get; set; }
 
     /// <summary>Told when a spike came just after a character spawned, with how long it took in ms. Nothing else happens.</summary>
-    public static Action<double>? JoinHitch;
+    public static Action<double>? JoinHitch { get; set; }
 
     public static LagLimits Limits
     {
@@ -68,9 +79,18 @@ public static unsafe class LagWatch
     }
 
     /// <summary>Called once a second with the row just written, unless the server is paused.</summary>
-    internal static void OnSecond(RollupRecord* row, long now)
+    internal static void OnSecond(ref RollupRecord row, long now)
     {
         LagLimits limits = s_limits;
+        double sim = row.SimSpeed;
+        double p95 = row.FrameP95 / 10000d;
+        bool slowFrames = limits.FrameP95AboveMs > 0d && p95 > limits.FrameP95AboveMs;
+
+        // Lag that has tripped has to recover before it can trip again, so one long stretch of lag is one alert. This
+        // only reads the row, so it counts at any time after the trip, also while a run is measuring: a run slows the
+        // server a little, so a second that recovered during one recovered for certain.
+        if (s_awaitingRecovery && sim > limits.RecoverAbove && !slowFrames)
+            s_awaitingRecovery = false;
 
         // The first seconds after loading aren't lag, and a run's own timing mustn't look like it.
         if (Tripped == null || !limits.Enabled || !DetailController.Ready || !Capture.Idle)
@@ -79,13 +99,10 @@ public static unsafe class LagWatch
             return;
         }
 
-        double sim = row->SimSpeed;
-        double p95 = row->FrameP95 / 10000d;
-        double worst = row->FrameMax / 10000d;
+        double worst = row.FrameMax / 10000d;
         bool lowSim = sim < limits.SimBelow;
-        bool slowFrames = limits.FrameP95AboveMs > 0d && p95 > limits.FrameP95AboveMs;
 
-        s_slowSeconds = lowSim || slowFrames ? s_slowSeconds + 1 : 0;
+        s_slowSeconds = (lowSim || slowFrames) && !s_awaitingRecovery ? s_slowSeconds + 1 : 0;
         bool spike = limits.SpikeMs > 0d && worst > limits.SpikeMs && !Markers.SaveJustEnded(now, SaveGraceSeconds);
 
         // A character's first spawn after a start makes the game read every voxel map file on this thread, for the
@@ -110,6 +127,11 @@ public static unsafe class LagWatch
     {
         s_slowSeconds = 0;
         s_nextTrip = now + (limits.CooldownSeconds * Clock.Frequency);
+
+        // A spike is one frame, so there's nothing to recover from.
+        if (reason != LagReason.Spike)
+            s_awaitingRecovery = true;
+
         Tripped?.Invoke(reason, value);
     }
 
@@ -118,6 +140,7 @@ public static unsafe class LagWatch
         s_limits = new LagLimits();
         s_slowSeconds = 0;
         s_nextTrip = 0L;
+        s_awaitingRecovery = false;
         Tripped = null;
         JoinHitch = null;
         Markers.ForgetSpawn();

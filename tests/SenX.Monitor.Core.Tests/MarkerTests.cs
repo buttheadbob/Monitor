@@ -8,7 +8,7 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class MarkerTests
+public class MarkerTests
 {
     private readonly byte[] _buffer = new byte[HistoryWriter.MaxBytes];
 
@@ -24,9 +24,8 @@ public unsafe class MarkerTests
 
     private HistoryBatch Pull(long fromMarkers)
     {
-        fixed (byte* output = _buffer)
         {
-            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, output, _buffer.Length, Sweep.Rows.Head, fromMarkers);
+            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, _buffer, Sweep.Rows.Head, fromMarkers, Census.TypeRows.Head);
             HistoryBatch? batch = HistoryReader.Read(_buffer.Take(length).ToArray());
 
             Assert.NotNull(batch);
@@ -37,7 +36,7 @@ public unsafe class MarkerTests
     [Fact]
     public void A_record_is_whole_columns_with_no_padding()
     {
-        Assert.Equal(16, sizeof(MarkerRecord));
+        Assert.Equal(16, Marshal.SizeOf<MarkerRecord>());
         Assert.Equal(0, (int)Marshal.OffsetOf<MarkerRecord>(nameof(MarkerRecord.UnitsSinceStart)));
         Assert.Equal(8, (int)Marshal.OffsetOf<MarkerRecord>(nameof(MarkerRecord.Kind)));
     }
@@ -187,9 +186,8 @@ public unsafe class MarkerTests
         Markers.NoteSave(succeeded: true);
         Markers.Flush();
 
-        fixed (byte* output = _buffer)
         {
-            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, output, HistoryWriter.HeaderBytes, Sweep.Rows.Head, head);
+            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, _buffer.AsSpan(0, HistoryWriter.HeaderBytes), Sweep.Rows.Head, head, Census.TypeRows.Head);
             HistoryBatch? batch = HistoryReader.Read(_buffer.Take(length).ToArray());
 
             Assert.NotNull(batch);
@@ -216,7 +214,7 @@ public unsafe class MarkerTests
     {
         long head = Markers.Rows.Head;
 
-        TreeCounters.Calls[Scope.Components] = 1L;
+        TreeCounters.Calls![Scope.Components] = 1L;
         FrameEngine.OnFrameEnd(Clock.Now() - (Clock.Frequency / 2L));
 
         Markers.NoteSave(succeeded: true);
@@ -263,7 +261,7 @@ public unsafe class MarkerTests
         Assert.Equal(CaptureStart.Started, Capture.TryStart(7, null, _ => { }));
 
         for (int frame = 0; frame < 16 && Capture.State != CaptureState.Measuring; frame++)
-            Capture.OnFrame(&record, true, false);
+            Capture.OnFrame(ref record, true, false);
 
         HistoryMarker marker = Assert.Single(Pull(head).Markers);
         Assert.Equal(HistoryMarkerKind.RunStarted, marker.Kind);

@@ -8,8 +8,11 @@
 @inject MonitorIncidents Incidents
 @inject MonitorWebhooks Webhooks
 @inject MonitorSettings Settings
+@inject MonitorCollector Collector
+@inject HistoryStore Store
 @inject IAuthorizationService Authorization
 @inject AuthenticationStateProvider Authentication
+@inject ReaderClock Zone
 
 <p class="monitor-hint">Monitor watches for lag by itself, measures it, and keeps the evidence here, so a problem overnight can still be looked at in the morning.</p>
 
@@ -17,31 +20,122 @@
 {
     <details class="monitor-settings">
         <summary>What counts as lag</summary>
+        <p class="monitor-hint">Applies to all servers.</p>
         <div class="monitor-row">
             <label><input type="checkbox" @bind="_limits.Enabled" /> Watch for lag</label>
-            <label title="A second under this counts as slow.">Sim speed under <input type="number" step="0.05" min="0.1" max="1" @bind="_limits.SimBelow" /></label>
-            <label title="Zero turns this off. Catches frames slowing down before sim speed falls.">Or frame p95 over <input type="number" step="1" min="0" @bind="_limits.FrameP95AboveMs" /> ms</label>
-            <label>For <input type="number" min="1" max="600" @bind="_limits.Seconds" /> seconds</label>
-            <label title="Zero turns this off. Saves are left out, because they stop the game by design.">Or one frame over <input type="number" step="100" min="0" @bind="_limits.SpikeMs" /> ms</label>
-            <label title="A character spawning makes the game load voxel files, which can hold a frame for seconds. Such a frame is recorded as a join hitch, with no alert or run. Zero turns this off.">Not within <input type="number" min="0" max="120" @bind="_limits.JoinGraceSeconds" /> s of a spawn</label>
-            <label title="Timing every call adds cost during lag, so this is short. Zero gathers evidence without a run.">Run for <input type="number" min="0" max="60" @bind="_limits.RunSeconds" /> seconds</label>
-            <label>At most every <input type="number" min="60" max="86400" @bind="_limits.CooldownSeconds" /> seconds</label>
-            <label title="This changes how physics is scheduled, with nobody watching."><input type="checkbox" @bind="_limits.TimeClusters" /> Time physics clusters</label>
+            <div class="monitor-field">
+                <label><span>Sim speed under <input aria-describedby="monitor-hint-1" type="number" step="0.05" min="0.1" max="0.98" @bind="_limits.SimBelow" /></span></label>
+                <small id="monitor-hint-1">A second under this counts as slow</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>For <input aria-describedby="monitor-hint-2" type="number" min="1" max="600" @bind="_limits.Seconds" /> seconds</span></label>
+                <small id="monitor-hint-2">Slow seconds in a row it takes</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>Or frame p95 over <input aria-describedby="monitor-hint-3" type="number" step="1" min="0" @bind="_limits.FrameP95AboveMs" /> ms</span></label>
+                <small id="monitor-hint-3">Zero is off. Catches frames slowing first</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>Or one frame over <input aria-describedby="monitor-hint-4" type="number" step="100" min="0" @bind="_limits.SpikeMs" /> ms</span></label>
+                <small id="monitor-hint-4">Zero is off. Saves don't count</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>Not within <input aria-describedby="monitor-hint-5" type="number" min="0" max="120" @bind="_limits.JoinGraceSeconds" /> s of a spawn</span></label>
+                <small id="monitor-hint-5">A spawn loads files, which is a join hitch</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>Recovered above <input aria-describedby="monitor-hint-6" type="number" step="0.01" min="0.11" max="0.99" @bind="_limits.RecoverAbove" /></span></label>
+                <small id="monitor-hint-6">After an alert, sim speed has to get back over this before there can be another</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>Run for <input aria-describedby="monitor-hint-7" type="number" min="0" max="60" @bind="_limits.RunSeconds" /> seconds</span></label>
+                <small id="monitor-hint-7">Zero gathers evidence without a run</small>
+            </div>
+            <div class="monitor-field">
+                <label><span>At most every <input aria-describedby="monitor-hint-8" type="number" min="60" max="86400" @bind="_limits.CooldownSeconds" /> seconds</span></label>
+                <small id="monitor-hint-8">The least time between two alerts, spikes too, whether or not a run follows</small>
+            </div>
+            <div class="monitor-field">
+                <label><span><input aria-describedby="monitor-hint-9" type="checkbox" @bind="_limits.TimeClusters" /> Also time physics clusters</span></label>
+                <small id="monitor-hint-9">@PhysicsWarning</small>
+            </div>
             <label><input type="checkbox" @bind="_limits.TellAdmins" /> Tell admins in the game</label>
-            <button type="button" @onclick="SaveAsync">Save</button>
+            <button type="button" @onclick="SaveLagAsync">Save</button>
         </div>
+        <Notes Lines="@Note(LagSection)" />
     </details>
 
     <details class="monitor-settings">
         <summary>What players can run</summary>
         <div class="monitor-row">
-            <label title="Reads the latest background total, so it costs the server nothing."><input type="checkbox" @bind="_limits.PlayerMine" /> !monitor mine</label>
-            <label title="A test times every call on the server for its length."><input type="checkbox" @bind="_limits.PlayerTest" /> !monitor test</label>
-            <label>For <input type="number" min="1" max="60" @bind="_limits.PlayerTestSeconds" /> seconds</label>
+            <div class="monitor-field">
+                <label><span><input aria-describedby="monitor-hint-10" type="checkbox" @bind="_limits.PlayerMine" /> !monitor mine</span></label>
+                <small id="monitor-hint-10">Costs the server nothing</small>
+            </div>
+            <div class="monitor-field">
+                <label><span><input aria-describedby="monitor-hint-11" type="checkbox" @bind="_limits.PlayerTest" /> !monitor test</span></label>
+                <small id="monitor-hint-11">Times every call on the server while it runs</small>
+            </div>
+            <label>For <input type="number" min="1" max="60" aria-label="A player's test run, in seconds" @bind="_limits.PlayerTestSeconds" /> seconds</label>
             <label>At most every <input type="number" min="60" max="86400" @bind="_limits.PlayerTestCooldownSeconds" /> seconds per player</label>
-            <label title="Refused below this, so players can't add to lag.">Not under sim speed <input type="number" step="0.05" min="0" max="1" @bind="_limits.PlayerTestLowestSim" /></label>
-            <button type="button" @onclick="SaveAsync">Save</button>
+            <div class="monitor-field">
+                <label><span>Not under sim speed <input aria-describedby="monitor-hint-12" type="number" step="0.05" min="0" max="1" @bind="_limits.PlayerTestLowestSim" /></span></label>
+                <small id="monitor-hint-12">So players can't add to lag</small>
+            </div>
+            <button type="button" @onclick="SavePlayersAsync">Save</button>
         </div>
+        <Notes Lines="@Note(PlayersSection)" />
+    </details>
+
+    <details class="monitor-settings">
+        <summary>History and logs</summary>
+        <div class="monitor-row">
+            <div class="monitor-field">
+                <label><span>
+                    Keep history for
+                    <select value="@_retention" @onchange="RetentionPicked">
+                        @for (int days = 1; days <= MonitorSettings.MaxRetentionDays; days++)
+                        {
+                            <option value="@days">@days @(days == 1 ? "day" : "days")</option>
+                        }
+                    </select>
+                </span></label>
+                <small id="monitor-hint-13">On all servers. Older history is deleted</small>
+            </div>
+            <div class="monitor-field">
+                <label><span><input aria-describedby="monitor-hint-14" type="checkbox" @bind="_limits.DebugLogs" /> Debug logs</span></label>
+                <small id="monitor-hint-14">Off: Monitor writes only errors and the notes an admin must always see. Turn it on before you collect logs for a report.</small>
+            </div>
+            <button type="button" @onclick="SaveLogsAsync">Save</button>
+        </div>
+        <Notes Lines="@Note(LogsSection)" />
+        <ConfirmDialog @ref="_confirmRetention" Message="@RetentionWarning" ConfirmLabel="Delete" OnConfirm="ShortenRetentionAsync" OnCancel="KeepRetention" />
+    </details>
+
+    <details class="monitor-settings">
+        <summary>Advanced</summary>
+        <div class="monitor-row">
+            <label><input type="checkbox" @bind="_limits.NotRunning" aria-describedby="@(Collector.NotRunningUnavailable(ServerId) ? "monitor-na-notrunning" : null)" /> Not running</label> <HelpLink Href="@HelpLinks.NotRunning" Subject="Not running" />
+            @if (Collector.NotRunningUnavailable(ServerId))
+            {
+                <span class="monitor-na" id="monitor-na-notrunning">n/a on this server <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></span>
+            }
+            <label><input type="checkbox" @bind="_limits.Allocations" aria-describedby="@(Collector.AllocationsUnavailable(ServerId) ? "monitor-na-allocations" : null)" /> Who allocates</label> <HelpLink Href="@HelpLinks.WhoAllocates" Subject="Who allocates" />
+            @if (Collector.AllocationsUnavailable(ServerId))
+            {
+                <span class="monitor-na" id="monitor-na-allocations">n/a on this server <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></span>
+            }
+            <button type="button" @onclick="SaveAdvancedAsync">Save</button>
+        </div>
+        @if (Collector.NotRunningUnavailable(ServerId))
+        {
+            <p class="monitor-hint">Monitor can't read the game thread's CPU time on this server. Not running measures nothing there.</p>
+        }
+        @if (Collector.AllocationsUnavailable(ServerId))
+        {
+            <p class="monitor-hint">This server's .NET version can't count what each call allocates. Who allocates measures nothing there.</p>
+        }
+        <Notes Lines="@Note(AdvancedSection)" />
     </details>
 }
 
@@ -53,17 +147,41 @@
             Posts to a Discord webhook when lag is noticed, when the evidence is in, and when it ends.
             @(Settings.HasOwnWebhook(ServerId) ? "This server has its own webhook." : Settings.HasDefaultWebhook ? "This server uses the webhook for all servers." : "No webhook is set for this server.")
         </p>
+        @if (!Settings.Triggers.Enabled)
+        {
+            <p class="monitor-notice">Lag watching is off, so nothing will be posted.</p>
+        }
+        @if (Webhooks.LastFailure(ServerId) is { } failure)
+        {
+            <p class="monitor-notice">Last post failed at @Zone.Clock(failure.Time): @failure.Meaning. @failure.Advice</p>
+        }
         <div class="monitor-row">
             <label>Webhook URL <input type="password" autocomplete="off" @bind="_webhook" /></label>
-            <label title="Servers with their own webhook keep it."><input type="checkbox" @bind="_webhookForAll" /> For all servers</label>
+            <div class="monitor-field">
+                <label><span><input aria-describedby="monitor-hint-15" type="checkbox" @bind="_webhookForAll" /> For all servers</span></label>
+                <small id="monitor-hint-15">Servers with their own webhook keep it</small>
+            </div>
             <button type="button" @onclick="SaveWebhookAsync">Save</button>
-            <button type="button" @onclick="RemoveWebhookAsync">Remove</button>
-            <button type="button" @onclick="TestWebhookAsync">Send a test</button>
+            <button type="button" class="monitor-danger-outline" @onclick="RemoveWebhookAsync">@(_webhookForAll ? "Remove the shared webhook" : "Remove this server's webhook")</button>
+            <button type="button" class="monitor-secondary" disabled="@_testing" @onclick="TestWebhookAsync">@(_testing ? "Sending…" : "Send a test")</button>
         </div>
 
         @if (_webhookNote != null)
         {
-            <p class="monitor-hint">@_webhookNote</p>
+            <p class="monitor-hint" role="status">@_webhookNote</p>
+        }
+
+        <div class="monitor-row">
+            <div class="monitor-field">
+                <label><span>Quasar address for links in alerts <input aria-describedby="monitor-hint-16" type="url" autocomplete="off" placeholder="https://quasar.example.com/" @bind="_linkAddress" /></span></label>
+                <small id="monitor-hint-16">Optional. For all servers. Each alert links to its incident here. Empty means no link.</small>
+            </div>
+            <button type="button" @onclick="SaveLinkAddressAsync">Save</button>
+        </div>
+
+        @if (_linkNote != null)
+        {
+            <p class="monitor-hint" role="status">@_linkNote</p>
         }
     </details>
 }
@@ -75,119 +193,170 @@
 else
 {
     <table class="monitor-table">
-        <thead><tr><th>When</th><th>What</th><th>Lasted</th><th>Lowest sim</th><th>Worst frame</th><th></th></tr></thead>
+        <thead><tr><th class="monitor-text">When</th><th class="monitor-text">What</th><th class="monitor-text">Lasted</th><th>Lowest sim</th><th>Worst frame</th><th><span class="monitor-visually-hidden">Actions</span></th></tr></thead>
         <tbody>
             @foreach (IncidentInfo incident in _list)
             {
                 <tr aria-current="@(incident.Id == _shown?.Id ? "true" : null)">
-                    <td>@incident.Opened.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
-                    <td>@incident.Reason</td>
-                    <td>@Lasted(incident)</td>
+                    <td class="monitor-text">@Zone.When(incident.Opened)</td>
+                    <td class="monitor-text monitor-wrap">@incident.Reason</td>
+                    <td class="monitor-text">@Lasted(incident)</td>
                     <td>@Num(incident.LowestSim, "0.00")</td>
-                    <td>@Num(incident.WorstFrameMs, "0") ms</td>
-                    <td class="monitor-actions"><button type="button" @onclick="() => Show(incident.Id)">View</button></td>
+                    <td>@Num(incident.WorstFrameMs, "0.0") ms</td>
+                    <td class="monitor-actions"><button type="button" aria-label="@("View the incident from " + Zone.When(incident.Opened))" @onclick="() => ShowAsync(incident.Id)">View</button></td>
                 </tr>
             }
         </tbody>
     </table>
 }
 
-@if (_shown is { } shown)
-{
-    <div class="monitor-row">
-        <h2>@MonitorIncidents.ReasonOf(shown) at @shown.Opened.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</h2>
-        <button type="button" @onclick="() => CopyAsync(shown)">Copy as text</button>
-    </div>
-
-    @if (shown.Unusual.Count > 0)
+<div @ref="_details">
+    @if (_shown is { } shown)
     {
-        <p class="monitor-hint">Unusual for this server when it began: @string.Join("; ", shown.Unusual).</p>
-    }
-
-    <ClientCharts View="overview" ServerId="@ServerId" RangeMinutes="0" Live="false" From="@_from" To="@_to" @key="@shown.Id">
-        <div class="monitor-charts">
-            <ChartBox Id="cause" Title="What was using the frame" Wide="true" />
+        <div class="monitor-row">
+            <h2>@MonitorIncidents.ReasonOf(shown), @Zone.When(shown.Opened)</h2>
+            <CopyButton Text="@(() => ReportText.Fenced(ReportText.ForIncident(shown, ServerName)))" />
         </div>
-    </ClientCharts>
 
-    @foreach (IncidentEvidence evidence in shown.Evidence)
-    {
-        @if (evidence.Report is { } report)
+        <p class="monitor-hint">@HowItEnded(shown) Lowest sim speed @Num(shown.LowestSim, "0.00"), worst frame @Num(shown.WorstFrameMs, "0.0") ms.</p>
+
+        @if (shown.Unusual.Count > 0)
         {
-            <h2>Noticed at @evidence.Time.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</h2>
+            <p class="monitor-hint">Unusual for this server when it began: @string.Join("; ", shown.Unusual).</p>
+        }
 
-            @if (report.NoRun != null)
-            {
-                <p class="monitor-hint">No run for this one, because @report.NoRun.</p>
-            }
-
-            <div class="monitor-columns">
-                @if (report.Frames.Count > 0)
-                {
-                    <section>
-                        <h2>Worst frames just before</h2>
-                        <table class="monitor-table">
-                            <thead><tr><th>Took most</th><th>GC</th><th>ms</th></tr></thead>
-                            <tbody>
-                                @foreach (IncidentFrame frame in report.Frames)
-                                {
-                                    <tr><td>@BiggestPart(frame)</td><td>@Collection(frame)</td><td>@Num(frame.Ms, "0.0")</td></tr>
-                                }
-                            </tbody>
-                        </table>
-                    </section>
-                }
-
-                @if (report.Run == null && report.SlowCalls.Count > 0)
-                {
-                    <section>
-                        <h2>Slowest single calls</h2>
-                        <SlowCallsTable Calls="@report.SlowCalls" />
-                    </section>
-                }
+        <ClientCharts View="overview" ServerId="@ServerId" RangeMinutes="0" Live="false" From="@_from" To="@_to" @key="@shown.Id">
+            <div class="monitor-charts">
+                <ChartBox Id="cause" Title="What was using the frame" Wide="true" />
             </div>
+        </ClientCharts>
 
-            @if (report.Run is { } run)
-            {
-                <RunReport Result="@run" />
-            }
-        }
-        else if (evidence.Lost != null)
+        @for (int index = 0; index < shown.Evidence.Count; index++)
         {
-            <p class="monitor-notice">@evidence.Lost</p>
-        }
-        else
-        {
-            <p class="monitor-hint">Still gathering the evidence.</p>
+            IncidentEvidence evidence = shown.Evidence[index];
+
+            <details class="monitor-evidence" open="@(index == _worst)" @key="@(shown.Id + "-" + index)">
+                <summary>@EvidenceTitle(shown, evidence, index)</summary>
+
+                @if (evidence.Report is { State: RunState.Failed })
+                {
+                    <p class="monitor-notice">Monitor could not gather the evidence for this lag. The error is in the server log.</p>
+                }
+                else if (evidence.Report is { } report)
+                {
+                    @if (report.NoRun != null)
+                    {
+                        <p class="monitor-hint">No run for this one, because @report.NoRun.</p>
+                    }
+
+                    <div class="monitor-columns">
+                        @if (report.Frames.Count > 0)
+                        {
+                            <section>
+                                <h2>Worst frames just before</h2>
+                                <table class="monitor-table">
+                                    <thead><tr><th class="monitor-text">Took most</th><th class="monitor-text">GC</th><th>ms</th></tr></thead>
+                                    <tbody>
+                                        @foreach (IncidentFrame frame in report.Frames)
+                                        {
+                                            <tr><td class="monitor-text">@BiggestPart(frame)</td><td class="monitor-text">@Collection(frame)</td><td>@Num(frame.Ms, "0.0")</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </section>
+                        }
+
+                        @if (report.Run == null && report.SlowCalls.Count > 0)
+                        {
+                            <section>
+                                <h2>Slowest single calls</h2>
+                                <SlowCallsTable Calls="@report.SlowCalls" />
+                            </section>
+                        }
+                    </div>
+
+                    @if (report.Run is { } run)
+                    {
+                        <RunReport Result="@run" Server="@ServerName" />
+                    }
+                }
+                else if (evidence.Lost != null)
+                {
+                    <p class="monitor-notice">@evidence.Lost</p>
+                }
+                else
+                {
+                    <p class="monitor-hint">Still gathering the evidence.</p>
+                }
+            </details>
         }
     }
-}
+</div>
 
 @code {
+    private const string LagSection = TriggerSections.Lag;
+    private const string PlayersSection = TriggerSections.Players;
+    private const string LogsSection = TriggerSections.Logs;
+    private const string AdvancedSection = TriggerSections.Advanced;
+
+    /// <summary>The same words wherever physics clusters can be timed.</summary>
+    public const string PhysicsWarning = "Physics clusters are grids moving together, not server clusters. Timing them changes how physics is scheduled while it runs.";
+
     private static readonly TimeSpan s_around = TimeSpan.FromMinutes(5);
 
+    private readonly Dictionary<string, List<string>> _notes = [];
     private List<IncidentInfo> _list = [];
     private StoredIncident? _shown;
+    private ElementReference _details;
+    private ConfirmDialog? _confirmRetention;
+    private int _worst = -1;
     private DateTime _from;
     private DateTime _to;
     private string? _loadedServer;
+    private int _shownVersion;
     private TriggerSettings _limits = new();
+
+    // What the settings were when the form last read them, so a part that's been changed and not saved can be told apart.
+    private TriggerSettings _loaded = new();
     private bool _canChange;
     private bool _canManageDiscord;
     private bool _webhookForAll;
+    private bool _testing;
     private string _webhook = string.Empty;
     private string? _webhookNote;
+    private string _linkAddress = string.Empty;
+    private string? _linkNote;
+    private int _retention;
+    private int _wantedRetention;
+    private bool _scrollToDetails;
 
     [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
 
     /// <summary>Changes on each page refresh. Blazor doesn't update a tab whose parameters all stayed the same.</summary>
     [Parameter] public int Tick { get; set; }
 
+    /// <summary>An incident to open, such as the one the lag banner or a Discord alert points to.</summary>
+    [Parameter] public string? Show { get; set; }
+
+    /// <summary>Changes each time <see cref="Show"/> is asked for, so asking twice for the same one opens it again.</summary>
+    [Parameter] public int ShowVersion { get; set; }
+
+    /// <summary>Told when the history kept changes, so the page can drop ranges it no longer has.</summary>
+    [Parameter] public EventCallback OnRetentionChanged { get; set; }
+
+    private string ServerName => Store.KnownServers().Find(server => server.Id == ServerId)?.Name ?? ServerId;
+
+    private string RetentionWarning =>
+        "This deletes everything older than " + _wantedRetention + (_wantedRetention == 1 ? " day" : " days") + ", on all servers, now.";
+
     protected override async Task OnInitializedAsync()
     {
         _limits = Settings.Triggers;
+        _loaded = Settings.Triggers;
+        _retention = Settings.RetentionDays;
         _canChange = await MayChangeAsync();
         _canManageDiscord = await MayManageDiscordAsync();
+        _linkAddress = Settings.LinkAddress ?? string.Empty;
     }
 
     protected override void OnParametersSet()
@@ -200,34 +369,93 @@ else
 
         _list = Incidents.List(ServerId);
 
+        if (ShowVersion != _shownVersion)
+        {
+            _shownVersion = ShowVersion;
+
+            if (Show != null)
+                Open(Show);
+        }
+
         // Evidence can arrive while it's on show.
         if (_shown != null && _shown.Evidence.Any(evidence => evidence.Report == null && evidence.Lost == null))
             _shown = Incidents.Load(ServerId, _shown.Id);
     }
 
-    // Worked out once, because a chart whose window kept moving would be rebuilt on every refresh.
-    private async Task CopyAsync(StoredIncident incident)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!_scrollToDetails)
+            return;
+
+        _scrollToDetails = false;
+
         try
         {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", ReportText.ForIncident(incident));
+            await JS.InvokeVoidAsync("HTMLElement.prototype.scrollIntoView.call", _details, new { behavior = "smooth", block = "start" });
         }
-        catch (JSException)
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException)
         {
-            // Browsers refuse this outside https and localhost. Nothing is lost, the text is still on the page.
+            // The details are still there, just not scrolled to.
         }
     }
 
-    private void Show(string id)
+    private Task ShowAsync(string id)
+    {
+        Open(id);
+        return Task.CompletedTask;
+    }
+
+    // The chart's window is worked out once, because a chart whose window kept moving would be rebuilt on every refresh.
+    private void Open(string id)
     {
         _shown = Incidents.Load(ServerId, id);
 
-        if (_shown != null)
-        {
-            _from = _shown.Opened - s_around;
-            _to = (_shown.Closed ?? DateTime.UtcNow) + s_around;
-        }
+        if (_shown == null)
+            return;
+
+        _from = _shown.Opened - s_around;
+        _to = (_shown.Closed ?? DateTime.UtcNow) + s_around;
+        _worst = WorstOf(_shown);
+        _scrollToDetails = true;
     }
+
+    // The piece with the slowest frame opens by itself. Lost and failed pieces have nothing to read.
+    private static int WorstOf(StoredIncident incident)
+    {
+        int worst = -1;
+        double worstMs = -1d;
+
+        for (int index = 0; index < incident.Evidence.Count; index++)
+        {
+            if (incident.Evidence[index].Report is not { } report)
+                continue;
+
+            double ms = Math.Max(report.Frames.Count > 0 ? report.Frames.Max(frame => frame.Ms) : 0d, report.Run?.WorstFrameMs ?? 0d);
+
+            if (ms > worstMs)
+            {
+                worstMs = ms;
+                worst = index;
+            }
+        }
+
+        return worst < 0 && incident.Evidence.Count > 0 ? 0 : worst;
+    }
+
+    private string EvidenceTitle(StoredIncident incident, IncidentEvidence evidence, int index)
+    {
+        string when = "Check " + (index + 1).ToString(CultureInfo.InvariantCulture) + " at " + Zone.ClockSeconds(evidence.Time);
+
+        if (evidence.Report is { State: RunState.Failed })
+            return when + ": no evidence";
+
+        if (evidence.Report is { } report)
+            return when + ": " + MonitorIncidents.ReasonOf(incident, report);
+
+        return when + (evidence.Lost != null ? ": evidence lost" : ": still gathering");
+    }
+
+    private List<string> Note(string section) => _notes.GetValueOrDefault(section) ?? [];
 
     private async Task<bool> MayChangeAsync()
     {
@@ -241,15 +469,98 @@ else
         return (await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Discord)).Succeeded;
     }
 
+    // Each form saves only its own values onto what's saved now. It then shows what's saved, so a second admin's newer
+    // values in another part aren't put back, apart from the parts this admin has changed and not saved yet, which keep
+    // what they typed.
+    private async Task SaveSectionAsync(string section)
+    {
+        // A hidden control isn't access control.
+        if (!await MayChangeAsync())
+            return;
+
+        TriggerSettings form = _limits;
+        List<string> notes = Settings.ChangeTriggers(saved => TriggerSections.Copy(section, form, saved));
+        notes.Insert(0, "Saved.");
+        _notes.Clear();
+        _notes[section] = notes;
+        _limits = TriggerSections.AfterSave(section, form, _loaded, Settings.Triggers);
+        _loaded = Settings.Triggers;
+    }
+
+    private Task SaveLagAsync() => SaveSectionAsync(LagSection);
+
+    private Task SavePlayersAsync() => SaveSectionAsync(PlayersSection);
+
+    private Task SaveAdvancedAsync() => SaveSectionAsync(AdvancedSection);
+
+    // Keeping more history deletes nothing. Keeping less deletes history for good, on every server, so it asks first.
+    // Said no to deleting the older history: the page goes back to what is kept, and says it was kept.
+    private void KeepRetention()
+    {
+        _retention = Settings.RetentionDays;
+        _notes[LogsSection] = ["Saved, apart from the history kept. That was left as it was."];
+        StateHasChanged();
+    }
+
+    private async Task SaveLogsAsync()
+    {
+        int wanted = _retention;
+        await SaveSectionAsync(LogsSection);
+
+        if (wanted > Settings.RetentionDays && await MayChangeAsync())
+        {
+            Settings.RetentionDays = wanted;
+            await OnRetentionChanged.InvokeAsync();
+        }
+        else if (wanted < Settings.RetentionDays && _confirmRetention != null)
+        {
+            _wantedRetention = wanted;
+            _notes[LogsSection] = ["Saved, apart from the history kept. That waits for your answer."];
+            await _confirmRetention.OpenAsync(RetentionWarning);
+            return;
+        }
+
+        _retention = Settings.RetentionDays;
+    }
+
+    private void RetentionPicked(ChangeEventArgs change)
+    {
+        if (int.TryParse(change.Value?.ToString(), out int days))
+            _retention = days;
+    }
+
+    private async Task ShortenRetentionAsync()
+    {
+        // A hidden control isn't access control, and this deletes history.
+        if (!await MayChangeAsync())
+            return;
+
+        Settings.RetentionDays = _wantedRetention;
+        Store.PruneSoon();
+        _retention = Settings.RetentionDays;
+        _notes.Clear();
+        _notes[LogsSection] = ["Saved. History older than " + _retention + (_retention == 1 ? " day" : " days") + " is being deleted."];
+        await OnRetentionChanged.InvokeAsync();
+    }
+
     private async Task SaveWebhookAsync()
     {
         // A hidden control isn't access control.
         if (!await MayManageDiscordAsync())
             return;
 
+        // The box is empty after every save, because the address is never shown, so an empty box is not a wish to delete it.
+        if (string.IsNullOrWhiteSpace(_webhook))
+        {
+            _webhookNote = "Paste a webhook URL to save, or use Remove to delete the one that is saved.";
+            return;
+        }
+
         bool saved = Settings.SetWebhook(_webhookForAll ? null : ServerId, _webhook);
 
-        _webhookNote = saved ? "Saved." : "That isn't a Discord webhook URL.";
+        _webhookNote = !saved
+            ? "That isn't a Discord webhook URL."
+            : _webhookForAll ? "Saved as the webhook for all servers without their own." : "Saved as this server's webhook.";
 
         if (saved)
             _webhook = string.Empty;
@@ -260,28 +571,62 @@ else
         if (!await MayManageDiscordAsync())
             return;
 
+        if (_webhookForAll ? !Settings.HasDefaultWebhook : !Settings.HasOwnWebhook(ServerId))
+        {
+            _webhookNote = _webhookForAll ? "There's no webhook for all servers to remove." : "This server has no webhook of its own to remove.";
+            return;
+        }
+
         Settings.SetWebhook(_webhookForAll ? null : ServerId, null);
-        _webhookNote = "Removed.";
+        _webhookNote = _webhookForAll ? "Removed the webhook for all servers." : "Removed this server's webhook.";
+    }
+
+    private async Task SaveLinkAddressAsync()
+    {
+        // A hidden control isn't access control.
+        if (!await MayManageDiscordAsync())
+            return;
+
+        if (Settings.SetLinkAddress(_linkAddress) is { } problem)
+        {
+            _linkNote = problem;
+            return;
+        }
+
+        _linkAddress = Settings.LinkAddress ?? string.Empty;
+        _linkNote = Settings.LinkAddress is { } saved ? "Saved. Alerts link to their incident at " + saved + "." : "Removed. Alerts have no link.";
     }
 
     private async Task TestWebhookAsync()
     {
-        if (!await MayManageDiscordAsync())
+        if (_testing || !await MayManageDiscordAsync())
             return;
 
-        _webhookNote = await Webhooks.SendTestAsync(ServerId, CancellationToken.None)
-            ? "Sent. Check the channel."
-            : "That didn't work. Check the webhook is saved and still exists in Discord.";
+        _testing = true;
+
+        try
+        {
+            _webhookNote = (await Webhooks.SendTestAsync(ServerId, _webhookForAll, CancellationToken.None)).Note;
+        }
+        finally
+        {
+            _testing = false;
+        }
     }
 
-    private async Task SaveAsync()
+    private static string HowItEnded(StoredIncident incident)
     {
-        // A hidden control isn't access control.
-        if (!await MayChangeAsync())
-            return;
+        if (incident.Closed is not { } closed)
+            return "Still going.";
 
-        Settings.Triggers = _limits;
-        _limits = Settings.Triggers;
+        string length = PageText.Lasted(closed - incident.Opened);
+
+        return incident.ClosedBy switch
+        {
+            MonitorIncidents.Recovered => "Recovered after " + length + ".",
+            MonitorIncidents.EndedByRestart => "Ended by a server restart after " + length + ".",
+            _ => incident.ClosedBy + ".",
+        };
     }
 
     private static string Lasted(IncidentInfo incident)
@@ -289,26 +634,20 @@ else
         if (incident.Length is not { } length)
             return "Still going";
 
-        string time = length.TotalMinutes >= 1d
-            ? length.TotalMinutes.ToString("0", CultureInfo.InvariantCulture) + " min"
-            : length.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s";
+        string time = PageText.Lasted(length);
 
-        return incident.ClosedBy == "Recovered" ? time : time + ", " + incident.ClosedBy.ToLowerInvariant();
+        return incident.ClosedBy switch
+        {
+            MonitorIncidents.Recovered => time,
+            MonitorIncidents.EndedByRestart => time + ", ended by a restart",
+            _ => incident.ClosedBy,
+        };
     }
 
     private static string BiggestPart(IncidentFrame frame)
     {
-        double[] parts = FrameParts.Split(new HistoryPoint { Scopes = frame.ScopeUnits.Select(units => units / 10000f).ToArray() });
-        int biggest = 0;
-
-        // Idle is last, and it's not something a frame spent time on.
-        for (int part = 1; part < parts.Length - 1; part++)
-        {
-            if (parts[part] > parts[biggest])
-                biggest = part;
-        }
-
-        return FrameParts.All[biggest].Name + " " + Num(parts[biggest], "0.0") + " ms";
+        (string name, double ms) = FrameParts.Biggest(frame);
+        return name + " " + Num(ms, "0.0") + " ms";
     }
 
     private static string Collection(IncidentFrame frame) => frame.Collection < 0 ? "-" : "Gen " + frame.Collection.ToString(CultureInfo.InvariantCulture);

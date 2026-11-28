@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 
 namespace SenX.Monitor.Core;
@@ -19,7 +20,7 @@ public struct SlowCall
 /// The slowest single calls from every thread's slow ring. An average says what's expensive, and
 /// this says what spiked. A fixed array, so reading the rings allocates nothing.
 /// </summary>
-public sealed unsafe class SlowestCalls
+public sealed class SlowestCalls
 {
     public const int Capacity = 64;
 
@@ -61,35 +62,35 @@ public sealed unsafe class SlowestCalls
 
         for (int b = 0; b < blocks; b++)
         {
-            ThreadBlock* block = ThreadBlocks.At(b);
-            uint size = block->SlowMask + 1U;
-            uint used = Math.Min(block->SlowHead, size);
+            ThreadBlock block = ThreadBlocks.At(b);
+            uint size = block.SlowMask + 1U;
+            uint used = Math.Min(block.SlowHead, size);
 
             for (uint i = 0U; i < used; i++)
             {
-                SlowEntry* entry = block->Slow + i;
+                ref SlowEntry entry = ref block.Slow[i];
 
-                if (entry->Frame >= fromFrame)
-                    Keep(entry, b == 0);
+                if (entry.Frame >= fromFrame)
+                    Keep(ref entry, b == 0);
             }
         }
     }
 
     // Slowest first. There are few of these, so a plain insert is fine.
-    private void Keep(SlowEntry* entry, bool main)
+    private void Keep(ref SlowEntry entry, bool main)
     {
-        if (Count == Capacity && entry->Units <= _rows[Capacity - 1].Units)
+        if (Count == Capacity && entry.Units <= _rows[Capacity - 1].Units)
             return;
 
         int index = Math.Min(Count, Capacity - 1);
 
-        while (index > 0 && _rows[index - 1].Units < entry->Units)
+        while (index > 0 && _rows[index - 1].Units < entry.Units)
         {
             _rows[index] = _rows[index - 1];
             index--;
         }
 
-        _rows[index] = new SlowCall { Frame = entry->Frame, Id = entry->Id, Units = entry->Units, Site = entry->Site, Main = main };
+        _rows[index] = new SlowCall { Frame = entry.Frame, Id = entry.Id, Units = entry.Units, Site = entry.Site, Main = main };
 
         if (Count < Capacity)
             Count++;

@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<PluginData xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="GitHubPlugin">
+    <!-- A plugin for the live test only. It is never published. The test server has no game client, so this makes one player
+         inside the server and runs Monitor's player commands as that player. Magnetar compiles it from source, as it does Monitor. -->
+    <Id>d23120a8-e535-4e8c-8953-8c8f6d485b39</Id>
+    <RepoId>buttheadbob/Monitor</RepoId>
+    <FriendlyName>Example plugin</FriendlyName>
+    <Author>SentorX</Author>
+    <Tooltip>Test helper, not for servers</Tooltip>
+    <Description>Makes a test player in the Monitor live test and runs Monitor's player commands as that player.</Description>
+    <SourceDirectories>
+        <Directory>src</Directory>
+    </SourceDirectories>
+    <Commit>0000000000000000000000000000000000000000</Commit>
+</PluginData>

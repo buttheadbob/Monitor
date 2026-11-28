@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -6,14 +7,15 @@ using System.Threading.Tasks;
 namespace SenX.Monitor.Api;
 
 /// <summary>
-/// The tools for one server, the same on every host. A server plugin gets these from
-/// <see cref="MonitorServerApi.Current"/>, and a Quasar plugin from <see cref="IMonitorApi.For"/>.
+/// The tools for one server, the same on every host. A Torch plugin gets these from
+/// <see cref="MonitorServerApi.Current"/>, a Magnetar server plugin asks for them by <see cref="MonitorTopics"/>, and a
+/// Quasar plugin gets them from <see cref="IMonitorApi.For"/>.
 /// A normal "no" is an answer, not an exception, and times are in UTC. Never wait on a task from
 /// here on the game thread, because some answers need the game thread to finish.
 /// </summary>
 public interface IMonitorTools
 {
-    /// <summary>Which server these are for. A server plugin only ever knows its own, so this is empty on Magnetar and <c>local</c> on Torch.</summary>
+    /// <summary>Which server these are for. A server plugin only ever knows its own, so this is empty on Magnetar and "local" on Torch.</summary>
     string Server { get; }
 
     /// <summary>
@@ -133,7 +135,7 @@ public interface IMonitorTools
     event Action<MonitorSample>? SampleRecorded;
 
     /// <summary>
-    /// A run finished, whoever started it, a lag trip included. A player's <c>!monitor test</c> isn't one of these,
+    /// A run finished, whoever started it, a lag trip included. A player's "!monitor test" isn't one of these,
     /// because it only times their own grid. Raised off the game thread.
     /// </summary>
     event Action<MonitorRunFinished>? RunFinished;

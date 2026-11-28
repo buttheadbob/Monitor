@@ -1,13 +1,14 @@
+#nullable enable
 using System;
 
 namespace SenX.Monitor.Core;
 
 /// <summary>
-/// Fixed log-bucket histogram in native memory. Eight sub-buckets per power of two gives about
+/// Fixed log-bucket histogram over one managed array. Eight sub-buckets per power of two gives about
 /// 6% resolution across nanoseconds to days. Percentiles need no sorting and no allocation.
 /// One writer. Readers see counts that may be mid-update, which is harmless for statistics.
 /// </summary>
-public sealed unsafe class LogHistogram
+public sealed class LogHistogram
 {
     private const int SubBits = 3;
     private const int SubBuckets = 1 << SubBits;
@@ -16,7 +17,7 @@ public sealed unsafe class LogHistogram
     /// <summary>Total buckets, enough for 2^47 units.</summary>
     public const int BucketCount = (MaxExponent - SubBits + 2) * SubBuckets;
 
-    private readonly uint* _buckets = Native.Allocate<uint>(BucketCount);
+    private readonly uint[] _buckets = new uint[BucketCount];
     private long _count;
 
     public long Count => _count;
@@ -82,7 +83,7 @@ public sealed unsafe class LogHistogram
 
     public void Clear()
     {
-        Native.Clear(_buckets, BucketCount * sizeof(uint));
+        Array.Clear(_buckets, 0, BucketCount);
         _count = 0L;
     }
 }

@@ -1,6 +1,6 @@
 # Chart catalogue
 
-What Monitor's dashboards need to show, taken from the Grafana and InfluxDB dashboards admins already use. The Quasar plugin draws all of these. The Magnetar worker only supplies numbers.
+What Monitor's dashboards show, panel by panel. The Quasar plugin draws all of these. The Magnetar worker only supplies numbers.
 
 "Now" panels show the mean of the last 30 seconds. Over-time panels read from Quasar's history tiers.
 
@@ -13,11 +13,10 @@ There are two places to see them. The plugin's own page keeps a few charts on ea
 | Sim Speed (Now) | Gauge | Simulated frames against wall time | Tree, own clock |
 | Sim Speed | Lines | Same | History |
 | Game Loop Time | Lines | Update time against idle time, ms/frame | Tree |
-| Main Thread (Now) | Donut | Physics, Entities, each session component, network, replication, parallel wait, GPS, other, idle | Tree plus detail |
+| Main Thread (Now) | Donut | Physics, Entities, session components, network, replication, callbacks, GPS, plugins, Monitor, other, idle | Tree |
 | Main Thread (ms/f) | Stacked area | Same | History |
 | What's using the frame | Stacked parts in ms/frame, with the 16.67 ms budget as a line and sim speed on a second axis | Tree | History |
 | Available frame time | Lines: time left in an average frame, and in the worst 1% of frames | Tree and frame percentiles | History |
-
 | Garbage collections | Lines | Gen 0, 1 and 2 each second | Tree |
 | Main thread allocation | Line | MB allocated | Tree |
 | Memory | Lines | Working set and managed heap, over days | Census |
@@ -50,7 +49,7 @@ There are two places to see them. The plugin's own page keeps a few charts on ea
 | Player Ping | Lines | The 8 highest pings | Game, `MyClient.State.Ping` |
 | Server Ping | Gauge | Mean of player pings | Game, same values |
 
-A dedicated server has no ping of its own, because `MyGeneralStats.Ping` is only set on the client path. A mean of player pings fits the old gauge: 21.33 is what three whole-number pings average to.
+A dedicated server has no ping of its own, because `MyGeneralStats.Ping` is only set on the client path.
 
 ## Network
 
@@ -92,39 +91,41 @@ A board is one plain web page, `src/SenX.Monitor/wwwroot/board.js`, and not a Bl
 
 Heatmaps and treemaps come from the same background totals as the cost charts:
 
-- **Heatmaps** show the 20 costliest rows, with up to 720 steps of time. A step holds the worst value that fell in it, so a spike can't be averaged away. An empty cell means the row wasn't among the costliest then, which isn't the same as zero. The colour scale is a square root, so one huge spike doesn't turn everything else the same colour, and its labels show that.
-- **Treemaps** show each row's average over the range on show. A row only in some totals is scaled by how much of the range it was seen in, so a brief spike doesn't read as a steady cost. Only mods nest, because their parts are stored with them. Grid and block type aren't stored together in history, and that breakdown is only in a run's results.
+- **Heatmaps** show the 20 costliest rows (the lag heatmap on All servers has a row for each server), with up to 720 steps of time. A step holds the worst value that fell in it, so a spike can't be averaged away. An empty cell means the row wasn't among the costliest then, which isn't the same as zero. A measured zero is a dim orange, so it never looks like an empty cell. The colour scale is a square root, so one huge spike doesn't turn everything else the same colour, and its labels show that.
+- **Treemaps** show each row's average over the range on show. A row only in some totals is scaled by how much of the range it was seen in, so a brief spike doesn't read as a steady cost. Only mods nest, because their parts are stored with them, apart from the two on All servers, where each server holds its own mods or grids. Grid and block type aren't stored together in history, and that breakdown is only in a run's results.
 
 On a board:
 
 - Dragging across any time chart zooms the whole board to that stretch, tiles and gauges included. A double click or **Reset zoom** goes back.
+- Dragging across a heatmap zooms the whole board the same way. Clicking a heatmap row, or its name, shows only that row as a line above its cells. Clicking again, or pressing Escape, shows every row.
+- Clicking a treemap box that holds parts, such as a mod, opens it so its parts fill the panel. The names along the top, or Escape, go back up. A box stays open through refreshes while it still exists. From the keyboard, Up and Down choose a heatmap row and Enter shows only that row, and the arrow keys and Enter choose and open a treemap box. The chosen row or box is read out. Zooming is done with the Range list when there is no mouse.
 - The crosshair moves across every chart together, and the tooltip names any event near it.
 - Clicking a legend row hides that line. Stacked charts don't, because hiding one band would leave those above it floating.
 - Sections fold up, and stay that way in that browser.
 - Refreshing stops while the window is hidden. **Live** off holds everything still.
+- A chart with only one sample shows it as a point in the middle of a minute, as on the plugin's page and on Torch.
+- Each block type's band has its own colour, here, on Torch and in chart pictures.
 
 A board keeps one dark look of its own, because it's outside Quasar's theme. Names come from players, so everything put on the page is escaped.
 
-Plugins can also get any of the main charts as a picture. See [Chart images](PublicApi.md#chart-images).
+Quasar and Torch plugins can also get any of the main charts as a picture. See [Chart images](PublicApi.md#chart-images).
 
 ### What a board costs
 
-Building a board happens on the host, only while one is open. This is one board of 52 panels on three days of history, with 30 players and the top 20 rows of 11 lists every 2 minutes. It was measured on .NET 10 on a fast desktop with an SSD, so Torch's .NET Framework and a slower disk will read higher.
+Building a board happens on the host, only while one is open, and it grows with the range on show. How often a board refreshes is set in `board.js`:
 
-| Range on show | Refresh | Build and JSON | Allocated | JSON |
-|---|---|---|---|---|
-| 5 minutes | 3 s | 6 ms | 0.7 MB | 62 KB |
-| 1 hour | 3 s | 21 ms | 4 MB | 429 KB |
-| 6 hours | 30 s | 303 ms | 26 MB | 441 KB |
-| 24 hours | 2 minutes | 1.1 s | 84 MB | 1.4 MB |
-| 3 days | 2 minutes | 1.5 s | 230 MB | 3.6 MB |
+| Range on show | One server's board | All servers board |
+|---|---|---|
+| Up to 1 hour | Every 3 s | Every 30 s |
+| Over 1 hour, up to 6 hours | Every 30 s | Every 30 s |
+| Over 6 hours | Every 2 minutes | Every 2 minutes |
 
-Up to an hour comes from memory. Past that it reads files, once per board however many panels want the same thing. That's why long ranges refresh slowly. On Quasar this is in its own process. On Torch it's in the game's process, on a below normal thread, so holding a 3 day board open allocates about 2 MB a second until it's closed or hidden. The all servers board refreshes every 30 seconds up to 6 hours.
+Up to an hour comes from memory. Past that it reads files, once per board however many panels want the same thing. That's why long ranges refresh slowly. On Quasar this is in its own process. On Torch it's in the game's process, on a below normal thread, and what it allocates lands there until the board is closed or hidden.
 
-## Conventions kept from the old dashboards
+## Conventions
 
 - Legends sort by current value, highest first.
 - Series under 0.1 ms are hidden, so a donut shows what matters.
-- A series keeps one color everywhere: physics red, network and replication orange, session core blue, other purple, idle green.
+- A series keeps one color everywhere: physics red, network orange, replication magenta, session components blue, other purple, idle green.
 - Time range presets, auto refresh and a server selector on every dashboard.
 - Dashed lines on the timeline for restarts, saves and plugin or mod changes, listed in words on the Overview tab.

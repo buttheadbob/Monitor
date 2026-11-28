@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging.Abstractions;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -21,7 +20,7 @@ public sealed class IncidentTests : IDisposable
     public IncidentTests()
     {
         _settings = new MonitorSettings(_directory);
-        _store = new HistoryStore(_directory, _settings, NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, _settings, NoLog.Instance);
         _incidents = NewIncidents();
     }
 
@@ -35,8 +34,8 @@ public sealed class IncidentTests : IDisposable
         _servers,
         _directory,
         _settings,
-        new MonitorBaselines(_store, _settings, NullLogger<MonitorBaselines>.Instance),
-        NullLogger<MonitorIncidents>.Instance);
+        new MonitorBaselines(_store, _settings, NoLog.Instance),
+        NoLog.Instance);
 
     private HistoryBatch Trip(int second, uint id = 1U)
     {
@@ -129,6 +128,110 @@ public sealed class IncidentTests : IDisposable
     }
 
     [Fact]
+    public void Sim_speed_between_the_trip_and_recovery_limits_isnt_recovery()
+    {
+        Open();
+
+        // 0.93: over the 0.90 that trips, under the 0.95 it has to recover above.
+        _incidents.Apply(Server, Seconds(110, 120, 56U));
+
+        Assert.Null(Only().Closed);
+    }
+
+    [Fact]
+    public void Recovery_uses_the_limit_from_when_it_opened()
+    {
+        Open();
+        _settings.Triggers = new TriggerSettings { SimBelow = 0.5d, RecoverAbove = 0.6d };
+
+        _incidents.Apply(Server, Seconds(110, 70, 56U));
+
+        Assert.Null(Only().Closed);
+    }
+
+    [Fact]
+    public void Saved_incidents_that_never_closed_close_on_load_but_the_newest()
+    {
+        Open(100);
+        _incidents.ServerRestarted(Server, _started.AddSeconds(150).Ticks);
+        Open(200);
+
+        // Quasar went down, and the server restarted while it was away.
+        string folder = Directory.GetDirectories(_directory, "incidents", SearchOption.AllDirectories).Single();
+        foreach (string path in Directory.GetFiles(folder))
+            StateFiles.Write(path, File.ReadAllText(path).Replace("\"Closed\":\"", "\"Was\":\"", StringComparison.Ordinal).Replace("\"ClosedBy\":\"Server restarted\"", "\"ClosedBy\":\"\"", StringComparison.Ordinal));
+
+        _incidents = NewIncidents();
+        List<IncidentInfo> list = _incidents.List(Server);
+
+        Assert.Equal(2, list.Count);
+        Assert.Null(list[0].Closed);
+        Assert.Equal(MonitorIncidents.EndNotSeen, list[1].ClosedBy);
+        Assert.Equal(_started.AddSeconds(200), list[1].Closed);
+        Assert.Equal(_started.AddSeconds(200), _incidents.OpenSince(Server));
+    }
+
+    [Fact]
+    public void A_saved_incident_whose_id_isnt_its_file_name_is_left_out_and_nothing_outside_is_touched()
+    {
+        Open(100);
+
+        string folder = Directory.GetDirectories(_directory, "incidents", SearchOption.AllDirectories).Single();
+        string own = Directory.GetFiles(folder).Single();
+        string outside = Path.Combine(_directory, "outside.json");
+        StateFiles.Write(outside, "keep");
+
+        // A copy that says its id is a path out of the folder. Saved and pruned by that id, it would reach outside.
+        string id = Path.GetFileNameWithoutExtension(own);
+        StateFiles.Write(Path.Combine(folder, "planted.json"), File.ReadAllText(own).Replace(id, "..\\\\..\\\\outside", StringComparison.Ordinal));
+
+        _incidents = NewIncidents();
+
+        Assert.Equal(id, Assert.Single(_incidents.List(Server)).Id);
+        Assert.Equal("keep", File.ReadAllText(outside));
+    }
+
+    [Fact]
+    public void Lag_says_what_tripped_it_before_the_evidence_arrives()
+    {
+        HistoryBatch batch = Seconds(94, 6, 30U);
+        batch.Markers.Add(new HistoryMarker { UnitsSinceStart = TimeSpan.FromSeconds(100).Ticks, Kind = HistoryMarkerKind.LagTripped, Value = 1U });
+
+        _incidents.Apply(Server, batch);
+
+        Assert.Equal("Sim speed under 0.90 (0.50 when noticed)", Only().Reason);
+    }
+
+    [Fact]
+    public void A_freeze_is_told_from_the_second_before_it()
+    {
+        HistoryBatch earlier = Seconds(90, 9, 60U);
+        _incidents.Apply(Server, earlier);
+
+        HistoryBatch batch = Seconds(99, 1, 60U);
+        batch.Rollups[0].FrameMax = 2140U * 10000U;
+        batch.Markers.Add(new HistoryMarker { UnitsSinceStart = TimeSpan.FromSeconds(100).Ticks, Kind = HistoryMarkerKind.LagTripped, Value = 1U });
+        _incidents.Apply(Server, batch);
+
+        StoredIncident incident = _incidents.Load(Server, Only().Id)!;
+        Assert.Equal("Spike", incident.Trigger);
+        Assert.Equal(2140d, incident.NoticedValue!.Value, 3);
+    }
+
+    [Fact]
+    public async Task Lost_evidence_is_told_too()
+    {
+        int? heard = null;
+        _incidents.EvidenceArrived += (_, _, index) => heard = index;
+        Open();
+
+        await _incidents.CollectEvidenceAsync(s_server, _started.AddMinutes(30).Ticks, CancellationToken.None);
+
+        Assert.Equal(0, heard);
+        Assert.Equal(MonitorIncidents.LostToRestart, _incidents.Load(Server, Only().Id)!.Evidence[0].Lost);
+    }
+
+    [Fact]
     public void A_healthy_stretch_short_of_a_minute_doesnt_close_it()
     {
         Open();
@@ -212,7 +315,7 @@ public sealed class IncidentTests : IDisposable
 
         await _incidents.CollectEvidenceAsync(s_server, _started.Ticks, CancellationToken.None);
 
-        Assert.Equal("Sim speed fell to 0.61", Only().Reason);
+        Assert.Equal("Sim speed under 0.90 (0.61 when noticed)", Only().Reason);
     }
 
     [Fact]
@@ -226,7 +329,7 @@ public sealed class IncidentTests : IDisposable
         _servers.Incidents[1L] = new IncidentResultResponse { State = RunState.Finished, Reason = "Spike", Value = 2500d };
         await _incidents.CollectEvidenceAsync(s_server, _started.Ticks, CancellationToken.None);
 
-        Assert.Equal("One frame took 2500 ms", Only().Reason);
+        Assert.Equal("One frame took 2500 ms (limit 1000 ms)", Only().Reason);
     }
 
     [Fact]
@@ -296,11 +399,116 @@ public sealed class IncidentTests : IDisposable
 
         TriggerSettings limits = _settings.Triggers;
 
-        Assert.Equal(1d, limits.SimBelow, 6);
+        Assert.Equal(0.98d, limits.SimBelow, 6);
+        Assert.Equal(0.99d, limits.RecoverAbove, 6);
         Assert.Equal(1, limits.Seconds);
         Assert.Equal(60, limits.CooldownSeconds);
         Assert.Equal(60, limits.RunSeconds);
         Assert.Equal(120, limits.JoinGraceSeconds);
+    }
+
+    [Fact]
+    public void Recovery_stays_above_the_limit_that_trips()
+    {
+        _settings.Triggers = new TriggerSettings { SimBelow = 0.95d, RecoverAbove = 0.9d };
+
+        Assert.Equal(0.96d, _settings.Triggers.RecoverAbove, 6);
+    }
+
+    [Fact]
+    public void The_new_defaults_recover_and_wait_less()
+    {
+        Assert.Equal(0.95d, new TriggerSettings().RecoverAbove, 6);
+        Assert.Equal(300, new TriggerSettings().CooldownSeconds);
+        Assert.False(new TriggerSettings().DebugLogs);
+    }
+
+    [Fact]
+    public void An_old_settings_file_moves_to_the_new_cooldown_and_recovery()
+    {
+        Directory.CreateDirectory(_directory);
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), "{\"RetentionDays\":3,\"Triggers\":{\"SimBelow\":0.8,\"CooldownSeconds\":900}}");
+
+        TriggerSettings limits = new MonitorSettings(_directory).Triggers;
+
+        Assert.Equal(300, limits.CooldownSeconds);
+        Assert.Equal(0.95d, limits.RecoverAbove, 6);
+        Assert.Equal(0.8d, limits.SimBelow, 6);
+    }
+
+    [Fact]
+    public void An_old_settings_file_keeps_a_cooldown_someone_chose()
+    {
+        Directory.CreateDirectory(_directory);
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), "{\"RetentionDays\":3,\"Triggers\":{\"CooldownSeconds\":1200}}");
+
+        Assert.Equal(1200, new MonitorSettings(_directory).Triggers.CooldownSeconds);
+    }
+
+    [Fact]
+    public void A_new_settings_file_keeps_900_when_someone_chose_it()
+    {
+        _settings.Triggers = new TriggerSettings { CooldownSeconds = 900 };
+
+        Assert.Equal(900, new MonitorSettings(_directory).Triggers.CooldownSeconds);
+    }
+
+    [Fact]
+    public void Saving_one_part_leaves_the_rest_as_it_is_now()
+    {
+        _settings.Triggers = new TriggerSettings { Seconds = 12, PlayerTestSeconds = 7 };
+
+        List<string> notes = _settings.ChangeTriggers(limits => limits.SimBelow = 0.01d);
+
+        Assert.Equal("Sim speed was set to 0.10, the lowest allowed.", Assert.Single(notes));
+        Assert.Equal(12, _settings.Triggers.Seconds);
+        Assert.Equal(7, _settings.Triggers.PlayerTestSeconds);
+    }
+
+    [Fact]
+    public void A_value_only_rounded_to_the_kept_decimals_says_nothing()
+    {
+        List<string> notes = _settings.ChangeTriggers(limits => limits.SimBelow = 0.123456d);
+
+        Assert.Empty(notes);
+        Assert.Equal(0.1235d, _settings.Triggers.SimBelow, 6);
+    }
+
+    [Theory]
+    [InlineData(nameof(TriggerSettings.FrameP95AboveMs), 16.66667d)]
+    [InlineData(nameof(TriggerSettings.SpikeMs), 1234.56789d)]
+    [InlineData(nameof(TriggerSettings.RecoverAbove), 0.95555d)]
+    [InlineData(nameof(TriggerSettings.PlayerTestLowestSim), 0.85555d)]
+    public void A_value_kept_as_typed_with_many_decimals_says_nothing(string field, double value)
+    {
+        // Only sim speed is rounded to 4 decimals. These keep what was typed, so nothing was set to a limit.
+        System.Reflection.PropertyInfo property = typeof(TriggerSettings).GetProperty(field)!;
+
+        List<string> notes = _settings.ChangeTriggers(limits => property.SetValue(limits, value));
+
+        Assert.Empty(notes);
+        Assert.Equal(value, (double)property.GetValue(_settings.Triggers)!);
+    }
+
+    [Fact]
+    public void A_value_just_past_its_limit_still_says_so()
+    {
+        // Recovered above has to be at least 0.01 over the trip limit, here 0.81. 0.80996 rounds to that at 4 decimals,
+        // but it isn't rounded, so it was moved up to the limit and the note says so.
+        _settings.Triggers = new TriggerSettings { SimBelow = 0.8d };
+
+        List<string> notes = _settings.ChangeTriggers(limits => limits.RecoverAbove = 0.80996d);
+
+        Assert.Equal("Recovered above was set to 0.81, the lowest allowed.", Assert.Single(notes));
+        Assert.Equal(0.81d, _settings.Triggers.RecoverAbove, 6);
+    }
+
+    [Fact]
+    public void A_value_over_its_limit_says_so()
+    {
+        List<string> notes = _settings.ChangeTriggers(limits => limits.RunSeconds = 500);
+
+        Assert.Equal("Run for was set to 60, the highest allowed.", Assert.Single(notes));
     }
 
     [Fact]

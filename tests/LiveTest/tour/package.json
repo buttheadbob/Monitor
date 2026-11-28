@@ -1,0 +1,10 @@
+{
+  "name": "monitor-livetest-tour",
+  "private": true,
+  "type": "module",
+  "description": "The browser tour for Monitor's live test. It runs in the Playwright Docker image, so nothing here needs installing on your machine.",
+  "dependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "playwright": "1.65.1"
+  }
+}

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -48,7 +49,7 @@ internal static partial class PatchEngine
                     s_active.Remove(caller.Method);
                     Forget(caller);
 
-                    MonitorLog.Warning($"Could not patch {caller.Id}: {exception.Message}");
+                    MonitorLog.Error($"Could not patch {caller.Id}, so the calls inside it aren't measured. Everything else still works. The error: {exception.Message}", exception);
                 }
             }
 
@@ -56,7 +57,7 @@ internal static partial class PatchEngine
         }
         catch (Exception exception)
         {
-            MonitorLog.Error("Patching failed, Monitor will not measure anything.", exception);
+            MonitorLog.Error("Monitor could not patch the game, so it measures nothing until the next restart. The game is not affected. This usually follows a game update or a clash with another plugin; please report it with the error below.", exception);
         }
 
         LoadMilliseconds = (Stopwatch.GetTimestamp() - started) * 1000d / Stopwatch.Frequency;
@@ -69,6 +70,16 @@ internal static partial class PatchEngine
         OwnPatches.Remove(s_harmony);
         s_harmony = null;
         ForgetAll();
+    }
+
+    private static void ForgetAll()
+    {
+        lock (s_countsGate)
+        {
+            s_hooked.Clear();
+            s_rewritten.Clear();
+            s_matched.Clear();
+        }
     }
 
     /// <summary>
@@ -96,16 +107,19 @@ internal static partial class PatchEngine
     }
 
     // A transpiler or a finalizer changes what runs. A prefix or a postfix might not, which is down to its signature.
-    private static string? OwnerWhoCouldChange(Patches? patches)
+    internal static string? OwnerWhoCouldChange(Patches? patches)
     {
         if (patches == null)
             return null;
 
-        Patch? changes = patches.Transpilers.Concat(patches.Finalizers).FirstOrDefault(patch => patch.owner != HarmonyId)
-                         ?? patches.Prefixes.Concat(patches.Postfixes).FirstOrDefault(patch => patch.owner != HarmonyId && !OnlyWatches(PatchList.PatchMethodOf(patch)));
+        // Monitor's own audit and drill-down patches are not another plugin's.
+        Patch? changes = patches.Transpilers.Concat(patches.Finalizers).FirstOrDefault(patch => !IsMonitors(patch.owner))
+                         ?? patches.Prefixes.Concat(patches.Postfixes).FirstOrDefault(patch => !IsMonitors(patch.owner) && !OnlyWatches(PatchList.PatchMethodOf(patch)));
 
         return changes?.owner;
     }
+
+    private static bool IsMonitors(string owner) => owner == HarmonyId || owner == PatchAudit.HarmonyId || owner == DrillDown.HarmonyId;
 
     // Returning nothing means it can't skip the method or replace its result, and a by-ref parameter is the
     // other way to reach those, apart from __state, which is only the patch's own note to itself.

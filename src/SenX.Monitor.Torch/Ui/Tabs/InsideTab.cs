@@ -1,3 +1,5 @@
+#nullable enable
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using SenX.Monitor.Api;
@@ -187,7 +189,7 @@ public sealed class InsideTab : MonitorTab
         _result.Children.Add(Look.Tiles(
             new Tile("Calls") { Value = Look.Num(result.CallsPerFrame, "0.##") + "/f" },
             new Tile("Main") { Value = Look.Num(result.MainMs, "0.00") + " ms/f" },
-            new Tile("Workers") { Value = Look.Num(result.WorkerMs, "0.00") + " ms/f" },
+            new Tile("Work") { Value = Look.Num(result.WorkerMs, "0.00") + " ms/f" },
             new Tile("Its own work", "Main thread time not in anything it called.") { Value = Look.Num(result.SelfMs, "0.00") + " ms/f" },
             new Tile("Peak") { Value = Look.Num(result.PeakMs, "0.00") + " ms" },
             new Tile("Timing added") { Value = Look.Num(result.TimingMsPerFrame, "0.00") + " ms/f" }));
@@ -201,20 +203,20 @@ public sealed class InsideTab : MonitorTab
             _result.Children.Add(new Notice { Text = "Timing added enough here that these figures read high." });
 
         if (result.SkippedSites > 0)
-            _result.Children.Add(Look.Hint(result.SkippedSites + " calls were left out, because this makes too many different ones to track."));
+            _result.Children.Add(Look.Hint(result.SkippedSites.ToString(CultureInfo.InvariantCulture) + " calls were left out, because this makes too many different ones to track."));
 
         ReportGrid table = new ReportGrid()
             .Text("Calls", nameof(DrillLine.Name))
             .Text("Whose", nameof(DrillLine.Owner))
             .Number("Calls/f", nameof(DrillLine.CallsPerFrame), "0.##")
             .Number("Main ms/f", nameof(DrillLine.MainMs))
-            .Number("Workers ms/f", nameof(DrillLine.WorkerMs))
+            .Number("Work ms/f", nameof(DrillLine.WorkerMs))
             .Number("Peak ms", nameof(DrillLine.PeakMs));
 
         ThreadColumn.Add(table)
             .Button<DrillLine>("Look inside", row => Drill(row.Id, row.Name), nameof(DrillLine.CanOpen));
 
-        table.Show(result.Rows.Select(row => new DrillLine(row.Id, row.Name, row.Owner, row.CallsPerFrame, row.MainMs, row.WorkerMs, row.PeakMs, Look.VisibleIf(row.Id.Length > 0))).ToList());
+        table.Show(result.Rows.ConvertAll(row => new DrillLine(row.Id, row.Name, row.Owner, row.CallsPerFrame, row.MainMs, row.WorkerMs, row.PeakMs, Look.VisibleIf(row.Id.Length > 0))));
 
         _result.Children.Add(table);
         _result.Children.Add(Look.Hint("Time spent on other threads through tasks or timers shows as the call that started them, not the work itself."));

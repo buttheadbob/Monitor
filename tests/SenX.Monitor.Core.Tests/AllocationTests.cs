@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using SenX.Monitor.Core;
 using Xunit;
 
@@ -8,7 +9,7 @@ namespace SenX.Monitor.Core.Tests;
 /// The Phase 0 gate in test form: hot paths allocate nothing, on either runtime.
 /// Each test does enough work that a per-call allocation would be impossible to miss.
 /// </summary>
-public unsafe class AllocationTests
+public class AllocationTests
 {
     private const int Loops = 100_000;
     private const int Site = 21;
@@ -22,7 +23,7 @@ public unsafe class AllocationTests
         object? keep = null;
         long bytes = Allocation.Measure(() => keep = new byte[4096]);
 
-        Assert.True(bytes >= 4096, $"Measured {bytes} bytes.");
+        Assert.True(bytes >= 4096, $"Measured {bytes.ToString(CultureInfo.InvariantCulture)} bytes.");
         GC.KeepAlive(keep);
     }
 
@@ -65,7 +66,7 @@ public unsafe class AllocationTests
         long bytes = Allocation.Measure(() =>
         {
             for (int i = 0; i < Loops; i++)
-                Recorder.AddEntity(Site, Phase.Before, 1L + i % 8000, 100L, 2);
+                Recorder.AddEntity(Site, Phase.Before, 1L + i % 8000, 100L, 2, out _);
         });
 
         Assert.Equal(0L, bytes);
@@ -84,6 +85,33 @@ public unsafe class AllocationTests
     }
 
     [Fact]
+    public void Measuring_who_allocates_around_recorded_calls_allocates_nothing()
+    {
+        Allocations.Enabled = true;
+
+        try
+        {
+            long bytes = Allocation.Measure(() =>
+            {
+                for (int i = 0; i < Loops; i++)
+                {
+                    long before = Allocations.Before();
+                    Recorder.AddEntity(Site, Phase.Before, 1L + i % 8000, 100L, 0, out _, Allocations.Since(before));
+
+                    before = Allocations.Before();
+                    Recorder.AddKey(Site, 1L + i % 100, 100L, 0, Allocations.Since(before));
+                }
+            });
+
+            Assert.Equal(0L, bytes);
+        }
+        finally
+        {
+            Allocations.Enabled = false;
+        }
+    }
+
+    [Fact]
     public void Slow_ring_allocates_nothing()
     {
         long slow = Recorder.SlowThresholdUnits * 2;
@@ -91,7 +119,7 @@ public unsafe class AllocationTests
         long bytes = Allocation.Measure(() =>
         {
             for (int i = 0; i < Loops; i++)
-                Recorder.AddEntity(Site, Phase.After, 5L, slow, 0);
+                Recorder.AddEntity(Site, Phase.After, 5L, slow, 0, out _);
         });
 
         Assert.Equal(0L, bytes);
@@ -140,16 +168,15 @@ public unsafe class AllocationTests
     [Fact]
     public void Rings_allocate_nothing()
     {
-        var ring = new RecordRing(160, 1024);
-        byte* copy = stackalloc byte[160];
+        var ring = new RecordRing<FrameRecord>(1024);
 
         long bytes = Allocation.Measure(() =>
         {
             for (int i = 0; i < Loops; i++)
             {
-                *(long*)ring.Reserve() = i;
+                ring.Reserve().Frame = (ulong)i;
                 ring.Commit();
-                ring.TryCopy(ring.Head - 1, copy);
+                ring.TryCopy(ring.Head - 1, out FrameRecord _);
             }
         });
 
@@ -179,28 +206,23 @@ public unsafe class AllocationTests
     {
         const int rows = 30;
         const int columns = 40;
-        uint* source = stackalloc uint[rows * columns];
-        uint* previous = stackalloc uint[columns];
-        uint* result = stackalloc uint[rows * columns];
-        byte* encoded = stackalloc byte[rows * columns * 5];
+        var source = new uint[rows * columns];
+        var previous = new uint[columns];
+        var result = new uint[rows * columns];
+        var encoded = new byte[rows * columns * 5];
 
         for (int i = 0; i < rows * columns; i++)
             source[i] = (uint)(i * 37 % 4001);
-
-        uint* src = source;
-        uint* prev = previous;
-        uint* dest = result;
-        byte* enc = encoded;
 
         long bytes = Allocation.Measure(() =>
         {
             for (int i = 0; i < 2_000; i++)
             {
-                Native.Clear(prev, columns * sizeof(uint));
-                int length = DeltaCodec.Encode(src, rows, columns, prev, enc, rows * columns * 5);
+                Array.Clear(previous, 0, columns);
+                int length = DeltaCodec.Encode(source, rows, columns, previous, encoded);
 
-                Native.Clear(prev, columns * sizeof(uint));
-                DeltaCodec.Decode(enc, length, rows, columns, prev, dest);
+                Array.Clear(previous, 0, columns);
+                DeltaCodec.Decode(encoded.AsSpan(0, length), rows, columns, previous, result);
             }
         });
 
@@ -215,7 +237,7 @@ public unsafe class AllocationTests
             for (int i = 0; i < 2_000; i++)
             {
                 ThreadBlocks.BeginPeriod();
-                Recorder.AddEntity(Site, Phase.Before, 1L, 10L, 0);
+                Recorder.AddEntity(Site, Phase.Before, 1L, 10L, 0, out _);
             }
         });
 

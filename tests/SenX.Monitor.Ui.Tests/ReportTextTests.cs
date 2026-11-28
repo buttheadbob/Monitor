@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -22,9 +22,57 @@ public sealed class ReportTextTests
     {
         string text = ReportText.ForRun(Run());
 
-        Assert.Contains("sim 0.75", text);
-        Assert.Contains("Started by Sam", text);
-        Assert.Contains("Big Ship: main 3.00", text);
+        Assert.Contains("sim 0.75", text, StringComparison.Ordinal);
+        Assert.Contains("started by Sam", text, StringComparison.Ordinal);
+        Assert.Contains(" Big Ship: Main 3.00 ms/f, workers 1.00 ms/f, peak 9.00 ms", text, StringComparison.Ordinal);
+        Assert.Contains(ReportText.TagKey, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_names_its_server_and_when_it_ran()
+    {
+        RunResultResponse run = Run();
+        run.EndedUtcTicks = new DateTime(2026, 11, 15, 3, 12, 10, DateTimeKind.Utc).Ticks;
+
+        string text = ReportText.ForRun(run, "Main");
+
+        Assert.StartsWith("Run of 2026-11-15 03:12 UTC on Main · 10 s · started by Sam", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_holds_every_list_the_page_shows_and_its_figures()
+    {
+        RunResultResponse run = Run();
+        run.Frames = 600;
+        run.TimingMsPerFrame = 0.4d;
+        run.Coverage = 0.98d;
+        run.EndedEarly = true;
+        run.ClusterProblem = "another plugin changed physics";
+        run.Rows.Add(new RunRow { List = RunLists.Definitions, Name = "LargeBlockDrill" });
+        run.Rows.Add(new RunRow { List = RunLists.Logic, Name = "MyDrill" });
+        run.Rows.Add(new RunRow { List = RunLists.Callbacks, Name = "Grid callback" });
+        run.Rows.Add(new RunRow { List = RunLists.Entities, Name = "MyCubeGrid" });
+        run.SlowCalls.Add(new SlowCallRow { Name = "Drill", Where = "Entity before", Ms = 40d, MainThread = true });
+
+        string text = ReportText.ForRun(run);
+
+        foreach (string title in new[] { "Block definitions", "Game logic", "Callbacks", "Entity types", "Slowest single calls" })
+            Assert.Contains(title, text, StringComparison.Ordinal);
+
+        Assert.Contains("600 frames", text, StringComparison.Ordinal);
+        Assert.Contains("Timing added 0.40 ms/f. Coverage 98.0%.", text, StringComparison.Ordinal);
+        Assert.Contains("stopped early", text, StringComparison.Ordinal);
+        Assert.Contains("weren't timed, because another plugin changed physics", text, StringComparison.Ordinal);
+        Assert.Contains("Drill (Entity before, main thread): 40.0 ms", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Copied_text_is_fenced_so_names_cant_ping()
+    {
+        string fenced = ReportText.Fenced("@everyone");
+
+        Assert.StartsWith("```text\n", fenced, StringComparison.Ordinal);
+        Assert.EndsWith("\n```", fenced, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -38,15 +86,15 @@ public sealed class ReportTextTests
 
         string text = ReportText.ForRun(run);
 
-        Assert.Contains("RPCs sent", text);
-        Assert.Contains("MyCubeGrid.OnSomething: 2.0 KB/s, 0.5 events/f", text);
-        Assert.DoesNotContain("main", text);
+        Assert.Contains("RPCs sent", text, StringComparison.Ordinal);
+        Assert.Contains("MyCubeGrid.OnSomething: 2.0 KB/s, 0.5 events/f", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("main", text, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Lists_with_nothing_in_them_are_left_out()
     {
-        Assert.DoesNotContain("Scripts", ReportText.ForRun(Run()));
+        Assert.DoesNotContain("Scripts", ReportText.ForRun(Run()), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -65,16 +113,48 @@ public sealed class ReportTextTests
             Evidence = [new IncidentEvidence { Report = new IncidentResultResponse { State = RunState.Finished, Reason = "SimSpeed", Value = 0.5d, Run = Run() } }],
         });
 
-        Assert.Contains("Sim speed fell to 0.50", text);
-        Assert.Contains("Recovered after 90 s", text);
-        Assert.Contains("normally 3.0", text);
-        Assert.Contains("Big Ship", text);
+        Assert.Contains("Sim speed fell to 0.50", text, StringComparison.Ordinal);
+        Assert.Contains("Started 2026-03-01 12:00 UTC. Recovered after 1 min.", text, StringComparison.Ordinal);
+        Assert.Contains("normally 3.0", text, StringComparison.Ordinal);
+        Assert.Contains("Big Ship", text, StringComparison.Ordinal);
+        Assert.Contains("== Check 1 of 1, at", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_incident_holds_the_frames_before_skipped_runs_and_lost_evidence()
+    {
+        var opened = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+        var scopes = new uint[HistoryScopes.Frame + 40];
+        scopes[HistoryScopes.Frame] = 300000U;
+
+        string text = ReportText.ForIncident(
+            new StoredIncident
+            {
+                Opened = opened,
+                Closed = opened.AddMinutes(5),
+                ClosedBy = MonitorIncidents.EndedByRestart,
+                Evidence =
+                [
+                    new IncidentEvidence { Time = opened, Report = new IncidentResultResponse { State = RunState.Finished, NoRun = "a spike is over before a run could start", Frames = [new IncidentFrame { Ms = 30d, ScopeUnits = scopes, Collection = 2 }] } },
+                    new IncidentEvidence { Time = opened.AddMinutes(2), Lost = MonitorIncidents.LostToRestart },
+                ],
+            },
+            "Main");
+
+        Assert.StartsWith("Lag on Main: ", text, StringComparison.Ordinal);
+        Assert.Contains("Ended by a server restart after 5 min.", text, StringComparison.Ordinal);
+        Assert.Contains("Worst frames just before", text, StringComparison.Ordinal);
+        Assert.Contains("30.0 ms", text, StringComparison.Ordinal);
+        Assert.Contains("GC gen 2", text, StringComparison.Ordinal);
+        Assert.Contains("No run for this one, because a spike is over before a run could start.", text, StringComparison.Ordinal);
+        Assert.Contains("== Check 2 of 2, at 2026-03-01 12:02 UTC ==", text, StringComparison.Ordinal);
+        Assert.Contains(MonitorIncidents.LostToRestart, text, StringComparison.Ordinal);
     }
 
     [Fact]
     public void An_open_incident_says_so()
     {
-        Assert.Contains("Still going", ReportText.ForIncident(new StoredIncident { Opened = DateTime.UtcNow }));
+        Assert.Contains("Still going", ReportText.ForIncident(new StoredIncident { Opened = DateTime.UtcNow }), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -86,7 +166,7 @@ public sealed class ReportTextTests
             Evidence = [new IncidentEvidence { Report = new IncidentResultResponse { SlowCalls = [new SlowCallRow { Name = "Drill", Where = "Entity before", Ms = 40d }] } }],
         });
 
-        Assert.Contains("Drill (Entity before): 40.0 ms", text);
+        Assert.Contains("Drill (Entity before, worker): 40.0 ms", text, StringComparison.Ordinal);
     }
 }
 
@@ -102,8 +182,8 @@ public sealed class NewCostTests : IDisposable
     public NewCostTests()
     {
         var settings = new MonitorSettings(_directory);
-        _store = new HistoryStore(_directory, settings, NullLogger<HistoryStore>.Instance);
-        _baselines = new MonitorBaselines(_store, settings, NullLogger<MonitorBaselines>.Instance);
+        _store = new HistoryStore(_directory, settings, NoLog.Instance);
+        _baselines = new MonitorBaselines(_store, settings, NoLog.Instance);
     }
 
     public void Dispose()
@@ -121,7 +201,7 @@ public sealed class NewCostTests : IDisposable
             foreach ((long key, uint ms) in grids)
                 batch.Groups.Add(new HistoryGroup { UnitsSinceStart = 1L, Dimension = HistoryDimension.Grids, Key = key, MainUnits = ms * 10000U });
 
-            _store.Add(Server, batch, (_, key) => "Grid " + key);
+            _store.Add(Server, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
         }
     }
 
@@ -132,7 +212,7 @@ public sealed class NewCostTests : IDisposable
         foreach ((long key, uint ms) in grids)
             batch.Groups.Add(new HistoryGroup { UnitsSinceStart = 1L, Dimension = HistoryDimension.Grids, Key = key, MainUnits = ms * 10000U });
 
-        _store.Add(Server, batch, (_, key) => "Grid " + key);
+        _store.Add(Server, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -176,7 +256,7 @@ public sealed class NewCostTests : IDisposable
 
         var batch = new HistoryBatch { StartedUtcTicks = _now.AddMinutes(-1).Ticks };
         batch.Groups.Add(new HistoryGroup { UnitsSinceStart = 1L, Dimension = HistoryDimension.Grids, Key = 3L, MainUnits = 5000U });
-        _store.Add(Server, batch, (_, key) => "Grid " + key);
+        _store.Add(Server, batch, (_, key) => "Grid " + key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Empty(_baselines.FindNewCosts(Server, _now));
     }
@@ -202,7 +282,7 @@ public sealed class CapacityTests : IDisposable
 
     public CapacityTests()
     {
-        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
         _windows = new HistoryWindows(_store);
     }
 
@@ -227,7 +307,7 @@ public sealed class CapacityTests : IDisposable
             batch.Census.Add(new HistoryCensus { UnitsSinceStart = units, OnlinePlayers = online });
         }
 
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
     }
 
     private CapacityReport Report() => _windows.Capacity(Server, _started.AddMinutes(-1), DateTime.UtcNow);

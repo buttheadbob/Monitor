@@ -1,7 +1,7 @@
+#nullable enable
 using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Contracts;
 
 namespace SenX.Monitor.Services;
@@ -17,7 +17,7 @@ public sealed class MonitorCollector(
     MonitorIncidents incidents,
     MonitorRuns runs,
     MonitorSettings settings,
-    ILogger<MonitorCollector> logger) : BackgroundService
+    IMonitorLogger logger) : BackgroundService
 {
     private static readonly TimeSpan s_tick = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan s_period = TimeSpan.FromSeconds(30);
@@ -28,14 +28,20 @@ public sealed class MonitorCollector(
     // A backlog comes in pieces. This stops one server taking over if something goes wrong.
     private const int MaxBatchesPerPull = 500;
 
-    private readonly ConcurrentDictionary<string, DateTime> _nextPull = new();
+    // A server that always has more to send can't hold the others up for longer than this. What it hasn't sent yet is
+    // asked for at the next pull, from where this one reached.
+    private static readonly TimeSpan s_mostPullTime = TimeSpan.FromSeconds(10);
+
+    private readonly ConcurrentDictionary<string, DateTime> _nextPull = new(StringComparer.Ordinal);
     private DateTime _nextQuietPrune;
     private DateTime _nextFaultLog;
-    private readonly ConcurrentDictionary<string, DateTime> _watched = new();
+    private readonly ConcurrentDictionary<string, DateTime> _watched = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Server, HistoryDimension Kind, long Key), string> _names = new();
-    private readonly ConcurrentDictionary<string, string> _problems = new();
-    private readonly ConcurrentDictionary<string, long> _startsNoted = new();
-    private readonly ConcurrentDictionary<string, (long Started, long Version)> _triggersSent = new();
+    private readonly ConcurrentDictionary<string, string> _problems = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _startsNoted = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (long Started, long Version)> _triggersSent = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _allocsUnavailable = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _notRunningUnavailable = new(StringComparer.Ordinal);
 
     /// <summary>Says a page is showing this server, so it should stay fresh.</summary>
     public void Watch(string serverId) => _watched[serverId] = DateTime.UtcNow;
@@ -43,12 +49,31 @@ public sealed class MonitorCollector(
     /// <summary>Why the last pull failed, if it did. Usually the worker isn't installed on that server.</summary>
     public string? Problem(string serverId) => _problems.GetValueOrDefault(serverId);
 
+    /// <summary>
+    /// True when the server's .NET version can't count the bytes each thread allocates, so "Who allocates" shows as
+    /// not available there. False until the server has said, and for older workers, which don't say.
+    /// </summary>
+    public bool AllocationsUnavailable(string serverId) => _allocsUnavailable.GetValueOrDefault(serverId);
+
+    internal void NoteAllocationsUnavailable(string serverId, bool unavailable) => _allocsUnavailable[serverId] = unavailable;
+
+    /// <summary>
+    /// True when nothing on the server can read the game thread's CPU time, so "Not running" shows as not available
+    /// there. False until the server has said, and for older workers, which don't say.
+    /// </summary>
+    public bool NotRunningUnavailable(string serverId) => _notRunningUnavailable.GetValueOrDefault(serverId);
+
+    internal void NoteNotRunningUnavailable(string serverId, bool unavailable) => _notRunningUnavailable[serverId] = unavailable;
+
     /// <summary>The name of something in history, once it's known.</summary>
     public string? NameOf(string serverId, HistoryDimension kind, long key) =>
         _names.GetValueOrDefault((serverId, kind, key));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // The saved runs' list is read once, here, so no page or plugin waits for the disk to list them.
+        runs.StartIndexing();
+
         using var timer = new PeriodicTimer(s_tick);
 
         try
@@ -57,7 +82,7 @@ public sealed class MonitorCollector(
             {
                 try
                 {
-                    await TickAsync(stoppingToken).ConfigureAwait(false);
+                    await CollectDueAsync(stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -66,10 +91,12 @@ public sealed class MonitorCollector(
                 catch (Exception exception)
                 {
                     // A background service that throws stops all of Quasar, and that's far worse than a gap in history.
+                    // History not being collected is something an admin needs to know, so this is written whatever the
+                    // log setting, and only so often.
                     if (DateTime.UtcNow >= _nextFaultLog)
                     {
                         _nextFaultLog = DateTime.UtcNow + s_faultLogEvery;
-                        logger.LogWarning(exception, "Monitor's collection failed, and it will try again.");
+                        logger.LogError(exception, "Monitor's collection failed, and it will try again.");
                     }
                 }
             }
@@ -85,12 +112,15 @@ public sealed class MonitorCollector(
         }
     }
 
-    private async Task TickAsync(CancellationToken stoppingToken)
+    // One pass of the collector: pulls every server that's due. It runs on the host's background service, never on a
+    // game thread, and talks to each server over the network.
+    private async Task CollectDueAsync(CancellationToken stoppingToken)
     {
         DateTime now = DateTime.UtcNow;
 
+        // Lost settings can turn alerts off, so this is written whatever the log setting.
         if (settings.TakeProblem() is { } problem)
-            logger.LogWarning("{Problem}", problem);
+            logger.LogError("{Problem}", problem);
 
         if (now >= _nextQuietPrune)
         {
@@ -116,7 +146,9 @@ public sealed class MonitorCollector(
             {
                 // One server failing must not stop the others being collected.
                 _problems[server.HistoryId] = exception.Message;
-                logger.LogDebug(exception, "Monitor could not pull history from {Server}.", server.Name);
+
+                if (logger.IsEnabled(MonitorLogLevel.Debug))
+                    logger.LogDebug(exception, "Monitor could not pull history from {Server}.", server.Name);
             }
         }
     }
@@ -157,8 +189,13 @@ public sealed class MonitorCollector(
         string history = server.HistoryId;
         store.NoteServer(server);
 
+        DateTime pullEnds = DateTime.UtcNow + s_mostPullTime;
+
         for (int batchNumber = 0; batchNumber < MaxBatchesPerPull; batchNumber++)
         {
+            if (batchNumber > 0 && DateTime.UtcNow > pullEnds)
+                return;
+
             CollectorPosition position = store.Position(history);
 
             var request = new HistoryPullRequest
@@ -168,6 +205,7 @@ public sealed class MonitorCollector(
                 FromGroups = position.NextGroups,
                 FromDetail = position.NextDetail,
                 FromMarkers = position.NextMarkers,
+                FromBlockTypes = position.NextBlockTypes,
             };
 
             byte[] bytes = await servers.PullHistoryAsync(server.Id, request, cancellationToken).ConfigureAwait(false);
@@ -187,18 +225,17 @@ public sealed class MonitorCollector(
                 continue;
             }
 
+            // Before anything reads a row's time, so one that can't be a time is never turned into one.
+            store.DropImpossibleRows(history, batch);
+
             await ResolveNamesAsync(server, batch, cancellationToken).ConfigureAwait(false);
-            store.Add(history, batch, (kind, key) => NameOf(history, kind, key) ?? key.ToString(CultureInfo.InvariantCulture), (kind, key) => NameOf(history, kind, key));
+            // Not stored, so nothing here acts on it, and the next pull asks again from the same place.
+            if (!store.Add(history, batch, (kind, key) => NameOf(history, kind, key) ?? key.ToString(CultureInfo.InvariantCulture), (kind, key) => NameOf(history, kind, key)))
+                return;
+
             incidents.Apply(history, batch);
 
-            if (batch.Markers.Any(marker => marker.Kind == HistoryMarkerKind.LagTripped))
-                runs.NoteTriggeredRun(history, TimeSpan.FromSeconds(settings.Triggers.RunSeconds));
-
-            foreach (HistoryMarker marker in batch.Markers.Where(marker => marker.Kind == HistoryMarkerKind.RunStarted))
-                runs.NoteRunStarted(history, new DateTime(batch.StartedUtcTicks + marker.UnitsSinceStart, DateTimeKind.Utc), (int)marker.Value);
-
-            foreach (HistoryMarker marker in batch.Markers.Where(marker => marker.Kind == HistoryMarkerKind.RunFinished))
-                runs.NoteRunFinished(history, marker.Value);
+            NoteRuns(history, batch);
 
             await runs.CollectFinishedRunsAsync(server, cancellationToken).ConfigureAwait(false);
 
@@ -206,12 +243,55 @@ public sealed class MonitorCollector(
                 await NoteStartAsync(server, batch.StartedUtcTicks, cancellationToken).ConfigureAwait(false);
 
             if (batch.NextRollup >= batch.RollupHead && batch.NextCensus >= batch.CensusHead
-                && batch.NextGroups >= batch.GroupHead && batch.NextMarkers >= batch.MarkerHead)
+                && batch.NextGroups >= batch.GroupHead && batch.NextMarkers >= batch.MarkerHead && batch.NextBlockTypes >= batch.BlockTypeHead)
             {
                 await SendTriggersAsync(server, batch.StartedUtcTicks, cancellationToken).ConfigureAwait(false);
                 await incidents.CollectEvidenceAsync(server, batch.StartedUtcTicks, cancellationToken, run => runs.SaveLagRun(history, run)).ConfigureAwait(false);
                 return;
             }
+
+            // More is said to be waiting, yet this batch carried nothing and moved nothing. Asking again would only repeat
+            // until the limit, so the next pull tries instead.
+            CollectorPosition moved = store.Position(history);
+
+            if (moved.NextRollup == position.NextRollup && moved.NextCensus == position.NextCensus && moved.NextGroups == position.NextGroups
+                && moved.NextMarkers == position.NextMarkers && moved.NextBlockTypes == position.NextBlockTypes && moved.NextDetail == position.NextDetail
+                && moved.StartedUtcTicks == position.StartedUtcTicks
+                && batch.Rollups.Count + batch.Census.Count + batch.Groups.Count + batch.Markers.Count + batch.BlockTypes.Count == 0)
+            {
+                return;
+            }
+        }
+    }
+
+    // What the batch's markers say about runs: a lag trip's, then each start, then each finish, in that order.
+    private void NoteRuns(string history, HistoryBatch batch)
+    {
+        List<HistoryMarker> markers = batch.Markers;
+
+        for (int index = 0; index < markers.Count; index++)
+        {
+            if (markers[index].Kind == HistoryMarkerKind.LagTripped)
+            {
+                runs.NoteTriggeredRun(history, TimeSpan.FromSeconds(settings.Triggers.RunSeconds));
+                break;
+            }
+        }
+
+        for (int index = 0; index < markers.Count; index++)
+        {
+            HistoryMarker marker = markers[index];
+
+            if (marker.Kind == HistoryMarkerKind.RunStarted)
+                runs.NoteRunStarted(history, new DateTime(batch.StartedUtcTicks + marker.UnitsSinceStart, DateTimeKind.Utc), (int)marker.Value);
+        }
+
+        for (int index = 0; index < markers.Count; index++)
+        {
+            HistoryMarker marker = markers[index];
+
+            if (marker.Kind == HistoryMarkerKind.RunFinished)
+                runs.NoteRunFinished(history, marker.Value);
         }
     }
 
@@ -231,12 +311,15 @@ public sealed class MonitorCollector(
     private async Task NoteStartAsync(MonitorServer server, long startedUtcTicks, CancellationToken cancellationToken)
     {
         RuntimeInfoResponse info = await servers.RuntimeInfoAsync(server.Id, cancellationToken).ConfigureAwait(false);
+        NoteAllocationsUnavailable(server.HistoryId, info.AllocationsUnavailable);
+        NoteNotRunningUnavailable(server.HistoryId, info.NotRunningUnavailable);
 
         // A server still starting up hasn't read them yet, and the next pull asks again.
         if (info.Plugins == null || info.Mods == null)
             return;
 
-        string gcMode = (info.ServerGc ? "Server" : "Workstation") + ", " + info.GcLatencyMode;
+        // An older worker, or a preview, sends no latency mode, and a trailing comma would look like a cut-off word.
+        string gcMode = (info.ServerGc ? "Server" : "Workstation") + (string.IsNullOrEmpty(info.GcLatencyMode) ? string.Empty : ", " + info.GcLatencyMode);
         store.ServerStarted(server.HistoryId, startedUtcTicks, info.Plugins, info.Mods, gcMode);
         _startsNoted[server.HistoryId] = startedUtcTicks;
     }
@@ -264,10 +347,17 @@ public sealed class MonitorCollector(
 
         // Thread jumps aren't asked about. They cover every object, and the server answers on its game thread, so
         // they take names already known, from this total's own rows or before, and the store fills the rest in later.
+        // The rest of a list has a name of its own, and so do the census's shared block type rows.
         foreach (HistoryGroup row in batch.Groups)
         {
-            if (row.Dimension != HistoryDimension.ThreadJumps)
+            if (row.Dimension != HistoryDimension.ThreadJumps && !row.IsAllOther)
                 Need(row.Dimension, row.Key, row.Representative);
+        }
+
+        foreach (HistoryBlockType row in batch.BlockTypes)
+        {
+            if (!row.IsShared)
+                Need(HistoryDimension.BlockCounts, row.Key, 0L);
         }
 
         foreach (HistoryPlayer player in batch.Players)
@@ -284,7 +374,10 @@ public sealed class MonitorCollector(
             IdentityResponse response = await servers.LookUpAsync(server.Id, new IdentityRequest { Queries = [.. queries] }, cancellationToken).ConfigureAwait(false);
 
             foreach (IdentityAnswer answer in response.Answers)
-                _names[(history, answer.Kind, answer.Key)] = answer.Name;
+            {
+                // A block type's name goes without the game's prefix, worked out once here, so every row of that type shares the one string.
+                _names[(history, answer.Kind, answer.Key)] = answer.Kind == HistoryDimension.BlockCounts && answer.Name is { } typeName ? BlockTypeNames.Plain(typeName) : answer.Name;
+            }
         }
     }
 }

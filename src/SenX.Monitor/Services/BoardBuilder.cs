@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
@@ -157,7 +158,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
     public BoardResponse Build(string serverId, DateTime from, DateTime to)
     {
         List<MonitorServer> connected = servers.Connected().ToList();
-        IReadOnlyList<BoardServer> list = connected.Select(server => new BoardServer(server.HistoryId, server.Name, server.Cluster)).ToList();
+        IReadOnlyList<BoardServer> list = connected.ConvertAll(server => new BoardServer(server.HistoryId, server.Name, server.Cluster));
         int retention = settings.RetentionDays * 24 * 60;
         var reads = new BoardReads(store, s_lists);
         var charts = new ChartBuilder(reads, servers);
@@ -175,7 +176,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
         ChartsResponse world = charts.Build("world", serverId, from, to, HistoryDimension.Grids);
         ChartsResponse network = charts.Build("network", serverId, from, to, HistoryDimension.Grids);
 
-        var byId = new Dictionary<string, ChartData>();
+        var byId = new Dictionary<string, ChartData>(StringComparer.Ordinal);
 
         foreach (ChartData chart in overview.Charts.Concat(world.Charts).Concat(network.Charts))
             byId[chart.Id] = chart;
@@ -246,17 +247,18 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
             return [];
 
         var totals = new double[FrameParts.All.Length];
+        var parts = new double[FrameParts.All.Length];
 
         foreach (HistoryPoint point in recent)
         {
-            double[] parts = FrameParts.Split(point);
+            FrameParts.Split(point, parts);
 
             for (int part = 0; part < totals.Length; part++)
                 totals[part] += parts[part];
         }
 
         return FrameParts.All
-            .Select((part, index) => new ChartSlice(part.Name, part.Color, Math.Round(totals[index] / recent.Count, Rounding)))
+            .Select((part, index) => new ChartSlice(part.Name, part.Color, Math.Round(totals[index] / recent.Count, Rounding, MidpointRounding.ToEven)))
             .Where(slice => slice.Value > 0d)
             .ToList();
     }
@@ -268,7 +270,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
         for (int cost = 0; cost < s_costs.Length; cost++)
         {
             (HistoryDimension list, string title, string hint) = s_costs[cost];
-            ChartData chart = charts.Build("costs", serverId, from, to, list).Charts[0];
+            ChartData chart = charts.CostChartOf(serverId, list, from, to);
 
             panels.Add(new BoardPanel("cost" + list, "time", title, cost < 6 ? 4 : 6, ChartHeight) { Chart = chart, Unit = chart.Unit, Hint = hint });
         }
@@ -278,7 +280,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
 
     private static List<BoardPanel> WhereItGoes(BoardReads reads, string serverId, DateTime from, DateTime to)
     {
-        const string HeatHint = "Darker is cheaper. An empty cell means it wasn't among the costliest then.";
+        const string HeatHint = "Darker is cheaper and brighter is costlier. An empty cell means it wasn't among the costliest then.";
         const string TreeHint = "Each box is its average over the range on show, so a box's size is its share of the time.";
 
         List<WindowRow> Rows(HistoryDimension list) => HistoryWindows.ToRows(reads.Groups(serverId, list, from, to));
@@ -308,7 +310,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
     private static List<BoardPanel> WorldPanels(BoardReads reads, Dictionary<string, ChartData> byId, string serverId, DateTime from, DateTime to)
     {
         List<BoardNode> factions = reads.Factions(serverId, from, to)
-            .GroupBy(row => row.Name)
+            .GroupBy(row => row.Name, StringComparer.Ordinal)
             .Select(faction => Leaf(faction.Key, faction.Last().Blocks))
             .Where(node => node.Value > 0d)
             .OrderByDescending(node => node.Value)
@@ -351,7 +353,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
     private List<BoardSection> EveryServer(BoardReads reads, ChartBuilder charts, List<MonitorServer> connected, DateTime from, DateTime to)
     {
         ChartsResponse compare = charts.Build("servers", string.Empty, from, to, HistoryDimension.Grids);
-        Dictionary<string, ChartData> byId = compare.Charts.ToDictionary(chart => chart.Id);
+        Dictionary<string, ChartData> byId = compare.Charts.ToDictionary(chart => chart.Id, StringComparer.Ordinal);
 
         return
         [
@@ -365,7 +367,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
             ]),
             new BoardSection("Where it goes",
             [
-                HeatPanel("allLag", "Lost sim speed by server", LagHeat(reads, connected, from, to), " %", 12, "How far below full speed each server fell. Darker is better."),
+                HeatPanel("allLag", "Lost sim speed by server", LagHeat(reads, connected, from, to), " %", 12, "How far below full speed each server fell. Darker is better, and brighter lost more."),
                 TreePanel("allMods", "Mods by server", ServerTree(reads, connected, HistoryDimension.Mods, from, to), 6, "A mod's box is its average over the range on show, inside its server."),
                 TreePanel("allGrids", "Grids by server", ServerTree(reads, connected, HistoryDimension.Grids, from, to), 6, "A grid's box is its average over the range on show, inside its server."),
             ]),
@@ -374,7 +376,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
 
     private BoardPanel ServersTable(List<MonitorServer> connected)
     {
-        List<IReadOnlyList<BoardCell>> rows = connected.Select(server =>
+        List<IReadOnlyList<BoardCell>> rows = connected.ConvertAll(server =>
         {
             HistoryPoint? point = store.Latest(server.HistoryId);
             HistoryCensus? census = store.LatestCensus(server.HistoryId);
@@ -390,7 +392,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
                 Plain(census?.Pcu),
                 Coloured(census?.CpuPercent, "0", s_shareBands),
             ];
-        }).ToList();
+        });
 
         int height = 40 + (Math.Max(rows.Count, 1) * 30);
 
@@ -420,24 +422,24 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
         double[] sweeps = rows.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
         double step = Math.Max(TypicalGap(sweeps), (to - from).TotalSeconds / HeatColumns);
         double start = sweeps[0];
-        int columns = (int)((sweeps[^1] - start) / step) + 1;
+        int columns = (int)((sweeps[sweeps.Length - 1] - start) / step) + 1;
 
-        List<IGrouping<string, StoredGroup>> top = rows
-            .GroupBy(row => row.Identity)
-            .OrderByDescending(group => group.Sum(row => row.MainMs + row.WorkerMs))
+        // A row's cost is its sum in float, as it has always been ranked, so rows with the same cost keep the order they came in.
+        List<List<StoredGroup>> top = ChartBuilder.ByIdentity(rows)
+            .OrderByDescending(CostOf)
             .Take(HeatRows)
             .ToList();
 
         // Two grids can share a name, so those two get their ids.
-        HashSet<string> shared = top.GroupBy(group => group.First().Name).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+        HashSet<string> shared = ChartBuilder.SharedNames(top);
 
         var names = new List<string>(top.Count);
         var cells = new double?[top.Count * columns];
 
         for (int row = 0; row < top.Count; row++)
         {
-            string name = top[row].First().Name;
-            names.Add(shared.Contains(name) ? name + " " + top[row].Key : name);
+            string name = top[row][0].Name;
+            names.Add(shared.Contains(name) ? name + " " + top[row][0].Identity : name);
 
             foreach (StoredGroup group in top[row])
                 Keep(cells, (row * columns) + (int)((Seconds(group.Time) - start) / step), group.MainMs + group.WorkerMs);
@@ -446,10 +448,20 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
         return new BoardHeat(names, start, step, columns, Highest(cells), cells);
     }
 
+    private static float CostOf(List<StoredGroup> group)
+    {
+        double sum = 0d;
+
+        foreach (StoredGroup row in group)
+            sum += row.MainMs + row.WorkerMs;
+
+        return (float)sum;
+    }
+
     // A step holds the worst of what fell in it, so a spike can't be averaged away.
     private static void Keep(double?[] cells, int at, double value)
     {
-        double rounded = Math.Round(value, Rounding);
+        double rounded = Math.Round(value, Rounding, MidpointRounding.ToEven);
 
         if (cells[at] is not { } held || rounded > held)
             cells[at] = rounded;
@@ -484,7 +496,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
 
     private static BoardHeat? LagHeat(BoardReads reads, List<MonitorServer> connected, DateTime from, DateTime to)
     {
-        List<List<HistoryPoint>> points = connected.Select(server => reads.Points(server.HistoryId, from, to, HeatColumns)).ToList();
+        List<List<HistoryPoint>> points = connected.ConvertAll(server => reads.Points(server.HistoryId, from, to, HeatColumns));
 
         if (points.TrueForAll(rows => rows.Count == 0))
             return null;
@@ -501,14 +513,14 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
                 Keep(cells, (row * columns) + (int)((Seconds(point.Time) - start) / step), Math.Max(0d, (1d - point.SimSpeed) * 100d));
         }
 
-        return new BoardHeat(connected.Select(server => server.Name).ToList(), start, step, columns, Highest(cells), cells);
+        return new BoardHeat(connected.ConvertAll(server => server.Name), start, step, columns, Highest(cells), cells);
     }
 
     // A row in only some totals counts for only those, so one brief spike doesn't read as a steady cost.
     private static double Share(WindowRow row) => row.TotalMs * row.SeenShare;
 
     private static BoardNode Leaf(string name, double value) =>
-        new(name, Math.Round(value, Rounding), ChartColors.For(name), []);
+        new(name, Math.Round(value, Rounding, MidpointRounding.ToEven), ChartColors.For(name), []);
 
     private static List<BoardNode> FlatTree(List<WindowRow> rows) =>
         rows.Where(row => Share(row) > 0d).Take(TreeRows).Select(row => Leaf(row.Name, Share(row))).ToList();
@@ -516,7 +528,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
     // Parts name their mod, and a mod's time beyond its parts stays in the box, so its size matches the mod list.
     private static List<BoardNode> ModTree(List<WindowRow> mods, List<WindowRow> parts)
     {
-        ILookup<string, WindowRow> partsOf = parts.ToLookup(ModOf);
+        ILookup<string, WindowRow> partsOf = parts.ToLookup(ModOf, StringComparer.Ordinal);
 
         return mods
             .Where(mod => Share(mod) > 0d)
@@ -533,7 +545,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
                 if (children.Count > 0 && rest > 0.001d)
                     children.Add(Leaf("Everything else", rest));
 
-                return new BoardNode(mod.Name, Math.Round(Math.Max(Share(mod), children.Sum(child => child.Value)), Rounding), ChartColors.For(mod.Name), children);
+                return new BoardNode(mod.Name, Math.Round(Math.Max(Share(mod), children.Sum(child => child.Value)), Rounding, MidpointRounding.ToEven), ChartColors.For(mod.Name), children);
             })
             .ToList();
     }
@@ -553,7 +565,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
             List<BoardNode> children = FlatTree(HistoryWindows.ToRows(reads.Groups(connected[server].HistoryId, list, from, to))).Take(TreeRowsPerServer).ToList();
 
             if (children.Count > 0)
-                nodes.Add(new BoardNode(connected[server].Name, Math.Round(children.Sum(child => child.Value), Rounding), ChartColors.At(server), children));
+                nodes.Add(new BoardNode(connected[server].Name, Math.Round(children.Sum(child => child.Value), Rounding, MidpointRounding.ToEven), ChartColors.At(server), children));
         }
 
         return nodes;
@@ -613,7 +625,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
             }
 
             times[bucket] = data.Times[first];
-            thinned[bucket] = held == 0 ? null : Math.Round(sum / held, Rounding);
+            thinned[bucket] = held == 0 ? null : Math.Round(sum / held, Rounding, MidpointRounding.ToEven);
         }
 
         return new ChartData(data.Id, data.Unit, false, data.Maximum, 0d, times, [data.Lines[line] with { Values = thinned }]);

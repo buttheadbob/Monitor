@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,7 +18,7 @@ namespace SenX.Monitor.Magnetar.Reporting;
 /// that a player in the game is asking, and only ever shows that player's own grids. Other players
 /// are never named. A rank is only a number. On the game thread, on demand only.
 /// </summary>
-internal static unsafe class PlayerCommands
+internal static class PlayerCommands
 {
     private const string NotInGame = "This command is for players in the game.";
     private const string TurnedOff = "Admins have turned this command off.";
@@ -54,6 +55,23 @@ internal static unsafe class PlayerCommands
             : null;
     }
 
+    // How many players are kept before the ones whose wait is over are let go. A player who never comes back would otherwise
+    // stay for as long as the server runs.
+    private const int TidyAbove = 256;
+
+    private static void Remember(Dictionary<long, long> next, long who, long until)
+    {
+        if (next.Count >= TidyAbove)
+        {
+            long now = Clock.Now();
+
+            foreach (long expired in next.Where(entry => entry.Value <= now).Select(entry => entry.Key).ToList())
+                next.Remove(expired);
+        }
+
+        next[who] = until;
+    }
+
     private static bool Waiting(Dictionary<long, long> next, long who, out int seconds)
     {
         long now = Clock.Now();
@@ -78,13 +96,20 @@ internal static unsafe class PlayerCommands
         long me = player.Identity.IdentityId;
 
         if (Waiting(s_nextMine, me, out int wait))
-            return "Try again in " + wait + " s.";
+            return "You can ask again in " + RunWords.Wait(wait) + ".";
+
+        // Background totals stop while detail is off, and while a run has the gates.
+        if (DetailController.Mode == DetailMode.Off)
+            return "Admins have paused background totals, so there's nothing to read right now.";
+
+        if (Capture.Active)
+            return "Monitor is busy measuring. Try again in " + RunWords.Wait(Math.Max(Capture.SecondsLeft, 1)) + ".";
 
         CaptureResult? totals = Sweep.LatestTotals;
         if (totals == null)
             return "There's no total to read right now. They arrive every 30 seconds, so try again shortly.";
 
-        s_nextMine[me] = Clock.Now() + (MineEverySeconds * Clock.Frequency);
+        Remember(s_nextMine, me, Clock.Now() + (MineEverySeconds * Clock.Frequency));
 
         var mine = new List<(MyCubeGrid Grid, RollupRow Row)>();
         var everyGrid = new List<long>(totals.Grids.Count);
@@ -102,27 +127,30 @@ internal static unsafe class PlayerCommands
 
         everyGrid.Sort();
 
+        string taken = LagReport.LatestSweep(GroupDimension.Grids, out long latest) != null ? " taken " + LagReport.Ago(latest) + " ago" : string.Empty;
+
         var report = new ChatReport()
             .Title("Your grids")
-            .Note("Estimates from the latest background total. !monitor test measures one properly.");
+            .Note("Estimates from a background total" + taken + ". !monitor test measures one properly.")
+            .Note("Main and Work are ms/f. Frame is Main as a share of a frame. Rank 3/40 means 2 grids cost more.");
         double frame = FrameUnits();
-        ChatTable table = report.Table("Grid", "Main", "Frame", "Work", "Rank", ThreadTags.Header);
+        ChatTable table = report.Table("Grid", "Main", "Frame", "Work", "Rank");
 
         foreach ((MyCubeGrid grid, RollupRow row) in mine.OrderByDescending(row => row.Row.TotalUnits).Take(MaxGridsShown))
         {
             double gridMain = totals.PerFrame(row.MainUnits);
             double gridWorker = totals.PerFrame(row.WorkerUnits);
 
-            table.Row(grid.DisplayName, Ms(gridMain), ShareOf(gridMain, frame), Ms(gridWorker), RankOf(everyGrid, row.TotalUnits), ThreadTags.Tag(gridMain, gridWorker));
+            table.Row(grid.DisplayName, Ms(gridMain), ShareOf(gridMain, frame), Ms(gridWorker), RankOf(everyGrid, row.TotalUnits));
         }
 
         if (mine.Count > MaxGridsShown)
-            report.Text("And " + (mine.Count - MaxGridsShown) + " more.");
+            report.Text("And " + (mine.Count - MaxGridsShown).ToString(CultureInfo.InvariantCulture) + " more.");
 
         double main = mine.Sum(row => totals.PerFrame(row.Row.MainUnits));
         double workers = mine.Sum(row => totals.PerFrame(row.Row.WorkerUnits));
 
-        return report.Facts(Fig("All of them", Ms(main), "ms/f on the main thread"), Fig("Share of frame", ShareOf(main, frame)), Fig("Workers", Ms(workers), "ms/f"));
+        return report.Facts(Fig("All your grids, game thread", Ms(main), "ms/f"), Fig("All your grids, share of frame", ShareOf(main, frame)), Fig("All your grids, work", Ms(workers), "ms/f"));
     }
 
     private static string ShareOf(double main, double frame) =>
@@ -138,7 +166,7 @@ internal static unsafe class PlayerCommands
         while (index + 1 < sorted.Count && sorted[index + 1] == total)
             index++;
 
-        return (sorted.Count - index).ToString(CultureInfo.InvariantCulture) + " of " + sorted.Count.ToString(CultureInfo.InvariantCulture);
+        return (sorted.Count - index).ToString(CultureInfo.InvariantCulture) + "/" + sorted.Count.ToString(CultureInfo.InvariantCulture);
     }
 
     private static double FrameUnits()
@@ -162,30 +190,39 @@ internal static unsafe class PlayerCommands
 
         // First, because finding a grid by name walks the whole world on the game thread.
         if (Waiting(s_nextTest, me, out int wait))
-            return "You can test again in " + wait + " s.";
+            return "You can test again in " + RunWords.Wait(wait) + ".";
 
         long now = Clock.Now();
 
         // Whatever comes of it, a name means a walk of the whole world, so it can't be asked for again straight away.
         if (words.Length > 0)
-            s_nextTest[me] = now + (NameSearchGapSeconds * Clock.Frequency);
+            Remember(s_nextTest, me, now + (NameSearchGapSeconds * Clock.Frequency));
 
-        MyCubeGrid? grid = words.Length == 0 ? LagRuns.ControlledGrid(context.Caller.SteamId) : OwnGridNamed(string.Join(" ", words), me);
+#if NETCOREAPP
+        string named = string.Join(' ', words);
+#else
+        string named = string.Join(" ", words);
+#endif
+        MyCubeGrid? grid = words.Length == 0 ? LagRuns.ControlledGrid(context.Caller.SteamId) : OwnGridNamed(named, me);
 
         if (grid == null)
-            return words.Length == 0 ? "Sit at the controls of your grid, or name it: !monitor test My Ship" : "You don't own a grid with that name.";
+            return words.Length == 0
+                ? "Sit at the controls of your grid, or name it: !monitor test My Ship"
+                : new ChatReport()
+                    .Text("No grid of yours has exactly that name. !monitor mine lists your grids.")
+                    .Text("Names are searched at most every " + NameSearchGapSeconds.ToString(CultureInfo.InvariantCulture) + " s.");
 
         if (!grid.BigOwners.Contains(me))
             return "You can only test your own grids.";
 
         if (now < s_nextServerTest)
-            return "Someone else just ran a test. Try again in " + (((s_nextServerTest - now) / Clock.Frequency) + 1L) + " s.";
+            return "Someone else just ran a test. Try again in " + RunWords.Wait(((s_nextServerTest - now) / Clock.Frequency) + 1L) + ".";
 
         // Every measurement costs the whole server, so a test waits its turn after any other kind.
         TimeSpan untilNextRun = ServerApi.Instance.UntilNextRun();
 
         if (untilNextRun > TimeSpan.Zero)
-            return "A measurement just ran. Try again in " + ((long)untilNextRun.TotalSeconds + 1L) + " s.";
+            return "Another measurement is running or just ran. Try again in " + RunWords.Wait((long)untilNextRun.TotalSeconds + 1L) + ".";
 
         if (FrameEngine.TryReadLatest(out RollupRecord latest) && latest.SimSpeed < s_settings.PlayerTestLowestSim)
             return "The server is busy, and a test would add to that. Try again when it's settled.";
@@ -193,17 +230,19 @@ internal static unsafe class PlayerCommands
         int seconds = Math.Min(Math.Max(s_settings.PlayerTestSeconds, 1), CaptureArgs.MaxSeconds);
         string name = grid.DisplayName;
 
-        CaptureStart started = Capture.TryStart(seconds, new CaptureFilter { GridId = grid.EntityId }, result => Report(context, name, result));
+        CaptureStart started = Capture.TryStart(seconds, new CaptureFilter { GridId = grid.EntityId }, result => Report(context, name, result), label: "test", requester: player.DisplayName);
 
         switch (started)
         {
             case CaptureStart.Started:
-                s_nextTest[me] = now + (s_settings.PlayerTestCooldownSeconds * Clock.Frequency);
+                Remember(s_nextTest, me, now + (s_settings.PlayerTestCooldownSeconds * Clock.Frequency));
                 s_nextServerTest = now + ((seconds + ServerGapSeconds) * Clock.Frequency);
                 ServerApi.Instance.NoteTriggeredRun(seconds);
-                return "Measuring '" + name + "' for " + seconds + " s.";
+                return "Measuring '" + name + "' for " + seconds.ToString(CultureInfo.InvariantCulture) + " s. Results follow when it's done.";
             case CaptureStart.Busy:
-                return "A measurement is already running. Try again shortly.";
+                return RunWords.BusyForPlayer();
+            case CaptureStart.Closed:
+                return RunWords.Closed;
             default:
                 return "Measuring isn't available right now. Try again shortly.";
         }
@@ -224,6 +263,12 @@ internal static unsafe class PlayerCommands
     {
         try
         {
+            if (result == null && Capture.Stopped)
+            {
+                ChatReply.Send(context, RunWords.Stopped);
+                return;
+            }
+
             if (result == null)
                 MonitorLog.Error("A player's test failed.", Capture.Fault ?? new InvalidOperationException("The run ended with no result."));
 

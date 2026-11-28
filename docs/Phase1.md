@@ -12,10 +12,10 @@ Real load isn't needed to finish this phase. Monitor reports its own cost all th
 | Check | Result |
 |---|---|
 | All targets found in the game DLLs | 72 of 72 sites across 43 methods, at this phase. Now 84 across 54 |
-| Real Harmony patch and compile, then clean removal | All 72, in about 650–800 ms |
+| Real Harmony patch and compile, then clean removal | All 72, in about 650 to 800 ms |
 | Core tests on .NET 10 and .NET Framework 4.8, including Phase 2 | All, also in shuffled orders |
 | Core tests on Linux (.NET 10 in Docker) | All |
-| Rewriter tests with real Harmony on both runtimes | 22 of 22 |
+| Rewriter tests with real Harmony on both runtimes | 30 of 30 |
 | Chat commands through the real SDK dispatcher, with full runs | All passed |
 | Cluster timing on real Havok, with the game's real `MyPhysics` code and Monitor's real patches | All passed, see below |
 | Deliberate breaks in run logic, timing and cluster stepping | All caught |
@@ -36,13 +36,17 @@ An earlier probe compared schedules in the same way. Going fully sequential, as 
 
 The physics check runs on Windows only, so on Linux the turn logic is tested but Havok itself is not. These offline checks have no game session. They cover routing, options, mode changes, report layout and physics stepping, but not live game data. Entity callbacks during a step, grid, player and faction names, `--this`, `--gps`, `--takeme` and numbers from real load are only proven by the smoke test.
 
-Those runs used the game DLLs of one Dedicated Server install. If a server uses a different game build, the check below shows it:
+Those runs used the game DLLs of one Dedicated Server install. If a server uses a different game build, PatchCheck, the patch site checker that grew out of Monitor's own tools, shows it, from Monitor's patch table in `tools/patch-sites.json`:
 
 ```bash
-tools/SenX.Monitor.Verify/bin/Release/net48/SenX.Monitor.Verify.exe "PATH/TO/DedicatedServer64"
+PatchCheck check tools/patch-sites.json --game "PATH/TO/DedicatedServer64" --format text
 ```
 
-A `Drifted` line means that build differs from the recorded fingerprints. It's still safe to run, but clusters won't be timed until the two physics methods are checked and `--write-lock` regenerates the fingerprints. Add `--commands` for the command check, or `--physics` for the Havok check.
+A `drifted` line, or a fingerprint marked changed, means that build differs from the recorded fingerprints. It's still safe to run, but clusters won't be timed until the two physics methods are checked and the fingerprints are written again with `PatchCheck lock` (see [Install](wiki/Install.md#after-a-game-update)). Monitor's own offline checks, `--apply`, `--commands` and `--physics`, run through PatchCheck too:
+
+```bash
+PatchCheck host --game "PATH/TO/DedicatedServer64" --assembly tools/SenX.Monitor.Checks/bin/Release/net48/SenX.Monitor.Checks.dll --entry SenX.Monitor.Checks.Offline.Run -- --physics
+```
 
 ## Smoke test
 
@@ -53,8 +57,9 @@ A `Drifted` line means that build differs from the recorded fingerprints. It's s
    ```
 
 2. Restart Quasar, then enable **Monitor** at `/settings/ui-plugins`. Enabling takes effect on the next restart.
-3. Start a server. Quasar deploys the worker into its Magnetar `Local` folder. `PauseGameWhenEmpty` must be off, or an empty server won't simulate.
-4. After a few minutes, read the Magnetar log. `!monitor status` is written there once a minute.
+3. Add the Monitor Magnetar plugin to the server, from MagnetarHub or as a dev folder with `Monitor.xml`, and turn it on. Quasar adds only the small companion, which passes Quasar's requests to it.
+4. Start the server. `PauseGameWhenEmpty` must be off, or an empty server won't simulate.
+5. After a few minutes, run `!monitor status`. With Debug logs on (`!monitor debug on`), the same status is also written to the Magnetar log once a minute.
 
 It passes if:
 
@@ -111,7 +116,7 @@ Options:
 | `--this` | Only the grid you're controlling |
 | `--player=NAME` | Only this owner, by name, identity id or `sid/STEAMID` |
 | `--faction=TAG` | Only this faction's members, by tag, name or faction id |
-| `--noblocks` | Grids' own updates, leaving out their blocks |
+| `--noblocks` | Grids' own updates, leaving out their blocks. Not with `blocktypes`, `blocks` or `scripts`, whose rows are all blocks |
 | `--block=TYPE` | Only blocks whose class name contains this, such as `--block=Drill` |
 | `--details` | Adds owners and factions to grid rows |
 | `--gps` | Sends you a GPS marker per grid, with `!monitor grids` |
@@ -122,7 +127,7 @@ After `!monitor physics`, these work on the clusters it listed, without measurin
 |---|---|
 | `--inspect=N` | Lists the grids in cluster N, by faction and owner |
 | `--takeme=N` | Moves your character to cluster N and marks its grids with GPS. You can't be seated |
-| `--takeme=done` | Removes those markers |
+| `--takeme=done` | Moves you back to where you were before your first `--takeme`, and removes those markers |
 
 These answer at once from history, because the tree is always on. Each takes `--secs=N`, up to 3600.
 

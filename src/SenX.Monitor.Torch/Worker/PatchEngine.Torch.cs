@@ -1,3 +1,4 @@
+#nullable enable
 using System.Diagnostics;
 using System.Reflection;
 using Sandbox.Engine.Physics;
@@ -59,7 +60,7 @@ internal static partial class PatchEngine
         }
         catch (Exception exception)
         {
-            MonitorLog.Error("Patching failed, Monitor will not measure anything.", exception);
+            MonitorLog.Error("Monitor could not patch the game, so it measures nothing until the next restart. The game is not affected. This usually follows a game update or a clash with another plugin; please report it with the error below.", exception);
             TakeEverythingOut();
         }
 
@@ -94,7 +95,7 @@ internal static partial class PatchEngine
             catch (Exception exception)
             {
                 // Dropping it also rebuilds it, which puts back any other plugin's patches the failure took out.
-                MonitorLog.Warning($"Could not patch {caller.Id}: {exception.Message}");
+                MonitorLog.Error($"Could not patch {caller.Id}, so the calls inside it aren't measured. Everything else still works. The error: {exception.Message}", exception);
                 Drop(caller);
                 CommitRemaining();
             }
@@ -183,7 +184,7 @@ internal static partial class PatchEngine
             if (method == null)
                 return "the game no longer has " + name;
 
-            PatchEntryRow? other = PatchList.Rows(method).FirstOrDefault(row => row.Patch != TorchMemoryCheck);
+            PatchEntryRow? other = PatchList.Rows(method).Find(row => row.Patch != TorchMemoryCheck);
 
             if (other != null)
                 return "the plugin " + other.Plugin + " also changes " + name;

@@ -1,3 +1,4 @@
+#nullable enable
 using System.Windows;
 using System.Windows.Controls;
 using SenX.Monitor.Api;
@@ -79,7 +80,7 @@ public sealed class ModsTab : MonitorTab
 
         _nothing.Text = mods.Count == 0 ? "No mod or plugin code in the latest total. Totals arrive every 30 seconds while detail is on." : null;
         _table.Visibility = Look.VisibleIf(mods.Count > 0);
-        _table.Show(mods.Select(mod => new ModRow(mod.Name, mod.MainMs, mod.WorkerMs, mod.PeakMs, mod.CallsPerFrame, mod.Name == _open ? "-" : "+")).ToList());
+        _table.Show(mods.ConvertAll(mod => new ModRow(mod.Name, mod.MainMs, mod.WorkerMs, mod.PeakMs, mod.CallsPerFrame, mod.Name == _open ? "-" : "+")));
 
         if (_open == null)
             return;

@@ -1,3 +1,4 @@
+#nullable enable
 namespace SenX.Monitor.Core;
 
 /// <summary>

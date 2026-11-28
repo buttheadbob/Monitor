@@ -1,4 +1,6 @@
+#nullable enable
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -17,8 +19,9 @@ public sealed class ReportGrid : DataGrid
     private static readonly Style s_cell = BuildCell();
     private static readonly Style s_header = BuildHeader();
     private static readonly Style s_numberHeader = BuildNumberHeader();
-    private static readonly Style s_text = BuildText(TextAlignment.Left);
+    private static readonly Style s_text = BuildName(BuildText(TextAlignment.Left));
     private static readonly Style s_number = BuildText(TextAlignment.Right);
+    private static readonly Style s_nameOnly = BuildName(new Style(typeof(TextBlock)));
 
     private System.Collections.IEnumerable? _rows;
 
@@ -76,6 +79,31 @@ public sealed class ReportGrid : DataGrid
         return style;
     }
 
+    // Text that doesn't fit stops with an ellipsis rather than being cut off mid-letter, and the whole of it is in the
+    // tooltip, as the page's table cells have it in their title.
+    private static Style BuildName(Style style)
+    {
+        style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+        style.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(TextBlock.Text)) { RelativeSource = RelativeSource.Self }));
+
+        // An empty cell would otherwise show an empty tooltip.
+        var empty = new Trigger { Property = TextBlock.TextProperty, Value = string.Empty };
+        empty.Setters.Add(new Setter(ToolTipProperty, null));
+        style.Triggers.Add(empty);
+        return style;
+    }
+
+    /// <summary>A name's text, trimmed with its whole self in the tooltip, for columns built by hand.</summary>
+    internal static FrameworkElementFactory NameText(string property)
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding(property));
+        text.SetValue(StyleProperty, s_nameOnly);
+        text.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        return text;
+    }
+
+
     private static Style BuildHeader()
     {
         var style = new Style(typeof(DataGridColumnHeader));
@@ -109,13 +137,14 @@ public sealed class ReportGrid : DataGrid
         return this;
     }
 
-    /// <summary>A number. It stays a number underneath, so clicking the header sorts it properly.</summary>
-    public ReportGrid Number(string header, string property, string format = "0.00")
+    /// <summary>A number. It stays a number underneath, so clicking the header sorts it properly. A null shows <paramref name="missing"/>.</summary>
+    public ReportGrid Number(string header, string property, string format = "0.00", string missing = "-")
     {
         Columns.Add(new DataGridTextColumn
         {
             Header = header,
-            Binding = new Binding(property) { StringFormat = format, TargetNullValue = "-" },
+            // The page's number style whatever language Windows or Torch gives the table: a dot for decimals, a comma for thousands.
+            Binding = new Binding(property) { StringFormat = format, TargetNullValue = missing, ConverterCulture = CultureInfo.InvariantCulture },
             ElementStyle = s_number,
             HeaderStyle = s_numberHeader,
             Width = DataGridLength.Auto,
@@ -153,13 +182,15 @@ public sealed class ReportGrid : DataGrid
     /// <summary>A name with a small button before it that opens or closes something.</summary>
     public ReportGrid Toggled<T>(string header, string name, string glyph, Action<T> click, string? indent = null, string? toggleShown = null) where T : class
     {
-        var panel = new FrameworkElementFactory(typeof(StackPanel));
-        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        // A dock rather than a row, so the name has the column's width and is trimmed to it.
+        var panel = new FrameworkElementFactory(typeof(DockPanel));
+        panel.SetValue(DockPanel.LastChildFillProperty, true);
 
         if (indent != null)
             panel.SetBinding(MarginProperty, new Binding(indent));
 
         var toggle = new FrameworkElementFactory(typeof(Button));
+        toggle.SetValue(DockPanel.DockProperty, Dock.Left);
         toggle.SetValue(WidthProperty, 18d);
         toggle.SetValue(HeightProperty, 18d);
         toggle.SetValue(PaddingProperty, new Thickness(0));
@@ -174,17 +205,13 @@ public sealed class ReportGrid : DataGrid
         if (toggleShown != null)
             toggle.SetBinding(VisibilityProperty, new Binding(toggleShown));
 
-        var text = new FrameworkElementFactory(typeof(TextBlock));
-        text.SetBinding(TextBlock.TextProperty, new Binding(name));
-        text.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-
         panel.AppendChild(toggle);
-        panel.AppendChild(text);
+        panel.AppendChild(NameText(name));
         return Custom(header, panel, stretch: true);
     }
 
     /// <summary>A tick box on each row. The handler gets the row and the new state, and false puts the box back.</summary>
-    public ReportGrid Tick<T>(string chosen, Func<T, bool, bool> changed) where T : class
+    public ReportGrid CheckBoxes<T>(string chosen, Func<T, bool, bool> changed) where T : class
     {
         var box = new FrameworkElementFactory(typeof(CheckBox));
         box.SetBinding(ToggleButton.IsCheckedProperty, new Binding(chosen) { Mode = BindingMode.OneWay });

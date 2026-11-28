@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -60,13 +61,21 @@ internal static partial class IlFingerprint
         return text.Append(')').ToString();
     }
 
+    private static string ElementMark(Type type)
+    {
+        if (type.IsByRef)
+            return "&";
+
+        return type.IsPointer ? "*" : "[]";
+    }
+
     private static string Describe(Type? type)
     {
         if (type == null)
             return "?";
 
         if (type.HasElementType)
-            return Describe(type.GetElementType()) + (type.IsByRef ? "&" : type.IsPointer ? "*" : "[]");
+            return Describe(type.GetElementType()) + ElementMark(type);
 
         if (type.IsGenericParameter)
             return type.Name;

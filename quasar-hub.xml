@@ -7,7 +7,9 @@
     <Tooltip>Live performance monitor for Magnetar servers, built to find the cause of lag.</Tooltip>
     <Description>Monitor measures what is hurting sim speed, including during the worst lag. It notices lag by itself and keeps the evidence, and it lets players see what their own grids cost.
 
-Needs the Monitor Magnetar plugin on the servers. Includes a small companion Magnetar plugin (senx.monitor) that Quasar adds to managed servers; restart servers that were running when this plugin was enabled. Each cluster node shows as its own server.</Description>
+Needs the Monitor Magnetar plugin on the servers, on Magnetar 2.4.2.1 or newer. Includes a small companion Magnetar plugin (senx.monitor) that Quasar adds to managed servers; restart servers that were running when this plugin was enabled. Each cluster node shows as its own server.
+
+It can post lag alerts to a Discord webhook that you set. The README lists what a post contains.</Description>
     <PluginKind>QuasarUiPlugin</PluginKind>
     <ProjectPath>src/SenX.Monitor.Quasar/SenX.Monitor.Quasar.csproj</ProjectPath>
     <PackageManifest>quasar-plugin.json</PackageManifest>
@@ -17,6 +19,6 @@ Needs the Monitor Magnetar plugin on the servers. Includes a small companion Mag
     <CompanionPluginIds>
         <CompanionPluginId>senx.monitor</CompanionPluginId>
     </CompanionPluginIds>
-    <!-- Set this to the commit being published -->
+    <!-- The zeros are a placeholder. At hub submission, set this to the full SHA of the pinned commit being published. -->
     <Commit>0000000000000000000000000000000000000000</Commit>
 </PluginData>

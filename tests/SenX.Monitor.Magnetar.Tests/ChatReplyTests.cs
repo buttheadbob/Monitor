@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using PluginSdk.Commands;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Magnetar.Reporting;
@@ -55,7 +56,7 @@ public sealed class ChatReplyTests
         var report = new ChatReport().Title("Long");
 
         for (int row = 0; row < 200; row++)
-            report.Item("A row with a reasonably long name in it " + row);
+            report.Item("A row with a reasonably long name in it " + row.ToString(CultureInfo.InvariantCulture));
 
         ChatReply.Send(ContextFor(new CommandCaller(0UL, 0L, "Bot", MyPromoteLevel.Owner, isConsole: true), capture), report);
 

@@ -21,7 +21,9 @@ It notices lag by itself and gathers the evidence, and players can see what thei
 
 Commands start with !monitor. Add the Monitor Quasar plugin for history, charts, incidents and comparing servers.
 
-Also available as a Torch plugin, both builds share the same code.
+Needs Magnetar 2.4.2.1 or newer, because Monitor uses Magnetar's plugin services.
+
+A Torch build exists as source code only. It is not supported and is not published.
     </Description>
 
     <SourceDirectories>
@@ -29,8 +31,9 @@ Also available as a Torch plugin, both builds share the same code.
         <Directory>src/SenX.Monitor.Core</Directory>
         <Directory>src/SenX.Monitor.Contracts</Directory>
         <Directory>src/SenX.Monitor.Api</Directory>
+        <Directory>Versioning</Directory>
     </SourceDirectories>
 
-    <!-- Set this to the commit being published -->
+    <!-- The zeros are a placeholder. At hub submission, set this to the full SHA of the pinned commit being published. -->
     <Commit>0000000000000000000000000000000000000000</Commit>
 </PluginData>

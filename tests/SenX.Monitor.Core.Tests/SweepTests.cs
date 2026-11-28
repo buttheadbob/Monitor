@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class SweepTests
+public class SweepTests
 {
     private const int TurnFrames = 10;
     private const long Grid = 1001L;
@@ -17,7 +18,7 @@ public unsafe class SweepTests
     private static readonly int[] s_allSites = SiteGroups.All.SelectMany(group => group.Sites).Distinct().ToArray();
 
     private readonly byte[] _buffer = new byte[HistoryWriter.MaxBytes];
-    private readonly FrameRecord* _record = Native.Allocate<FrameRecord>(1);
+    private FrameRecord _record;
 
     public SweepTests()
     {
@@ -35,13 +36,13 @@ public unsafe class SweepTests
 
     private static void AddBlock(int site, int phase, long units)
     {
-        EntitySlot* created = Recorder.AddEntity(site, phase, 1L, Raw(units), 0);
-        if (created == null)
+        ref EntitySlot created = ref Recorder.AddEntity(site, phase, 1L, Raw(units), 0, out bool isCreated);
+        if (!isCreated)
             return;
 
-        created->GridId = Grid;
-        created->OwnerId = Owner;
-        created->DefinitionKey = Type;
+        created.GridId = Grid;
+        created.OwnerId = Owner;
+        created.DefinitionKey = Type;
     }
 
     private static void Frames(int count, bool simulated = true, bool paused = false)
@@ -72,9 +73,10 @@ public unsafe class SweepTests
         for (long sequence = from; sequence < Sweep.Rows.Head; sequence++)
         {
             GroupRecord row = default;
-            Assert.True(Sweep.Rows.TryCopy(sequence, (byte*)&row));
+            Assert.True(Sweep.Rows.TryCopy(sequence, out row));
 
-            if (row.Dimension == dimension)
+            // The rest of a list is a row of its own, which tests of the list leave out.
+            if (row.Dimension == dimension && !row.IsAllOther)
                 rows.Add(row);
         }
 
@@ -183,12 +185,12 @@ public unsafe class SweepTests
 
         RunSweep();
 
-        ThreadBlock* block = ThreadBlocks.At(0);
-        for (int i = 0; i < block->Entities.Capacity; i++)
-            Assert.Equal(0L, block->Entities.At(i)->Id);
+        ThreadBlock block = ThreadBlocks.At(0);
+        for (int i = 0; i < block.Entities.Capacity; i++)
+            Assert.Equal(0L, block.Entities.At(i).Id);
 
-        for (int i = 0; i < block->Keys.Capacity; i++)
-            Assert.Equal(0L, block->Keys.At(i)->Key);
+        for (int i = 0; i < block.Keys.Capacity; i++)
+            Assert.Equal(0L, block.Keys.At(i).Key);
     }
 
     [Fact]
@@ -288,14 +290,14 @@ public unsafe class SweepTests
         Assert.True(Sweep.Busy);
 
         Assert.Equal(CaptureStart.Started, Capture.TryStart(60, null, result => { }));
-        Capture.OnFrame(_record, true, false);
+        Capture.OnFrame(ref _record, true, false);
 
         Assert.Equal(CaptureState.Requested, Capture.State);
 
         for (int i = 0; i < 16 && Sweep.Busy; i++)
             Sweep.OnFrame(Clock.Now(), true, false);
 
-        Capture.OnFrame(_record, true, false);
+        Capture.OnFrame(ref _record, true, false);
 
         Assert.Equal(CaptureState.Closing, Capture.State);
     }
@@ -321,8 +323,8 @@ public unsafe class SweepTests
 
         for (long id = 1L; id <= Sweep.RowsPerDimension + 15L; id++)
         {
-            EntitySlot* created = Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Raw(id * 10L), 0);
-            created->GridId = 5000L + id;
+            ref EntitySlot created = ref Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Raw(id * 10L), 0, out bool isCreated);
+            created.GridId = 5000L + id;
         }
 
         Frames(TurnFrames);
@@ -373,7 +375,8 @@ public unsafe class SweepTests
     [Fact]
     public void A_total_that_fails_leaves_nothing_behind_and_says_so()
     {
-        Sweep.TakeFault();
+        // Clears whatever fault an earlier test left, so the one checked below is this test's own.
+        _ = Sweep.TakeFault();
         Sweep.OwnerOf = _ => throw new InvalidOperationException("A broken owner.");
         DetailController.SetMode(DetailMode.Everything);
 
@@ -405,9 +408,7 @@ public unsafe class SweepTests
 
         RunSweep();
 
-        int length;
-        fixed (byte* output = _buffer)
-            length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, Census.DetailSequence, output, _buffer.Length, from);
+        int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, Census.DetailSequence, _buffer, from, fromBlockTypes: Census.TypeRows.Head);
 
         HistoryBatch? batch = HistoryReader.Read(_buffer.Take(length).ToArray());
         Assert.NotNull(batch);
@@ -445,10 +446,10 @@ public unsafe class SweepTests
     [Fact]
     public void A_group_row_has_the_size_the_reader_expects()
     {
-        Assert.Equal(14 * sizeof(uint), sizeof(GroupRecord));
+        Assert.Equal(16 * sizeof(uint), Marshal.SizeOf<GroupRecord>());
     }
 
-    private struct OneFaction : ICensusSource
+    private readonly struct OneFaction : ICensusSource
     {
         public int Snapshot() => 0;
 
@@ -459,7 +460,7 @@ public unsafe class SweepTests
         public void Finish() => Census.NoteMember(Owner, 77L);
     }
 
-    private struct SizedGrid : ICensusSource
+    private readonly struct SizedGrid : ICensusSource
     {
         public int Snapshot() => 1;
 
@@ -468,7 +469,7 @@ public unsafe class SweepTests
         public void Finish() => Census.NoteMember(Owner, 77L);
     }
 
-    private struct NoMembers : ICensusSource
+    private readonly struct NoMembers : ICensusSource
     {
         public int Snapshot() => 0;
 
@@ -543,7 +544,7 @@ public unsafe class SweepTests
         DetailController.SetMode(DetailMode.Everything);
         long from = Sweep.Rows.Head;
 
-        Recorder.AddEntity(Site.EntityBefore, Phase.Before, 9L, Raw(100L), 0)->GridId = Grid;
+        Recorder.AddEntity(Site.EntityBefore, Phase.Before, 9L, Raw(100L), 0, out _).GridId = Grid;
         Frames(TurnFrames);
         RunSweep();
 
@@ -677,9 +678,9 @@ public unsafe class SweepTests
     [Fact]
     public void An_hour_of_full_lists_fits_in_the_ring()
     {
-        // Twelve lists of 20, one of 40 and one of 80. A Quasar restart has to find its backlog still there.
-        long rowsPerSweep = (12L * Sweep.RowsPerDimension) + Sweep.ModRows + Sweep.ModPartRows;
-        long sweepsPerHour = 3600L / Sweep.PeriodSeconds;
+        // Twelve lists of 20, one of 40 and one of 80, each with the row for its rest. A Quasar restart has to find its backlog still there.
+        const long rowsPerSweep = (12L * Sweep.RowsPerDimension) + Sweep.ModRows + Sweep.ModPartRows + Sweep.Lists;
+        const long sweepsPerHour = 3600L / Sweep.PeriodSeconds;
 
         Assert.True(Sweep.RingRows >= rowsPerSweep * sweepsPerHour);
     }
@@ -797,9 +798,7 @@ public unsafe class SweepTests
         Frames(TurnFrames);
         RunSweep();
 
-        int length;
-        fixed (byte* output = _buffer)
-            length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, Census.DetailSequence, output, _buffer.Length, from);
+        int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, Census.DetailSequence, _buffer, from, fromBlockTypes: Census.TypeRows.Head);
 
         HistoryBatch? batch = HistoryReader.Read(_buffer.Take(length).ToArray());
         Assert.NotNull(batch);
@@ -876,8 +875,8 @@ public unsafe class SweepTests
         for (long key = 1L; key <= 50L; key++)
             table.Add(key, key * 10L, key, 1L, 0U, key);
 
-        RollupRow* rows = stackalloc RollupRow[3];
-        int count = table.CopyTop(rows, 3);
+        Span<RollupRow> rows = stackalloc RollupRow[3];
+        int count = table.CopyTop(rows);
 
         Assert.Equal(3, count);
         Assert.Equal(table.Top(3).Select(row => row.Key), new[] { rows[0].Key, rows[1].Key, rows[2].Key });

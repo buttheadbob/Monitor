@@ -6,20 +6,34 @@
 @inject NavigationManager Navigation
 @inject MonitorAssets Files
 
-<div @ref="_root">@ChildContent</div>
+<div class="monitor-charts-root" @ref="_root">
+    @* The browser fills this in: loading, a problem fetching, or a zoom with the way back. *@
+    <span class="monitor-visually-hidden" role="status" data-charts-announce></span>
+    <div class="monitor-row monitor-charts-status" data-charts-status hidden>
+        <span data-charts-note></span>
+        <button type="button" class="monitor-secondary" data-charts-reset hidden>Reset zoom</button>
+    </div>
+    @if (_failed)
+    {
+        <p class="monitor-hint" role="status">Monitor couldn't start its charts in this browser. Reload the page to try again.</p>
+    }
+    @ChildContent
+</div>
 
 @code {
     private const int ShortRangeRefreshMs = 1000;
     private const int LongRangeRefreshMs = 30000;
     private const int LongRangeMinutes = 60;
 
-    // Every server is collected each 30 seconds, and pulling them all each second for one open tab isn't worth it.
-    private const string ServersView = "servers";
+    /// <summary>For a view whose data only changes when the collector pulls, every 30 seconds.</summary>
+    public const int CollectionPassMs = 30000;
 
     private ElementReference _root;
     private IJSObjectReference? _module;
     private int _board;
     private string? _shown;
+    private bool _failed;
+    private bool _disposed;
 
     /// <summary>Which charts to fetch, and the page holds a <see cref="ChartBox"/> for each.</summary>
     [Parameter, EditorRequired] public string View { get; set; } = string.Empty;
@@ -57,43 +71,88 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_failed)
+            return;
+
         try
         {
             if (firstRender)
             {
                 string module = Navigation.ToAbsoluteUri(Files.Base + "monitor-charts.js").ToString();
                 _module = await JS.InvokeAsync<IJSObjectReference>("import", module);
-                _board = await _module.InvokeAsync<int>("start", _root, Files.Base);
+
+                // Gone while the script was loading: nothing to start, and nobody else will let the module go.
+                if (_disposed)
+                {
+                    await _module.DisposeAsync();
+                    _module = null;
+                    return;
+                }
+
+                int board = await _module.InvokeAsync<int>("start", _root, Files.Base);
+
+                // Gone while it started, so it is stopped here, because the disposal saw no board to stop.
+                if (_disposed)
+                {
+                    await _module.InvokeVoidAsync("stop", board);
+                    return;
+                }
+
+                _board = board;
             }
 
             string url = Url;
             string shown = url + (Live ? "|live" : "|held") + "|" + RefreshMs;
 
-            if (_module != null && shown != _shown)
+            if (_module != null && _board != 0 && shown != _shown)
             {
-                _shown = shown;
-                bool slow = RangeMinutes > LongRangeMinutes || View == ServersView;
+                bool slow = RangeMinutes > LongRangeMinutes;
                 int refreshMs = !Live ? 0 : RefreshMs ?? (slow ? LongRangeRefreshMs : ShortRangeRefreshMs);
                 await _module.InvokeVoidAsync("show", _board, url, refreshMs);
+
+                // Only once the browser has it, so a call that failed is made again on the next draw.
+                _shown = shown;
             }
         }
         catch (JSDisconnectedException)
         {
             // The browser went away, so there's nothing left to draw on.
         }
+        catch (Exception exception) when (exception is JSException or InvalidOperationException or TaskCanceledException)
+        {
+            // The chart library or Monitor's script didn't load, or the browser didn't answer in time. Without a board
+            // nothing can be drawn, so the page says so; a board that's running just tries again on the next draw.
+            if (_board == 0)
+            {
+                _failed = true;
+                StateHasChanged();
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+
         if (_module == null)
             return;
 
         try
         {
-            await _module.InvokeVoidAsync("stop", _board);
+            if (_board != 0)
+                await _module.InvokeVoidAsync("stop", _board);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // The browser went away first, which cleaned up for us, or it couldn't answer; the board also stops itself
+            // once its element has gone. The module is still let go below.
+        }
+
+        try
+        {
             await _module.DisposeAsync();
         }
-        catch (JSDisconnectedException)
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {
             // The browser went away first, which cleaned up for us.
         }

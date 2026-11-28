@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using SenX.Monitor.Core;
@@ -5,7 +6,7 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class GroupRotationTests
+public class GroupRotationTests
 {
     private static readonly int[] AllSites = SiteGroups.All.SelectMany(group => group.Sites).Distinct().ToArray();
 
@@ -27,6 +28,13 @@ public unsafe class GroupRotationTests
     private static bool IsOpen(int site) => Gates.Read(site) != Gates.Closed;
 
     private static int[] OpenSites() => AllSites.Where(IsOpen).ToArray();
+
+    private static int[] Sorted(int[] sites)
+    {
+        var sorted = (int[])sites.Clone();
+        Array.Sort(sorted);
+        return sorted;
+    }
 
     private static void Record(int site, int calls)
     {
@@ -65,7 +73,7 @@ public unsafe class GroupRotationTests
     public void Every_site_has_a_readable_name()
     {
         foreach (int site in AllSites)
-            Assert.DoesNotContain("Site ", SiteGroups.Name(site));
+            Assert.DoesNotContain("Site ", SiteGroups.Name(site), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -86,7 +94,7 @@ public unsafe class GroupRotationTests
     {
         DetailController.SetMode(DetailMode.Grouped);
 
-        Assert.Equal(SiteGroups.All[0].Sites.OrderBy(s => s), OpenSites().OrderBy(s => s));
+        Assert.Equal(Sorted(SiteGroups.All[0].Sites), Sorted(OpenSites()));
     }
 
     [Fact]
@@ -123,7 +131,7 @@ public unsafe class GroupRotationTests
         Frames(DetailController.TurnFrames);
 
         Assert.Equal(1, DetailController.ActiveGroup);
-        Assert.Equal(SiteGroups.All[1].Sites.OrderBy(s => s), OpenSites().OrderBy(s => s));
+        Assert.Equal(Sorted(SiteGroups.All[1].Sites), Sorted(OpenSites()));
     }
 
     [Fact]
@@ -177,7 +185,7 @@ public unsafe class GroupRotationTests
         Assert.Empty(OpenSites());
 
         Frames(1);
-        Assert.Equal(SiteGroups.All[0].Sites.OrderBy(s => s), OpenSites().OrderBy(s => s));
+        Assert.Equal(Sorted(SiteGroups.All[0].Sites), Sorted(OpenSites()));
     }
 
     [Fact]
@@ -203,7 +211,7 @@ public unsafe class GroupRotationTests
     [Fact]
     public void With_no_sites_patched_nothing_breaks()
     {
-        DetailController.Configure(new int[0]);
+        DetailController.Configure(Array.Empty<int>());
         DetailController.SetMode(DetailMode.Grouped);
         Frames(500);
 

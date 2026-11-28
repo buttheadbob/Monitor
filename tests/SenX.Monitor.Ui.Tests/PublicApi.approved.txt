@@ -82,6 +82,25 @@ SenX.Monitor.Api.MonitorAudit
   Void set_Rows(System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorAuditRow])
   Void set_Seconds(Int32)
   Void set_State(SenX.Monitor.Api.MonitorReplyState)
+SenX.Monitor.Api.MonitorAuditRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorAuditRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorAuditRequest, SenX.Monitor.Api.MonitorAuditRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorAuditRequest, SenX.Monitor.Api.MonitorAuditRequest)
+  Int32 GetHashCode()
+  Int32 Seconds
+  Int32 get_Seconds()
+  SenX.Monitor.Api.MonitorAuditRequest <Clone>$()
+  System.Collections.Generic.IReadOnlyCollection`1[System.String] Methods
+  System.Collections.Generic.IReadOnlyCollection`1[System.String] get_Methods()
+  System.String RequestedBy
+  System.String ToString()
+  System.String get_RequestedBy()
+  Void .ctor(System.Collections.Generic.IReadOnlyCollection`1[System.String], Int32, System.String)
+  Void Deconstruct(System.Collections.Generic.IReadOnlyCollection`1[System.String] ByRef, Int32 ByRef, System.String ByRef)
+  Void set_Methods(System.Collections.Generic.IReadOnlyCollection`1[System.String])
+  Void set_RequestedBy(System.String)
+  Void set_Seconds(Int32)
 SenX.Monitor.Api.MonitorAuditRow
   Boolean Equals(SenX.Monitor.Api.MonitorAuditRow)
   Boolean Equals(System.Object)
@@ -142,6 +161,50 @@ SenX.Monitor.Api.MonitorChart
   SenX.Monitor.Api.MonitorChart SimSpeed
   SenX.Monitor.Api.MonitorChart Traffic
   SenX.Monitor.Api.MonitorChart TrafficKinds
+SenX.Monitor.Api.MonitorChartRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorChartRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorChartRequest, SenX.Monitor.Api.MonitorChartRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorChartRequest, SenX.Monitor.Api.MonitorChartRequest)
+  Int32 GetHashCode()
+  Int32 Height
+  Int32 Width
+  Int32 get_Height()
+  Int32 get_Width()
+  SenX.Monitor.Api.MonitorChart Chart
+  SenX.Monitor.Api.MonitorChart get_Chart()
+  SenX.Monitor.Api.MonitorChartRequest <Clone>$()
+  System.DateTime From
+  System.DateTime To
+  System.DateTime get_From()
+  System.DateTime get_To()
+  System.String ToString()
+  Void .ctor(SenX.Monitor.Api.MonitorChart, System.DateTime, System.DateTime, Int32, Int32)
+  Void Deconstruct(SenX.Monitor.Api.MonitorChart ByRef, System.DateTime ByRef, System.DateTime ByRef, Int32 ByRef, Int32 ByRef)
+  Void set_Chart(SenX.Monitor.Api.MonitorChart)
+  Void set_From(System.DateTime)
+  Void set_Height(Int32)
+  Void set_To(System.DateTime)
+  Void set_Width(Int32)
+SenX.Monitor.Api.MonitorCompareRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorCompareRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorCompareRequest, SenX.Monitor.Api.MonitorCompareRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorCompareRequest, SenX.Monitor.Api.MonitorCompareRequest)
+  Int32 GetHashCode()
+  SenX.Monitor.Api.MonitorCompareRequest <Clone>$()
+  SenX.Monitor.Api.MonitorRange After
+  SenX.Monitor.Api.MonitorRange Before
+  SenX.Monitor.Api.MonitorRange get_After()
+  SenX.Monitor.Api.MonitorRange get_Before()
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] Lists
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] get_Lists()
+  System.String ToString()
+  Void .ctor(SenX.Monitor.Api.MonitorRange, SenX.Monitor.Api.MonitorRange, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
+  Void Deconstruct(SenX.Monitor.Api.MonitorRange ByRef, SenX.Monitor.Api.MonitorRange ByRef, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] ByRef)
+  Void set_After(SenX.Monitor.Api.MonitorRange)
+  Void set_Before(SenX.Monitor.Api.MonitorRange)
+  Void set_Lists(System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
 SenX.Monitor.Api.MonitorComparedList
   Boolean Equals(SenX.Monitor.Api.MonitorComparedList)
   Boolean Equals(System.Object)
@@ -201,6 +264,31 @@ SenX.Monitor.Api.MonitorComparison
   Void set_After(SenX.Monitor.Api.MonitorFrame)
   Void set_Before(SenX.Monitor.Api.MonitorFrame)
   Void set_Lists(System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorComparedList])
+SenX.Monitor.Api.MonitorCostHistoryRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorCostHistoryRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorCostHistoryRequest, SenX.Monitor.Api.MonitorCostHistoryRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorCostHistoryRequest, SenX.Monitor.Api.MonitorCostHistoryRequest)
+  Int32 GetHashCode()
+  SenX.Monitor.Api.MonitorCostHistoryRequest <Clone>$()
+  SenX.Monitor.Api.MonitorList List
+  SenX.Monitor.Api.MonitorList get_List()
+  System.DateTime From
+  System.DateTime To
+  System.DateTime get_From()
+  System.DateTime get_To()
+  System.Nullable`1[System.Int64] Id
+  System.Nullable`1[System.Int64] get_Id()
+  System.String Name
+  System.String ToString()
+  System.String get_Name()
+  Void .ctor(SenX.Monitor.Api.MonitorList, System.String, System.Nullable`1[System.Int64], System.DateTime, System.DateTime)
+  Void Deconstruct(SenX.Monitor.Api.MonitorList ByRef, System.String ByRef, System.Nullable`1[System.Int64] ByRef, System.DateTime ByRef, System.DateTime ByRef)
+  Void set_From(System.DateTime)
+  Void set_Id(System.Nullable`1[System.Int64])
+  Void set_List(SenX.Monitor.Api.MonitorList)
+  Void set_Name(System.String)
+  Void set_To(System.DateTime)
 SenX.Monitor.Api.MonitorCostPoint
   Boolean Equals(SenX.Monitor.Api.MonitorCostPoint)
   Boolean Equals(System.Object)
@@ -231,6 +319,25 @@ SenX.Monitor.Api.MonitorCostPoint
   Void set_PeakMs(Double)
   Void set_Time(System.DateTime)
   Void set_WorkerMs(Double)
+SenX.Monitor.Api.MonitorCostsRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorCostsRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorCostsRequest, SenX.Monitor.Api.MonitorCostsRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorCostsRequest, SenX.Monitor.Api.MonitorCostsRequest)
+  Int32 GetHashCode()
+  SenX.Monitor.Api.MonitorCostsRequest <Clone>$()
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] Lists
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] get_Lists()
+  System.DateTime From
+  System.DateTime To
+  System.DateTime get_From()
+  System.DateTime get_To()
+  System.String ToString()
+  Void .ctor(System.DateTime, System.DateTime, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
+  Void Deconstruct(System.DateTime ByRef, System.DateTime ByRef, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] ByRef)
+  Void set_From(System.DateTime)
+  Void set_Lists(System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
+  Void set_To(System.DateTime)
 SenX.Monitor.Api.MonitorEvent
   Boolean Equals(SenX.Monitor.Api.MonitorEvent)
   Boolean Equals(System.Object)
@@ -290,6 +397,19 @@ SenX.Monitor.Api.MonitorFactionNow
   Void set_Name(System.String)
   Void set_OnlineMembers(Int64)
   Void set_Pcu(Int64)
+SenX.Monitor.Api.MonitorFindMethodsRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorFindMethodsRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorFindMethodsRequest, SenX.Monitor.Api.MonitorFindMethodsRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorFindMethodsRequest, SenX.Monitor.Api.MonitorFindMethodsRequest)
+  Int32 GetHashCode()
+  SenX.Monitor.Api.MonitorFindMethodsRequest <Clone>$()
+  System.String Text
+  System.String ToString()
+  System.String get_Text()
+  Void .ctor(System.String)
+  Void Deconstruct(System.String ByRef)
+  Void set_Text(System.String)
 SenX.Monitor.Api.MonitorFrame
   Boolean Equals(SenX.Monitor.Api.MonitorFrame)
   Boolean Equals(System.Object)
@@ -517,6 +637,49 @@ SenX.Monitor.Api.MonitorListReply
   Void set_PerFrame(Boolean)
   Void set_Rows(System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRow])
   Void set_Why(System.String)
+SenX.Monitor.Api.MonitorLookInsideRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorLookInsideRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorLookInsideRequest, SenX.Monitor.Api.MonitorLookInsideRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorLookInsideRequest, SenX.Monitor.Api.MonitorLookInsideRequest)
+  Int32 GetHashCode()
+  Int32 Seconds
+  Int32 get_Seconds()
+  SenX.Monitor.Api.MonitorLookInsideRequest <Clone>$()
+  System.String MethodId
+  System.String RequestedBy
+  System.String ToString()
+  System.String get_MethodId()
+  System.String get_RequestedBy()
+  Void .ctor(System.String, Int32, System.String)
+  Void Deconstruct(System.String ByRef, Int32 ByRef, System.String ByRef)
+  Void set_MethodId(System.String)
+  Void set_RequestedBy(System.String)
+  Void set_Seconds(Int32)
+SenX.Monitor.Api.MonitorMessageReply`1
+  Boolean Equals(SenX.Monitor.Api.MonitorMessageReply`1[T])
+  Boolean Equals(System.Object)
+  Boolean Ok
+  Boolean Pending
+  Boolean get_Ok()
+  Boolean get_Pending()
+  Boolean op_Equality(SenX.Monitor.Api.MonitorMessageReply`1[T], SenX.Monitor.Api.MonitorMessageReply`1[T])
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorMessageReply`1[T], SenX.Monitor.Api.MonitorMessageReply`1[T])
+  Int32 GetHashCode()
+  Int32 Version
+  Int32 get_Version()
+  SenX.Monitor.Api.MonitorMessageReply`1[T] <Clone>$()
+  System.String Error
+  System.String ToString()
+  System.String get_Error()
+  T Result
+  T get_Result()
+  Void .ctor()
+  Void set_Error(System.String)
+  Void set_Ok(Boolean)
+  Void set_Pending(Boolean)
+  Void set_Result(T)
+  Void set_Version(Int32)
 SenX.Monitor.Api.MonitorMethod
   Boolean Equals(SenX.Monitor.Api.MonitorMethod)
   Boolean Equals(System.Object)
@@ -819,6 +982,8 @@ SenX.Monitor.Api.MonitorRow
   SenX.Monitor.Api.MonitorThread get_Thread()
   System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRow] Members
   System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRow] get_Members()
+  System.Nullable`1[System.Double] AllocKb
+  System.Nullable`1[System.Double] get_AllocKb()
   System.Nullable`1[System.Int64] Id
   System.Nullable`1[System.Int64] get_Id()
   System.String Name
@@ -826,6 +991,7 @@ SenX.Monitor.Api.MonitorRow
   System.String get_Name()
   Void .ctor(System.String, System.Nullable`1[System.Int64], Double, Double, Double, Double, Double)
   Void Deconstruct(System.String ByRef, System.Nullable`1[System.Int64] ByRef, Double ByRef, Double ByRef, Double ByRef, Double ByRef, Double ByRef)
+  Void set_AllocKb(System.Nullable`1[System.Double])
   Void set_Blocks(Int64)
   Void set_BytesPerSecond(Double)
   Void set_CallsPerFrame(Double)
@@ -860,6 +1026,8 @@ SenX.Monitor.Api.MonitorRunDetails
   Int64 Frames
   Int64 get_Frames()
   SenX.Monitor.Api.MonitorRunDetails <Clone>$()
+  System.Nullable`1[System.Double] NotRunningMs
+  System.Nullable`1[System.Double] get_NotRunningMs()
   System.String LostSites
   System.String RequestedBy
   System.String RunId
@@ -874,6 +1042,7 @@ SenX.Monitor.Api.MonitorRunDetails
   Void set_Frames(Int64)
   Void set_LostSites(System.String)
   Void set_MainWaitMs(Double)
+  Void set_NotRunningMs(System.Nullable`1[System.Double])
   Void set_ParallelWorkerMs(Double)
   Void set_RequestedBy(System.String)
   Void set_RunId(System.String)
@@ -941,6 +1110,38 @@ SenX.Monitor.Api.MonitorRunProgress
   Void Deconstruct(System.String ByRef, Int32 ByRef)
   Void set_RequestedBy(System.String)
   Void set_SecondsLeft(Int32)
+SenX.Monitor.Api.MonitorRunsFinished
+  Boolean Equals(SenX.Monitor.Api.MonitorRunsFinished)
+  Boolean Equals(System.Object)
+  Boolean Missed
+  Boolean get_Missed()
+  Boolean op_Equality(SenX.Monitor.Api.MonitorRunsFinished, SenX.Monitor.Api.MonitorRunsFinished)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorRunsFinished, SenX.Monitor.Api.MonitorRunsFinished)
+  Int32 GetHashCode()
+  Int64 Cursor
+  Int64 get_Cursor()
+  SenX.Monitor.Api.MonitorRunsFinished <Clone>$()
+  System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRunFinished] Runs
+  System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRunFinished] get_Runs()
+  System.String ToString()
+  Void .ctor(Int64, System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRunFinished], Boolean)
+  Void Deconstruct(Int64 ByRef, System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRunFinished] ByRef, Boolean ByRef)
+  Void set_Cursor(Int64)
+  Void set_Missed(Boolean)
+  Void set_Runs(System.Collections.Generic.IReadOnlyList`1[SenX.Monitor.Api.MonitorRunFinished])
+SenX.Monitor.Api.MonitorRunsFinishedRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorRunsFinishedRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorRunsFinishedRequest, SenX.Monitor.Api.MonitorRunsFinishedRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorRunsFinishedRequest, SenX.Monitor.Api.MonitorRunsFinishedRequest)
+  Int32 GetHashCode()
+  Int64 After
+  Int64 get_After()
+  SenX.Monitor.Api.MonitorRunsFinishedRequest <Clone>$()
+  System.String ToString()
+  Void .ctor(Int64)
+  Void Deconstruct(Int64 ByRef)
+  Void set_After(Int64)
 SenX.Monitor.Api.MonitorSample
   Boolean Equals(SenX.Monitor.Api.MonitorSample)
   Boolean Equals(System.Object)
@@ -975,6 +1176,28 @@ SenX.Monitor.Api.MonitorSample
   Void set_Server(System.String)
   Void set_Time(System.DateTime)
   Void set_World(SenX.Monitor.Api.MonitorWorldPoint)
+SenX.Monitor.Api.MonitorSamplesRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorSamplesRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorSamplesRequest, SenX.Monitor.Api.MonitorSamplesRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorSamplesRequest, SenX.Monitor.Api.MonitorSamplesRequest)
+  Int32 GetHashCode()
+  Int32 Top
+  Int32 get_Top()
+  SenX.Monitor.Api.MonitorSamplesRequest <Clone>$()
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] Lists
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] get_Lists()
+  System.DateTime From
+  System.DateTime To
+  System.DateTime get_From()
+  System.DateTime get_To()
+  System.String ToString()
+  Void .ctor(System.DateTime, System.DateTime, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList], Int32)
+  Void Deconstruct(System.DateTime ByRef, System.DateTime ByRef, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] ByRef, Int32 ByRef)
+  Void set_From(System.DateTime)
+  Void set_Lists(System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
+  Void set_To(System.DateTime)
+  Void set_Top(Int32)
 SenX.Monitor.Api.MonitorSavedRun
   Boolean Equals(SenX.Monitor.Api.MonitorSavedRun)
   Boolean Equals(System.Object)
@@ -1000,10 +1223,27 @@ SenX.Monitor.Api.MonitorSavedRun
   Void set_Seconds(Double)
   Void set_SimSpeed(Double)
   Void set_Time(System.DateTime)
+SenX.Monitor.Api.MonitorSavedRunRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorSavedRunRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorSavedRunRequest, SenX.Monitor.Api.MonitorSavedRunRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorSavedRunRequest, SenX.Monitor.Api.MonitorSavedRunRequest)
+  Int32 GetHashCode()
+  SenX.Monitor.Api.MonitorSavedRunRequest <Clone>$()
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] Lists
+  System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] get_Lists()
+  System.String Id
+  System.String ToString()
+  System.String get_Id()
+  Void .ctor(System.String, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
+  Void Deconstruct(System.String ByRef, System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList] ByRef)
+  Void set_Id(System.String)
+  Void set_Lists(System.Collections.Generic.IReadOnlyCollection`1[SenX.Monitor.Api.MonitorList])
 SenX.Monitor.Api.MonitorServerApi
   SenX.Monitor.Api.IMonitorServerApi Current
   SenX.Monitor.Api.IMonitorServerApi get_Current()
   Void Register(SenX.Monitor.Api.IMonitorServerApi)
+  Void Unregister(SenX.Monitor.Api.IMonitorServerApi)
 SenX.Monitor.Api.MonitorServerInfo
   Boolean Connected
   Boolean Equals(SenX.Monitor.Api.MonitorServerInfo)
@@ -1093,6 +1333,48 @@ SenX.Monitor.Api.MonitorThread
 SenX.Monitor.Api.MonitorThreads
   Int32 MinorPercent
   SenX.Monitor.Api.MonitorThread Of(Double, Double)
+SenX.Monitor.Api.MonitorTopRequest
+  Boolean Equals(SenX.Monitor.Api.MonitorTopRequest)
+  Boolean Equals(System.Object)
+  Boolean op_Equality(SenX.Monitor.Api.MonitorTopRequest, SenX.Monitor.Api.MonitorTopRequest)
+  Boolean op_Inequality(SenX.Monitor.Api.MonitorTopRequest, SenX.Monitor.Api.MonitorTopRequest)
+  Int32 Count
+  Int32 GetHashCode()
+  Int32 get_Count()
+  SenX.Monitor.Api.MonitorList List
+  SenX.Monitor.Api.MonitorList get_List()
+  SenX.Monitor.Api.MonitorTopRequest <Clone>$()
+  System.String ToString()
+  Void .ctor(SenX.Monitor.Api.MonitorList, Int32)
+  Void Deconstruct(SenX.Monitor.Api.MonitorList ByRef, Int32 ByRef)
+  Void set_Count(Int32)
+  Void set_List(SenX.Monitor.Api.MonitorList)
+SenX.Monitor.Api.MonitorTopics
+  Int32 Version
+  System.String Audit
+  System.String ChartImage
+  System.String Compare
+  System.String CostHistory
+  System.String Costs
+  System.String CurrentRun
+  System.String Events
+  System.String Factions
+  System.String FindMethods
+  System.String History
+  System.String Incidents
+  System.String Latest
+  System.String LookInside
+  System.String Measure
+  System.String Patches
+  System.String Players
+  System.String PluginId
+  System.String Request
+  System.String RunsFinished
+  System.String Samples
+  System.String SavedRun
+  System.String SavedRuns
+  System.String Status
+  System.String Top
 SenX.Monitor.Api.MonitorWorldPoint
   Boolean Equals(SenX.Monitor.Api.MonitorWorldPoint)
   Boolean Equals(System.Object)

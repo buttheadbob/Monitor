@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
@@ -21,7 +21,68 @@ public sealed class HistoryStoreTests : IDisposable
             Directory.Delete(_directory, recursive: true);
     }
 
-    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NoLog.Instance);
+
+    [Fact]
+    public void A_write_failure_is_logged_once_in_ten_minutes_naming_the_server_and_folder()
+    {
+        // A file where the server's folder should be makes every write fail, as a full or locked disk would.
+        Directory.CreateDirectory(_directory);
+        string folder = Path.Combine(_directory, StateFiles.FolderFor(Server));
+        StateFiles.Write(folder, "in the way");
+
+        var lines = new ErrorLines();
+        var store = new HistoryStore(_directory, new MonitorSettings(_directory), MonitorLogging.Wrap(lines));
+
+        store.NoteServer(new MonitorServer("node", "Main Server", Server));
+        store.NoteServer(new MonitorServer("node", "Main Server, renamed", Server));
+
+        string line = Assert.Single(lines.Lines);
+        Assert.Contains("Monitor could not write history for", line, StringComparison.Ordinal);
+        Assert.Contains(folder, line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_old_folder_that_cant_be_deleted_is_logged_as_a_delete_naming_the_folder()
+    {
+        // Only Windows refuses to delete a file another handle holds.
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string orphan = Path.Combine(_directory, "orphan");
+        string held = Path.Combine(orphan, "held.bin");
+        Directory.CreateDirectory(orphan);
+        StateFiles.Write(Path.Combine(orphan, "position.json"), "{}");
+        StateFiles.Write(held, "x");
+        File.SetLastWriteTimeUtc(Path.Combine(orphan, "position.json"), DateTime.UtcNow.AddDays(-30d));
+        File.SetLastWriteTimeUtc(held, DateTime.UtcNow.AddDays(-30d));
+
+        var lines = new ErrorLines();
+        var store = new HistoryStore(_directory, new MonitorSettings(_directory), MonitorLogging.Wrap(lines));
+
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+            store.PruneQuietServers();
+
+        string line = Assert.Single(lines.Lines);
+        Assert.StartsWith("Monitor could not delete an old folder of history, " + orphan + ".", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("write", line, StringComparison.Ordinal);
+    }
+
+    private sealed class ErrorLines : Microsoft.Extensions.Logging.ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= Microsoft.Extensions.Logging.LogLevel.Error)
+                Lines.Add(formatter(state, exception));
+        }
+    }
 
     private static HistoryBatch Batch(int firstSecond, int seconds, uint scopeUnits = 10000U)
     {
@@ -47,7 +108,7 @@ public sealed class HistoryStoreTests : IDisposable
         return batch;
     }
 
-    private static string Name(HistoryDimension kind, long key) => kind == HistoryDimension.Factions ? "F" + key : "Grid " + key;
+    private static string Name(HistoryDimension kind, long key) => kind == HistoryDimension.Factions ? "F" + key.ToString(CultureInfo.InvariantCulture) : "Grid " + key.ToString(CultureInfo.InvariantCulture);
 
     // Rows of background totals, each second one total. A head past the rows says more are coming.
     private static HistoryBatch Totals(long groupHead = 0L, params (int Second, HistoryDimension List, long Key)[] rows)
@@ -229,7 +290,7 @@ public sealed class HistoryStoreTests : IDisposable
         store.Add(Server, Batch(0, 3), Name);
 
         Assert.Equal(s_started.AddSeconds(2), store.Latest(Server)!.Time);
-        Assert.Equal(s_started.Ticks, store.StartedUtcTicks(Server));
+        Assert.Equal(s_started.Ticks, store.StartedUtc(Server).Ticks);
     }
 
     [Fact]
@@ -558,7 +619,7 @@ public sealed class HistoryStoreTests : IDisposable
         Assert.Empty(store.Points("two", s_started, s_started.AddMinutes(1), 100));
     }
 
-    [Fact]
+    [NeedsLocaleDataFact("culture:en-US", "culture:th-TH")]
     public void A_change_of_culture_keeps_history_and_names_files_the_same()
     {
         System.Globalization.CultureInfo before = System.Globalization.CultureInfo.CurrentCulture;
@@ -615,7 +676,7 @@ public sealed class HistoryStoreTests : IDisposable
     public void History_past_retention_is_deleted()
     {
         var settings = new MonitorSettings(_directory) { RetentionDays = 1 };
-        var store = new HistoryStore(_directory, settings, NullLogger<HistoryStore>.Instance);
+        var store = new HistoryStore(_directory, settings, NoLog.Instance);
 
         // A start this long ago makes its minute file out of date at once.
         HistoryBatch batch = Batch(0, 125);

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -16,7 +17,7 @@ namespace SenX.Monitor.Magnetar.Hooks;
 /// and the numeric ids it stores are all the worker keeps. Game state can be odd here, such as a
 /// block mid-close, so a fault stops detail recording rather than reaching the game.
 /// </summary>
-internal static unsafe class SlotMeta
+internal static class SlotMeta
 {
     private static int s_faults;
 
@@ -27,8 +28,11 @@ internal static unsafe class SlotMeta
     /// <summary>The first thing that went wrong, once, for the log. This runs on workers, so it can't log for itself.</summary>
     public static Exception? TakeFault() => Interlocked.Exchange(ref s_fault, null);
 
+    // The first fault since the last TakeFault is the one reported; later ones only add to the count.
+    private static void KeepFirst(Exception exception) => LazyInitializer.EnsureInitialized(ref s_fault, () => exception);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Fill(EntitySlot* slot, MyEntity entity)
+    public static void Fill(ref EntitySlot slot, MyEntity entity)
     {
         try
         {
@@ -39,24 +43,24 @@ internal static unsafe class SlotMeta
                 MyCubeGrid? parent = block.CubeGrid;
                 long owner = block.OwnerId;
 
-                slot->GridId = parent?.EntityId ?? 0L;
-                slot->OwnerId = owner != 0L || parent == null ? owner : FirstOwner(parent);
-                slot->DefinitionKey = EntityKeys.Pack(block.BlockDefinition?.Id.SubtypeId.GetHashCode() ?? 0, type);
+                slot.GridId = parent?.EntityId ?? 0L;
+                slot.OwnerId = owner != 0L || parent == null ? owner : FirstOwner(parent);
+                slot.DefinitionKey = EntityKeys.Pack(block.BlockDefinition?.Id.SubtypeId.GetHashCode() ?? 0, type);
                 return;
             }
 
             if (entity is MyCubeGrid grid)
             {
-                slot->GridId = grid.EntityId;
-                slot->OwnerId = FirstOwner(grid);
+                slot.GridId = grid.EntityId;
+                slot.OwnerId = FirstOwner(grid);
             }
 
-            slot->DefinitionKey = EntityKeys.Pack(0, type);
+            slot.DefinitionKey = EntityKeys.Pack(0, type);
         }
         catch (Exception exception)
         {
             s_faults++;
-            Interlocked.CompareExchange(ref s_fault, exception, null);
+            KeepFirst(exception);
             DetailController.SetMode(DetailMode.Off);
         }
     }
@@ -85,9 +89,10 @@ internal static unsafe class SlotMeta
                 grid = parent;
             }
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IndexOutOfRangeException or NullReferenceException)
         {
-            // The game can change these on another thread. A missed owner is harmless, so it never turns detail off.
+            // The game can change these on another thread, which is what these mean here. A missed owner is harmless,
+            // so it never turns detail off. Anything else reaches Fill, which turns detail off and keeps it for the log.
         }
 
         return 0L;

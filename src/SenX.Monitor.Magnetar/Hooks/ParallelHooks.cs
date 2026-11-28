@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 using Sandbox.Game.Entities;
 using SenX.Monitor.Core;
@@ -38,12 +39,12 @@ public readonly struct ParallelAfterCall : IParallelCall
 /// Parallel entity updates, which run on worker threads. Grids run their parallel queues here, and
 /// the old Profiler never saw the Before side of this. Not every receiver is an entity.
 /// </summary>
-public static unsafe class ParallelHooks
+public static class ParallelHooks
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Run<T>(IMyParallelUpdateable entity) where T : struct, IParallelCall
     {
-        byte gate = Gates.Ptr[default(T).Site];
+        byte gate = Gates.Table![default(T).Site];
         if (gate == Gates.Closed)
         {
             default(T).Invoke(entity);
@@ -65,18 +66,20 @@ public static unsafe class ParallelHooks
             return;
         }
 
+        long allocated = Allocations.Before();
         long started = Clock.Now();
         default(T).Invoke(entity);
         long elapsed = Clock.Now() - started;
+        long bytes = Allocations.Since(allocated);
 
         if (known == null)
         {
-            KeyedRecord.AddType(default(T).Site, entity.GetType(), elapsed, shift);
+            KeyedRecord.AddType(default(T).Site, entity.GetType(), elapsed, shift, bytes);
             return;
         }
 
-        EntitySlot* created = Recorder.AddEntity(default(T).Site, default(T).Phase, id, elapsed, shift);
-        if (created != null)
-            SlotMeta.Fill(created, known);
+        ref EntitySlot slot = ref Recorder.AddEntity(default(T).Site, default(T).Phase, id, elapsed, shift, out bool created, bytes);
+        if (created)
+            SlotMeta.Fill(ref slot, known);
     }
 }

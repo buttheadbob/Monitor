@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Monitor's offline checks against a game build: applying every patch, a takeover being seen, the chat commands and
+    cluster timing on real Havok. PatchCheck runs them with "PatchCheck host", and loads the game's DLLs itself, so
+    nothing here loads code from a folder. See docs/wiki/Install.md and PatchCheck's README.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+    <!-- Core uses Span, which .NET Framework gets from System.Memory. The same version the game ships. -->
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+  </ItemGroup>
+
+  <!-- The command check talks to the SDK directly. Game DLLs come from the folder PatchCheck is given, so none are copied. -->
+  <ItemGroup>
+    <Reference Include="PluginSdk" HintPath="$(MagnetarBin)/PluginSdk.dll" />
+    <Reference Include="VRage.Game" HintPath="$(DS64)\VRage.Game.dll" Private="False" />
+    <Reference Include="Sandbox.Game" HintPath="$(DS64)\Sandbox.Game.dll" Private="False" />
+    <Reference Include="HavokWrapper" HintPath="$(DS64)\HavokWrapper.dll" Private="False" />
+    <Reference Include="VRage.Math" HintPath="$(DS64)\VRage.Math.dll" Private="False" />
+    <Reference Include="VRage.Library" HintPath="$(DS64)\VRage.Library.dll" Private="False" />
+    <Reference Include="VRage" HintPath="$(DS64)\VRage.dll" Private="False" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(DS64)\Newtonsoft.Json.dll" Private="False" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SenX.Monitor.Magnetar\SenX.Monitor.Magnetar.csproj" />
+    <ProjectReference Include="..\..\src\SenX.Monitor.Core\SenX.Monitor.Core.csproj" />
+    <ProjectReference Include="..\..\src\SenX.Monitor.Contracts\SenX.Monitor.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,3 +1,4 @@
+#nullable enable
 namespace SenX.Monitor.Contracts;
 
 /// <summary>Names shared by the Magnetar companion and the Quasar UI.</summary>
@@ -169,6 +170,9 @@ public sealed class RunRow
 
     public double CallsPerFrame { get; set; }
 
+    /// <summary>KB allocated per frame, when the Advanced "Who allocates" setting was on for the run. Null when it wasn't.</summary>
+    public double? AllocKbPerFrame { get; set; }
+
     /// <summary>For rows that count traffic.</summary>
     public double BytesPerSecond { get; set; }
 
@@ -219,6 +223,9 @@ public sealed class RunResultResponse
     /// <summary>Worker thread time in the game's parallel updates, summed across workers.</summary>
     public double ParallelWorkerMsPerFrame { get; set; }
 
+    /// <summary>Game thread time in frames' busy part when it wasn't running. Null when the Advanced "Not running" setting was off.</summary>
+    public double? NotRunningMsPerFrame { get; set; }
+
     /// <summary>The share of measured time that fitted in the tables. Below 1 means some rows read low.</summary>
     public double Coverage { get; set; }
 
@@ -240,7 +247,7 @@ public sealed class RunResultResponse
     public long EndedUtcTicks { get; set; }
 
     /// <summary>What the average frame went on, in ms, by the names in <see cref="FrameSplit.Names"/>.</summary>
-    public System.Collections.Generic.Dictionary<string, double> Parts { get; set; } = new System.Collections.Generic.Dictionary<string, double>();
+    public System.Collections.Generic.Dictionary<string, double> Parts { get; set; } = new System.Collections.Generic.Dictionary<string, double>(System.StringComparer.Ordinal);
 
     public System.Collections.Generic.List<RunRow> Rows { get; set; } = new System.Collections.Generic.List<RunRow>();
 
@@ -514,8 +521,14 @@ public sealed class TriggerSettings
     /// <summary>How long a triggered run lasts. Timing every call adds cost during lag, so it's short. Zero means no runs.</summary>
     public int RunSeconds { get; set; } = 5;
 
-    /// <summary>The least time between two trips.</summary>
-    public int CooldownSeconds { get; set; } = 900;
+    /// <summary>After lag trips, sim speed has to be over this before it can trip again. It stays over <see cref="SimBelow"/>.</summary>
+    public double RecoverAbove { get; set; } = 0.95d;
+
+    /// <summary>
+    /// The least time between two lag trips, whether or not a run follows. A spike, or a trip with <see cref="RunSeconds"/> 0,
+    /// starts it too, so it holds back alerts and incidents as well as runs.
+    /// </summary>
+    public int CooldownSeconds { get; set; } = 300;
 
     /// <summary>How long after a character spawns a spike counts as a join hitch: recorded, with no alert or run. Zero is off.</summary>
     public int JoinGraceSeconds { get; set; } = 15;
@@ -539,6 +552,18 @@ public sealed class TriggerSettings
 
     /// <summary>Tests are refused under this sim speed, so players can't add to lag.</summary>
     public double PlayerTestLowestSim { get; set; } = 0.8d;
+
+    /// <summary>Advanced: measures when the game thread wasn't running, against its own CPU time. Off by default.</summary>
+    public bool NotRunning { get; set; }
+
+    /// <summary>Advanced: measures the bytes each timed call allocates, so garbage is traced to its code. Off by default.</summary>
+    public bool Allocations { get; set; }
+
+    /// <summary>Writes Monitor's info and warning lines to the logs. Off by default, when only errors are written.</summary>
+    public bool DebugLogs { get; set; }
+
+    /// <summary>A separate copy. Every value here is a number or a switch, so a shallow copy is a full one.</summary>
+    public TriggerSettings Copy() => (TriggerSettings)MemberwiseClone();
 }
 
 public sealed class TriggerSetResponse
@@ -600,6 +625,8 @@ public sealed class HistoryPullRequest
     public long FromGroups { get; set; }
 
     public long FromMarkers { get; set; }
+
+    public long FromBlockTypes { get; set; }
 }
 
 /// <summary>Asks for <see cref="RuntimeInfoResponse"/>. It takes no options.</summary>
@@ -625,6 +652,18 @@ public sealed class RuntimeInfoResponse
     public bool ServerGc { get; set; }
 
     public string GcLatencyMode { get; set; } = string.Empty;
+
+    /// <summary>
+    /// True when this server's .NET version can't count the bytes each thread allocates, so the Advanced "Who allocates"
+    /// setting can't measure anything there. Older workers don't send it, which reads as false.
+    /// </summary>
+    public bool AllocationsUnavailable { get; set; }
+
+    /// <summary>
+    /// True when nothing on this server can read the game thread's CPU time, so the Advanced "Not running" setting can't
+    /// measure anything there. Older workers don't send it, which reads as false.
+    /// </summary>
+    public bool NotRunningUnavailable { get; set; }
 
     /// <summary>The plugins this server started with. Null until they've been read, which isn't an empty list.</summary>
     public System.Collections.Generic.List<RuntimeItem>? Plugins { get; set; }

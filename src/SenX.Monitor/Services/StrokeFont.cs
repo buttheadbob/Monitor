@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 
 namespace SenX.Monitor.Services;
@@ -130,7 +131,7 @@ internal static class StrokeFont
     public static void Draw(ImageCanvas canvas, string text, double x, double y, double size, int color, double thickness = 1.05d)
     {
         double scale = size / GridHeight;
-        var strokes = new List<IReadOnlyList<(double X, double Y)>>();
+        ImageCanvas.Area area = canvas.StartShape();
         double at = 0d;
 
         foreach (char letter in text)
@@ -139,38 +140,59 @@ internal static class StrokeFont
 
             foreach ((double X, double Y)[] stroke in glyph.Strokes)
             {
-                var placed = new (double X, double Y)[stroke.Length];
-
-                for (int point = 0; point < stroke.Length; point++)
-                    placed[point] = (x + ((at + stroke[point].X) * scale), y + ((stroke[point].Y - GridHeight) * scale));
-
-                strokes.Add(placed);
+                for (int point = 1; point < stroke.Length; point++)
+                {
+                    (double X, double Y) from = (x + ((at + stroke[point - 1].X) * scale), y + ((stroke[point - 1].Y - GridHeight) * scale));
+                    (double X, double Y) to = (x + ((at + stroke[point].X) * scale), y + ((stroke[point].Y - GridHeight) * scale));
+                    canvas.Mark(from, to, thickness, ref area);
+                }
             }
 
             at += glyph.Width + LetterGap;
         }
 
-        canvas.StrokeAll(strokes, thickness, color);
+        canvas.Composite(ref area, color, 1d);
     }
 
     /// <summary>Cuts text down to fit, ending it with dots.</summary>
     public static string Fit(string text, double size, double width)
     {
-        if (Measure(text, size) <= width)
+        // A name is typed by a player and has no length of its own to keep, and nothing past this is worth measuring.
+        bool cut = text.Length > MostMeasured;
+
+        if (cut)
+            text = text.Substring(0, MostMeasured);
+
+        if (!cut && Measure(text, size) <= width)
             return text;
 
         const string Ending = "..";
 
-        for (int length = text.Length - 1; length > 0; length--)
+        // Wider text is never narrower, so the longest cut that fits is found by halving, not by trying every length.
+        string best = string.Empty;
+        int low = 1;
+        int high = cut ? text.Length : text.Length - 1;
+
+        while (low <= high)
         {
-            string shorter = text.Substring(0, length) + Ending;
+            int middle = low + ((high - low) / 2);
+            string shorter = text.Remove(middle) + Ending;
 
             if (Measure(shorter, size) <= width)
-                return shorter;
+            {
+                best = shorter;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
         }
 
-        return string.Empty;
+        return best;
     }
+
+    private const int MostMeasured = 256;
 
     private static Glyph GlyphOf(char letter) => s_glyphs.TryGetValue(letter, out Glyph? glyph) ? glyph : s_glyphs['?'];
 

@@ -1,10 +1,12 @@
+using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class LagWatchTests
+public class LagWatchTests
 {
     private readonly List<(LagReason Reason, double Value)> _trips = new();
     private long _now;
@@ -33,7 +35,7 @@ public unsafe class LagWatchTests
             FrameMax = worstMs * 10000U,
         };
 
-        LagWatch.OnSecond(&row, _now);
+        LagWatch.OnSecond(ref row, _now);
         _now += Clock.Frequency;
     }
 
@@ -72,15 +74,122 @@ public unsafe class LagWatchTests
     }
 
     [Fact]
-    public void Lag_that_carries_on_waits_for_the_cooldown()
+    public void Lag_that_carries_on_doesnt_trip_again_without_recovering()
     {
-        LagWatch.Limits = new LagLimits { CooldownSeconds = 20 };
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
 
-        SlowSeconds(19);
+        SlowSeconds(5);
         Assert.Single(_trips);
+        Assert.True(LagWatch.AwaitingRecovery);
+
+        // Long past the cooldown, and still lagging the whole time.
+        SlowSeconds(600);
+        Assert.Single(_trips);
+    }
+
+    [Fact]
+    public void Sim_speed_between_the_limits_isnt_recovery()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+
+        SlowSeconds(5);
+
+        // 0.93: over the trip limit of 0.9, but not over the recovery limit of 0.95.
+        for (int i = 0; i < 100; i++)
+            Second(frames: 56U);
 
         SlowSeconds(10);
+
+        Assert.Single(_trips);
+        Assert.True(LagWatch.AwaitingRecovery);
+    }
+
+    [Fact]
+    public void Recovering_rearms_it()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+
+        SlowSeconds(5);
+        Second();
+        Assert.False(LagWatch.AwaitingRecovery);
+
+        // The cooldown is only the least gap between runs.
+        _now += Clock.Frequency * 60L;
+        SlowSeconds(5);
+
         Assert.Equal(2, _trips.Count);
+    }
+
+    [Fact]
+    public void Lag_after_recovery_trips_again_inside_the_old_cooldown()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 300 };
+
+        SlowSeconds(5);
+
+        // Recovered during the cooldown, which counts.
+        Second();
+        Second();
+
+        // 400 s after the first trip: inside the old 900 s cooldown, past the new 300 s one.
+        _now += Clock.Frequency * 393L;
+        SlowSeconds(5);
+
+        Assert.Equal(2, _trips.Count);
+    }
+
+    [Fact]
+    public void Recovery_doesnt_skip_the_cooldown()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 300 };
+
+        SlowSeconds(5);
+        Second();
+        SlowSeconds(20);
+
+        Assert.Single(_trips);
+    }
+
+    [Fact]
+    public void The_hold_time_counts_again_after_recovery()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+
+        SlowSeconds(5);
+        SlowSeconds(70);
+        Second();
+
+        // Slow seconds before the recovery don't count toward the next trip.
+        SlowSeconds(4);
+        Assert.Single(_trips);
+
+        SlowSeconds(1);
+        Assert.Equal(2, _trips.Count);
+    }
+
+    [Fact]
+    public void A_spike_needs_no_recovery()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+
+        Second(worstMs: 1500U);
+        Assert.False(LagWatch.AwaitingRecovery);
+
+        _now += Clock.Frequency * 61L;
+        Second(worstMs: 1500U);
+
+        Assert.Equal(2, _trips.Count);
+    }
+
+    [Fact]
+    public void A_spike_keeps_its_cooldown()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+
+        Second(worstMs: 1500U);
+        Second(worstMs: 1500U);
+
+        Assert.Single(_trips);
     }
 
     [Fact]
@@ -258,9 +367,9 @@ public unsafe class LagWatchTests
                 FrameP95 = 10U * 10000U,
                 FrameMax = 16U * 10000U,
             };
-            FillOtherThreads(&row);
+            FillOtherThreads(ref row);
 
-            LagWatch.OnSecond(&row, _now);
+            LagWatch.OnSecond(ref row, _now);
             _now += Clock.Frequency;
         }
 
@@ -268,26 +377,26 @@ public unsafe class LagWatchTests
     }
 
     // Every other field set high: network, RPCs, worker-thread scope time, GC and the other percentiles.
-    private static void FillOtherThreads(RollupRecord* row)
+    private static void FillOtherThreads(ref RollupRecord row)
     {
-        var bytes = (byte*)row;
         var frames = new RollupRecord
         {
-            Frames = row->Frames,
-            SimulatedFrames = row->SimulatedFrames,
-            WindowUnits = row->WindowUnits,
-            FrameP95 = row->FrameP95,
-            FrameMax = row->FrameMax,
+            Frames = row.Frames,
+            SimulatedFrames = row.SimulatedFrames,
+            WindowUnits = row.WindowUnits,
+            FrameP95 = row.FrameP95,
+            FrameMax = row.FrameMax,
         };
 
-        for (int i = 0; i < sizeof(RollupRecord); i++)
-            bytes[i] = 0x7F;
+        Span<RollupRecord> filled = stackalloc RollupRecord[1];
+        MemoryMarshal.AsBytes(filled).Fill(0x7F);
+        row = filled[0];
 
-        row->Frames = frames.Frames;
-        row->SimulatedFrames = frames.SimulatedFrames;
-        row->WindowUnits = frames.WindowUnits;
-        row->FrameP95 = frames.FrameP95;
-        row->FrameMax = frames.FrameMax;
+        row.Frames = frames.Frames;
+        row.SimulatedFrames = frames.SimulatedFrames;
+        row.WindowUnits = frames.WindowUnits;
+        row.FrameP95 = frames.FrameP95;
+        row.FrameMax = frames.FrameMax;
     }
 
     [Fact]
@@ -315,7 +424,7 @@ public unsafe class LagWatchTests
     [Fact]
     public void Nothing_trips_before_detail_has_started()
     {
-        DetailController.Configure(new int[0]);
+        DetailController.Configure(Array.Empty<int>());
 
         SlowSeconds(10);
 
@@ -330,6 +439,26 @@ public unsafe class LagWatchTests
         SlowSeconds(10);
 
         Assert.Empty(_trips);
+    }
+
+    [Fact]
+    public void Recovery_during_a_run_counts()
+    {
+        LagWatch.Limits = new LagLimits { CooldownSeconds = 60 };
+        SlowSeconds(5);
+        Assert.Single(_trips);
+
+        // The trip's run is measuring, and sim speed recovers while it does.
+        Assert.Equal(CaptureStart.Started, Capture.TryStart(60, null, _ => { }));
+        Second();
+        Assert.False(LagWatch.AwaitingRecovery);
+
+        // Lag that comes back after the run and the cooldown is a new alert, not the first one going on.
+        Capture.ResetForTests();
+        _now += Clock.Frequency * 60L;
+        SlowSeconds(5);
+
+        Assert.Equal(2, _trips.Count);
     }
 
     [Fact]
@@ -349,7 +478,10 @@ public unsafe class LagWatchTests
     {
         LagWatch.Tripped = null;
 
-        SlowSeconds(10);
+        Exception? thrown = Record.Exception(() => SlowSeconds(10));
+
+        Assert.Null(thrown);
+        Assert.False(LagWatch.AwaitingRecovery);
     }
 
     [Fact]

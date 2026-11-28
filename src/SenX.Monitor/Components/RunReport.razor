@@ -1,22 +1,25 @@
 @using System.Globalization
-@using Microsoft.JSInterop
 @using SenX.Monitor.Contracts
-@inject IJSRuntime JS
+@inject ReaderClock Zone
 
 <div class="monitor-row">
-    <span class="monitor-hint">@(Result.RequestedBy.Length > 0 ? "Started by " + Result.RequestedBy + "." : null)</span>
-    <button type="button" @onclick="() => CopyAsync(ReportText.ForRun(Result))">Copy as text</button>
+    <h2>@Heading</h2>
+    <CopyButton Text="@(() => ReportText.Fenced(ReportText.ForRun(Result, Server)))" />
 </div>
 
 <div class="monitor-tiles">
-    <div class="monitor-stat"><span>Measured</span><b>@Num(Result.Seconds, "0.0") s</b></div>
+    <div class="monitor-stat"><span>Measured</span><b>@Num(Result.Seconds, "0.0") s</b><small>@Result.Frames.ToString("N0", CultureInfo.InvariantCulture) frames</small></div>
     <div class="monitor-stat"><span>Sim speed</span><b>@Num(Result.SimSpeed, "0.00")</b></div>
     <div class="monitor-stat"><span>Frame average</span><b>@Num(Result.AverageFrameMs, "0.0") ms</b></div>
     <div class="monitor-stat"><span>Frame worst</span><b>@Num(Result.WorstFrameMs, "0.0") ms</b></div>
-    <div class="monitor-stat"><span>Timing added</span><b>@Num(Result.TimingMsPerFrame, "0.00") ms/f</b></div>
-    <div class="monitor-stat" title="@ThreadTags.MainWaitTip"><span>Main waiting</span><b>@Num(Result.MainWaitMsPerFrame, "0.00") ms/f</b></div>
-    <div class="monitor-stat" title="@ThreadTags.ParallelWorkTip"><span>Parallel work</span><b>@Num(Result.ParallelWorkerMsPerFrame, "0.00") ms/f</b></div>
-    <div class="monitor-stat"><span>Coverage</span><b>@Num(Result.Coverage * 100d, "0.0")%</b></div>
+    <div class="monitor-stat"><span>Timing added</span><b>@Num(Result.TimingMsPerFrame, "0.00") ms/f</b><small>What measuring cost</small></div>
+    <div class="monitor-stat" title="@ThreadTags.MainWaitTip"><span>Main waiting</span><b>@Num(Result.MainWaitMsPerFrame, "0.00") ms/f</b><small>Game thread waiting for workers</small></div>
+    <div class="monitor-stat" title="@ThreadTags.ParallelWorkTip"><span>Parallel work</span><b>@Num(Result.ParallelWorkerMsPerFrame, "0.00") ms/f</b><small>Worker time, not frame time</small></div>
+    @if (Result.NotRunningMsPerFrame is { } notRunning)
+    {
+        <div class="monitor-stat"><span>Not running <HelpLink Href="@HelpLinks.NotRunning" Subject="Not running" /></span><b>@Num(notRunning, "0.00") ms/f</b></div>
+    }
+    <div class="monitor-stat"><span>Coverage</span><b>@Num(Result.Coverage * 100d, "0.0")%</b><small>Time that fits in the lists</small></div>
 </div>
 
 @if (Result.EndedEarly)
@@ -31,34 +34,33 @@
 
 @if (Result.ClusterProblem != null)
 {
-    <p class="monitor-notice">Clusters weren't timed, because @Result.ClusterProblem.</p>
+    <p class="monitor-notice">Physics clusters weren't timed, because @Result.ClusterProblem.</p>
 }
 
 <PanelGrid Page="runs" Items="@Panels()" />
 
 @code {
-    /// <summary>Every list a run can hold, in the order they're shown.</summary>
-    public static readonly (string Title, string List)[] Lists =
-    [
-        ("Physics clusters", RunLists.Clusters),
-        ("Grids", RunLists.Grids),
-        ("Block types", RunLists.BlockTypes),
-        ("Block definitions", RunLists.Definitions),
-        ("Players", RunLists.Players),
-        ("Factions", RunLists.Factions),
-        ("Scripts", RunLists.Scripts),
-        ("Session components", RunLists.Session),
-        ("Game logic", RunLists.Logic),
-        ("Callbacks", RunLists.Callbacks),
-        ("RPCs received", RunLists.Rpcs),
-        ("RPCs sent", RunLists.RpcsSent),
-
-        // Mods sit above entity types, in the same stack.
-        ("Mods and plugins", RunLists.Mods),
-        ("Entity types", RunLists.Entities),
-    ];
+    /// <summary>Every list a run can hold, in the order they're shown. Mods sit above entity types, in the same stack.</summary>
+    public static readonly (string Title, string List)[] Lists = ReportText.Lists;
 
     private const string ModsAndEntities = "mods-entities";
+
+    [Parameter, EditorRequired] public RunResultResponse Result { get; set; } = null!;
+
+    /// <summary>The server's name, for the copied text.</summary>
+    [Parameter] public string? Server { get; set; }
+
+    /// <summary>Such as "Run of 2026-11-15 03:12 · 10 s · started by Sam", in the reader's own time.</summary>
+    private string Heading
+    {
+        get
+        {
+            string when = ReportText.StartedUtc(Result) is { } started ? " of " + Zone.When(started) : string.Empty;
+
+            return "Run" + when + " · " + Num(Result.Seconds, "0") + " s"
+                + (Result.RequestedBy.Length > 0 ? " · started by " + Result.RequestedBy : string.Empty);
+        }
+    }
 
     private List<PanelGrid.PanelItem> Panels()
     {
@@ -91,9 +93,11 @@
             </tbody>
         </table>;
 
-    private RenderFragment CostTable(string list, List<RunRow> rows) =>
+    private RenderFragment CostTable(string list, List<RunRow> rows) => CostTable(list, rows, rows.Any(row => row.AllocKbPerFrame.HasValue));
+
+    private RenderFragment CostTable(string list, List<RunRow> rows, bool allocs) =>
         @<table class="monitor-table">
-            <thead><tr><th>Name</th><th>@(list == RunLists.Clusters ? "ms alone" : "Main ms/f")</th><th>Workers ms/f</th><th>Peak ms</th><th>Thread</th></tr></thead>
+            <thead><tr><th>Name</th><th>@(list == RunLists.Clusters ? "ms alone" : "Main ms/f")</th><th>Work ms/f</th><th>Peak ms</th>@if (allocs){<th>Alloc KB/f <HelpLink Href="@HelpLinks.WhoAllocates" Subject="Who allocates" /></th>}<th class="monitor-text">Thread</th></tr></thead>
             <tbody>
                 @foreach (RunRow row in rows)
                 {
@@ -105,7 +109,7 @@
                                     <summary>@row.Name</summary>
                                     @foreach (string member in members)
                                     {
-                                        <div>@member</div>
+                                        <div title="@member">@member</div>
                                     }
                                 </details>
                             }
@@ -116,31 +120,28 @@
 
                             @if (row.Gps is { } gps)
                             {
-                                <button type="button" class="monitor-entity-action" title="Copies a GPS line to paste into the game." @onclick="() => CopyAsync(gps)">GPS</button>
+                                <CopyButton Text="@(() => gps)" Label="GPS" Title="Copies a GPS line to paste into the game." ButtonClass="monitor-entity-action" />
                             }
                         </td>
                         <td>@Num(row.MainMsPerFrame, "0.00")</td>
                         <td>@Num(row.WorkerMsPerFrame, "0.00")</td>
                         <td>@Num(row.PeakMs, "0.00")</td>
+                        @if (allocs)
+                        {
+                            @if (row.AllocKbPerFrame is { } kb)
+                            {
+                                <td>@Num(kb, "0.0")</td>
+                            }
+                            else
+                            {
+                                <td class="monitor-na">n/a</td>
+                            }
+                        }
                         <ThreadCell Main="row.MainMsPerFrame" Worker="row.WorkerMsPerFrame" Known="@(list != RunLists.Clusters)" />
                     </tr>
                 }
             </tbody>
         </table>;
-
-    [Parameter, EditorRequired] public RunResultResponse Result { get; set; } = null!;
-
-    private async Task CopyAsync(string text)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
-        }
-        catch (JSException)
-        {
-            // Browsers refuse this outside https and localhost. Nothing is lost, the text is still on the page.
-        }
-    }
 
     private static string Num(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 }

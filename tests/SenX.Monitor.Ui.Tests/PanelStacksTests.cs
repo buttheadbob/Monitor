@@ -6,7 +6,7 @@ namespace SenX.Monitor.Ui.Tests;
 public sealed class PanelStacksTests
 {
     private static List<List<string>> Split(params (string Title, int Rows, string? Group)[] items) =>
-        PanelStacks.Split(items, item => item.Rows, item => item.Group).Select(stack => stack.Select(item => item.Title).ToList()).ToList();
+        PanelStacks.Split(items, item => item.Rows, item => item.Group).ConvertAll(stack => stack.ConvertAll(item => item.Title));
 
     [Fact]
     public void Mods_sit_above_entity_types_in_one_stack()
@@ -24,7 +24,7 @@ public sealed class PanelStacksTests
         List<List<string>> stacks = Split(("A", 5, null), ("B", 5, null), ("C", 5, null));
 
         Assert.Equal(PanelStacks.Count, stacks.Count);
-        Assert.Equal(["A", "B", "C"], stacks.SelectMany(stack => stack).Order());
+        Assert.Equal(["A", "B", "C"], stacks.SelectMany(stack => stack).Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     [Fact]

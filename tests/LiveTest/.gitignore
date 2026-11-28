@@ -1,0 +1,5 @@
+# What livetest.py generates
+work/
+shots/
+__pycache__/
+*.pyc

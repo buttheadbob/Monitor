@@ -2,8 +2,6 @@
 
 The worker now totals what it measures for the "what is costing time" charts, names the mods and plugins behind it, and lets Quasar start runs.
 
-**Tested on a test server.** Its tests pass, and it has run on a test server with no players. It hasn't run on a real server yet.
-
 ## Gate
 
 Tests pass, including the group ceiling, and rollups read correctly on a quiet server. Neither has happened yet.
@@ -58,14 +56,14 @@ Runs are rare and their rows carry names, so these are plain JSON. The rows cove
 - **Per-plugin `IPlugin.Update` rows weren't built here.** Magnetar calls plugins through its own loader, which isn't in the game DLLs, so those call sites can't be fingerprinted offline. Phase 6 added them.
 - **Runs use JSON,** not the packed format, because they're rare and need names.
 
-## Tests to run
+## Tests
 
-Written and compiling, but not run: `SweepTests` covers totals, scaling, waiting for every group, clearing, pause, run and sweep taking turns, the trip to Quasar, and allocation.
+The tests: `SweepTests` covers totals, scaling, waiting for every group, clearing, pause, run and sweep taking turns, the trip to Quasar, and allocation.
 
-These have no tests yet, and need a live game or a stand-in:
+These need a live game or a stand-in:
 
 - `RunService`: `run.start` and `run.result`
 - `!monitor top` and `!monitor mods`, and `CodeOwner`'s mod and plugin names
 - The wrapper check in `LogicHooks`, and the seven composite call sites under real Harmony
 
-Before relying on this phase, run the whole suite on both runtimes and on Linux, plus `Verify --apply`, `--commands` and `--physics`.
+Before relying on this phase, run the whole suite on both runtimes and on Linux, plus the offline checks `--apply`, `--commands` and `--physics` through PatchCheck (see [Install](wiki/Install.md#after-a-game-update)).

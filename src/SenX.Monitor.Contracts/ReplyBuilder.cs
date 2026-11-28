@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -43,9 +44,9 @@ public static class ReplyBuilder
         To = EndOf(run, ended),
         Frame = new MonitorFrame(run.SimSpeed, run.AverageFrameMs, run.WorstFrameMs, Math.Max(0d, FrameSplit.BudgetMs - run.AverageFrameMs)),
         PartsMs = run.Parts,
-        Run = new MonitorRunDetails(runId, run.Seconds, run.Frames, run.TimingMsPerFrame, run.Coverage, run.EndedEarly, run.RequestedBy) { LostSites = run.LostSites, MainWaitMs = run.MainWaitMsPerFrame, ParallelWorkerMs = run.ParallelWorkerMsPerFrame },
+        Run = new MonitorRunDetails(runId, run.Seconds, run.Frames, run.TimingMsPerFrame, run.Coverage, run.EndedEarly, run.RequestedBy) { LostSites = run.LostSites, MainWaitMs = run.MainWaitMsPerFrame, ParallelWorkerMs = run.ParallelWorkerMsPerFrame, NotRunningMs = run.NotRunningMsPerFrame },
         Lists = ListsFor(request).Select(list => RunList(run, list)).ToList(),
-        SlowCalls = run.SlowCalls.Select(call => new MonitorSlowCall(call.Ms, call.Where, call.Name, call.MainThread)).ToList(),
+        SlowCalls = run.SlowCalls.ConvertAll(call => new MonitorSlowCall(call.Ms, call.Where, call.Name, call.MainThread)),
     };
 
     // A run saved before it said when it ended falls back on when it was saved.
@@ -65,7 +66,7 @@ public static class ReplyBuilder
             List = list,
             Available = true,
             PerFrame = list != MonitorList.Clusters,
-            Rows = rows.Select(row => ToRow(list, row)).ToList(),
+            Rows = rows.ConvertAll(row => ToRow(list, row)),
         };
     }
 
@@ -77,13 +78,14 @@ public static class ReplyBuilder
             Blocks = row.Blocks,
             Grids = row.Grids,
             SizeKm = row.SizeKm,
+            AllocKb = row.AllocKbPerFrame,
 
             // A cluster's time is one step with every physics thread to itself, so which thread it's on means nothing.
             Thread = list == MonitorList.Clusters ? MonitorThread.Unknown : MonitorThreads.Of(row.MainMsPerFrame, row.WorkerMsPerFrame),
         };
 
         // Only a cluster has these. Any other row keeps the shared empty list, so it still equals the same row from elsewhere.
-        return row.TopGrids == null ? result : result with { Members = row.TopGrids.Select(grid => ToRow(MonitorList.Grids, grid)).ToList() };
+        return row.TopGrids == null ? result : result with { Members = row.TopGrids.ConvertAll(grid => ToRow(MonitorList.Grids, grid)) };
     }
 
     /// <summary>The most rows a reply gives this list. Mods get more, because a server can run a lot of them and each should get its line.</summary>

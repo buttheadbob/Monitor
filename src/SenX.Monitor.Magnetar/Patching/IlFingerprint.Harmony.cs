@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -11,7 +12,7 @@ internal static partial class IlFingerprint
 {
     public static string Compute(MethodBase method) => Compute(PatchProcessor.GetOriginalInstructions(method));
 
-    public static string Compute(IReadOnlyList<CodeInstruction> instructions)
+    public static string Compute(List<CodeInstruction> instructions)
     {
         var labels = new Dictionary<Label, int>();
         for (int i = 0; i < instructions.Count; i++)

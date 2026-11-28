@@ -11,7 +11,7 @@ So 3 ms of worker time can cost nothing, while 3 ms of game thread time always c
 
 ## Main, Worker or Mixed
 
-Every row in every list has a thread label:
+Every row in a list ordered by time has a thread label:
 
 | Label | In chat | Meaning |
 |---|---|---|
@@ -31,13 +31,13 @@ Examples:
 | 0.05 | 0.91 | Mixed | Main is 5.2% of the total |
 | 0.00 | 0.00 | (empty) | Nothing recorded |
 
-Physics clusters have no label. A cluster is timed with all physics threads for itself, so a label means nothing there.
+Physics clusters have no label. A cluster is timed with all physics threads for itself, so a label means nothing there. Lists ordered by memory allocated (`--alloc` and `!monitor top allocs`) and the list of RPCs sent have no label either.
 
 ## Where you see it
 
 ### In chat
 
-The `On` column, on every list:
+The `On` column, on every list ordered by time:
 
 ```text
 > `Main  Work  Peak   On` Name

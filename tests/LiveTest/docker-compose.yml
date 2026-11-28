@@ -1,0 +1,45 @@
+# Quasar with a managed Magnetar server and Monitor built from this repository, for the live test.
+#
+# Use livetest.py rather than this file by hand: it creates the volumes, fills them and waits for the server. The pieces are:
+#   monitor-livetest-ds        the game's dedicated server (a Steam download, once), read for its world templates and run by Quasar
+#   monitor-livetest-data      Quasar's own data: the server, its config profile, the dev folder for Monitor and the generated world
+#   monitor-livetest-magnetar  the Magnetar libraries the Quasar companion is built against, copied from Magnetar's image
+#
+# livetest.py up copies docker/entrypoint.sh into work/entry with Unix line endings first, so a Windows checkout cannot break it.
+# Quasar is published on 127.0.0.1 only. The repository is mounted read-only and copied inside the container before it is built,
+# so nothing is written into your working tree.
+name: monitor-livetest
+
+services:
+  quasar:
+    image: ${QUASAR_IMAGE:-ghcr.io/cometworks/quasar:latest}
+    container_name: monitor-livetest
+    entrypoint: ["bash", "/entry/entrypoint.sh"]
+    cpus: ${MONITOR_LIVE_CPUS:-6}
+    mem_limit: ${MONITOR_LIVE_MEMORY:-12g}
+    ports:
+      - "127.0.0.1:${MONITOR_LIVE_PORT:-18080}:8080"
+    environment:
+      QUASAR_PUBLIC_BASE_URL: http://127.0.0.1:${MONITOR_LIVE_PORT:-18080}
+      QUASAR_UI_PLUGIN_DIRS: /plugins
+      QUASAR_ADMIN_STEAM_ID: "76561190000000000" # a placeholder, never signed in with
+      QUASAR_HOST_ID: monitorlive
+      QUASAR_LOG_MIN_LEVEL: Info
+      QUASAR_PRESERVE_SERVERS_ON_SHUTDOWN: "false"
+    volumes:
+      - data:/data
+      - ds:/data/ManagedRuntime/Tools/SpaceEngineersDedicatedServer
+      - magnetar:/magnetar:ro
+      - ../..:/src:ro
+      - ./work/entry:/entry:ro
+
+volumes:
+  data:
+    name: monitor-livetest-data
+    external: true
+  ds:
+    name: ${MONITOR_LIVE_DS_VOLUME:-monitor-livetest-ds}
+    external: true
+  magnetar:
+    name: monitor-livetest-magnetar
+    external: true

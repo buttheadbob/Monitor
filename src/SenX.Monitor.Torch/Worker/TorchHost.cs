@@ -1,3 +1,5 @@
+#nullable enable
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using NLog;
@@ -12,41 +14,82 @@ using Torch.Managers.PatchManager.MSIL;
 
 namespace SenX.Monitor.Magnetar
 {
-    /// <summary>Plugin logging, into Torch's log. Never called on a hot path.</summary>
+    /// <summary>
+    /// Plugin logging, into Torch's log. Info and warning lines are written only while Debug logs is on, and errors
+    /// always. <see cref="Always"/> and <see cref="AlwaysWarning"/> are for lines an admin must see whatever that setting
+    /// says, at the level they really are, as on Magnetar. Torch's own rules write Info and up. Never called on a hot path.
+    /// </summary>
     internal static class MonitorLog
     {
         private static readonly Logger s_log = LogManager.GetLogger("Monitor");
 
-        public static void Info(string message) => s_log.Info(message);
+        public static void Info(string message)
+        {
+            if (MonitorDebugLogs.On)
+                s_log.Info(CultureInfo.InvariantCulture, message);
+        }
 
-        public static void Warning(string message) => s_log.Warn(message);
+        public static void Warning(string message)
+        {
+            if (MonitorDebugLogs.On)
+                s_log.Warn(CultureInfo.InvariantCulture, message);
+        }
 
-        public static void Error(string message, Exception exception) => s_log.Error(exception, message);
+        /// <summary>A warning with the exception that caused it, in full, so the log has its type and stack.</summary>
+        public static void Warning(string message, Exception exception)
+        {
+            if (MonitorDebugLogs.On)
+                s_log.Warn(exception, CultureInfo.InvariantCulture, message);
+        }
+
+        /// <summary>
+        /// A note written whatever the Debug logs setting says, at Info level, because it isn't a failure: who did what to
+        /// the live server, and other facts an admin must be able to find.
+        /// </summary>
+        public static void Always(string message) => s_log.Info(CultureInfo.InvariantCulture, message);
+
+        /// <summary>A warning written whatever the Debug logs setting says: something an admin must know that isn't a failure of Monitor's.</summary>
+        public static void AlwaysWarning(string message) => s_log.Warn(CultureInfo.InvariantCulture, message);
+
+        public static void Error(string message, Exception exception) => s_log.Error(exception, CultureInfo.InvariantCulture, message);
     }
 }
 
 namespace SenX.Monitor.Magnetar.Hooks
 {
-    /// <summary>Called by Torch around a plugin's Update. Public, because generated code calls these.</summary>
+    /// <summary>
+    /// Called by Torch around a plugin's Update. Public, because generated code calls these. Torch gives the two calls
+    /// shared locals by name: the clock when it started, or zero when this call isn't timed, and the thread's allocated
+    /// bytes then for "Who allocates", or a negative number when they aren't being measured.
+    /// </summary>
     public static class PluginUpdateShims
     {
-        public static void Prefix(object __instance, ref long __local_started)
+        public static void Prefix(object __instance, ref long __local_started, ref long __local_monitorAllocated)
         {
             byte gate = Gates.Read(Site.PluginUpdate);
 
-            __local_started = gate == Gates.Closed || !Sampler.Hit(RuntimeHelpers.GetHashCode(__instance), Site.PluginUpdate, gate) ? 0L : Clock.Now();
+            if (gate == Gates.Closed || !Sampler.Hit(RuntimeHelpers.GetHashCode(__instance), Site.PluginUpdate, gate))
+            {
+                __local_started = 0L;
+                return;
+            }
+
+            // A plugin's Update runs outside every other timed call, so what it allocates is counted here or nowhere.
+            __local_monitorAllocated = Allocations.Before();
+            __local_started = Clock.Now();
         }
 
-        public static void Suffix(object __instance, ref long __local_started)
+        public static void Suffix(object __instance, ref long __local_started, ref long __local_monitorAllocated)
         {
             if (__local_started == 0L)
                 return;
 
             long ticks = Clock.Now() - __local_started;
+            long allocated = Allocations.Since(__local_monitorAllocated);
             byte gate = Gates.Read(Site.PluginUpdate);
 
             if (gate != Gates.Closed)
-                KeyedRecord.AddType(Site.PluginUpdate, __instance.GetType(), ticks, gate);
+                KeyedRecord.AddType(Site.PluginUpdate, __instance.GetType(), ticks, gate, allocated);
         }
     }
 
@@ -81,7 +124,9 @@ namespace SenX.Monitor.Magnetar.Hooks
 
                     if (WhyNot(update, all) is { } problem)
                     {
-                        MonitorLog.Warning("Monitor can't time " + plugin.Name + "'s Update, because " + problem + ".");
+                        // Written whatever Debug logs says, as on Magnetar: part of the game not being measured is something an
+                        // admin must know. It's a warning, because Monitor chose not to, to keep that plugin working as it was.
+                        MonitorLog.AlwaysWarning("Monitor can't time " + plugin.Name + "'s Update, so that plugin isn't measured, because " + problem + ".");
                         continue;
                     }
 
@@ -97,7 +142,8 @@ namespace SenX.Monitor.Magnetar.Hooks
                 }
                 catch (Exception exception)
                 {
-                    MonitorLog.Warning("Monitor can't time " + plugin.Name + "'s Update: " + exception.Message);
+                    // Written whatever Debug logs says, as on Magnetar: part of the game not being measured is something an admin must know.
+                    MonitorLog.Error("Monitor can't time " + plugin.Name + "'s Update, so that plugin isn't measured: " + exception.Message, exception);
 
                     if (update != null)
                         Unhook(context, manager, update);
@@ -118,9 +164,9 @@ namespace SenX.Monitor.Magnetar.Hooks
         }
 
         [PatchPriority(int.MaxValue)]
-        private static IEnumerable<MsilInstruction> KeepLeavesFirst(IEnumerable<MsilInstruction> instructions) => KeepLeaves(instructions);
+        private static List<MsilInstruction> KeepLeavesFirst(IEnumerable<MsilInstruction> instructions) => KeepLeaves(instructions);
 
-        private static IEnumerable<MsilInstruction> KeepLeaves(IEnumerable<MsilInstruction> instructions) => TorchIl.KeepLeaves(instructions.ToList());
+        private static List<MsilInstruction> KeepLeaves(IEnumerable<MsilInstruction> instructions) => TorchIl.KeepLeaves(instructions.ToList());
 
         // Left waiting, these would go in by themselves the next time anything commits.
         private static void Unhook(PatchContext context, PatchManager manager, MethodInfo update)
@@ -135,7 +181,7 @@ namespace SenX.Monitor.Magnetar.Hooks
             }
             catch (Exception exception)
             {
-                MonitorLog.Warning("Monitor could not take a hook back out: " + exception.Message);
+                MonitorLog.Warning("Monitor could not take a hook back out: " + exception.Message, exception);
             }
         }
 

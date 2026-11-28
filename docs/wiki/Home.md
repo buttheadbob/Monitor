@@ -19,9 +19,38 @@ You can use the Magnetar plugin alone. Then all chat commands work, and the serv
 
 ## Status
 
-Pre-release. Both parts have been tested on test servers and on the author's own live servers.
+Pre-release.
 
 A Torch build exists as source code, but it is not supported. Quasar and Magnetar are the supported platforms.
+
+## Find lag
+
+Start with [Find lag](Find-lag). It shows the method, step by step, with real replies. Then pick the page that matches what you see:
+
+| What you see | Page |
+|---|---|
+| A script at the top, or a stutter every few seconds | [Lag from a slow script](Lag-slow-script) |
+| A grid or a player at the top | [Lag from a grid or a player](Lag-slow-grid) |
+| A mod or a plugin at the top | [Lag from a mod or a plugin](Lag-mod-or-plugin) |
+| Physics is the biggest part of the frame | [Lag from physics](Lag-physics) |
+| Players rubberband and sim speed is 1.00 | [Lag from the network](Lag-network) |
+| Short freezes with long frames in between | [Lag from memory and garbage collection](Lag-memory-and-gc) |
+| It lags only sometimes, or at night | [Lag that comes and goes](Lag-comes-and-goes) |
+| You want to see inside one method | [Look inside a method](Lag-look-inside) |
+| You want to see everything over time | [The full charts](Lag-full-charts) |
+| You are a player | [Check your own grids](Lag-your-own-grids) |
+
+## Examples
+
+Worked examples, with replies and pictures, for every feature:
+
+| Page | Shows |
+|---|---|
+| [Find laggy grids and players](Example-grids-and-players) | Every option of the list commands, `top`, the Costs tab and the Entities page. |
+| [Track a mod or a plugin](Example-mods-and-plugins) | Finding a slow mod or plugin, and following it over time. |
+| [Find which method call is slow](Example-method-calls) | Look inside a method, the Inside tab, and patch audits. |
+| [Set it up, and every option](Example-setup-and-options) | Every setting, in Quasar and in chat. |
+| [A tour of the Monitor page](Example-quasar-tour) | Every tab, with something to try on each. |
 
 ## Pages in this wiki
 
@@ -29,6 +58,7 @@ A Torch build exists as source code, but it is not supported. Quasar and Magneta
 |---|---|
 | [Install](Install) | Install Monitor in Quasar and on your Magnetar servers. |
 | [Quick start](Quick-start) | Find out what is slow in five minutes. |
+| [Find lag](Find-lag) | Learn the method for finding any kind of lag, with examples. |
 | [Commands](Commands) | See every chat command, with examples of the replies. |
 | [Reading the pages](Reading-the-pages) | Understand each tab of the Monitor page in Quasar. |
 | [Lag alerts and incidents](Lag-alerts-and-incidents) | Learn how Monitor notices lag, and what it keeps as evidence. |
@@ -36,9 +66,10 @@ A Torch build exists as source code, but it is not supported. Quasar and Magneta
 | [Thread tracking](Thread-tracking) | Learn what Main, Worker and Mixed mean. |
 | [All servers view](All-servers-view) | Watch every server on one page. |
 | [Settings](Settings) | Change what counts as lag, what players can run, and how much history to keep. |
+| [Advanced](Advanced) | Find out why frames are slow when no list shows a cause, and which code makes memory garbage. |
 | [API](API) | Use Monitor's data from your own plugin. |
 | [Troubleshooting](Troubleshooting) | Fix a problem. |
-| [Comparison](Comparison) | Compare Monitor with Quasar's built-in monitoring and the Torch Profiler. |
+| [Comparison](Comparison) | See everything Monitor does on one page, and how it sits beside Quasar's own monitoring. |
 | [FAQ](FAQ) | Find short answers to common questions. |
 | [Glossary](Glossary) | Look up a word. |
 

@@ -1,4 +1,7 @@
+#nullable enable
 using System;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace SenX.Monitor.Core;
 
@@ -27,6 +30,9 @@ public enum CaptureStart
 
     /// <summary>The server is paused, so nothing would be measured.</summary>
     Paused,
+
+    /// <summary>Monitor has shut itself down, so nothing would ever move a run on.</summary>
+    Closed,
 }
 
 /// <summary>Limits a run's grid and owner totals. Read only, once the run has finished measuring.</summary>
@@ -44,22 +50,32 @@ public sealed class CaptureFilter
     /// <summary>Only blocks of these classes, as sorted class keys. Null means every block.</summary>
     public long[]? BlockTypes { get; set; }
 
-    internal unsafe bool Accepts(EntitySlot* slot)
+    /// <summary>Takes another filter's settings, with copies of its lists, so changing that one later changes nothing here.</summary>
+    internal void CopyFrom(CaptureFilter other)
     {
-        if (BlockTypes != null && Array.BinarySearch(BlockTypes, EntityKeys.TypeOf(slot->DefinitionKey)) < 0)
+        GridId = other.GridId;
+        Owners = (long[]?)other.Owners?.Clone();
+        GridsOnly = other.GridsOnly;
+        BlockTypes = (long[]?)other.BlockTypes?.Clone();
+    }
+
+    internal bool Accepts(ref EntitySlot slot)
+    {
+        if (BlockTypes != null && Array.BinarySearch(BlockTypes, EntityKeys.TypeOf(slot.DefinitionKey)) < 0)
             return false;
 
-        if (GridId != 0L && slot->GridId != GridId)
+        if (GridId != 0L && slot.GridId != GridId)
             return false;
 
-        if (GridsOnly && slot->Id != slot->GridId)
+        if (GridsOnly && slot.Id != slot.GridId)
             return false;
 
-        return Owners == null || Array.BinarySearch(Owners, slot->OwnerId) >= 0;
+        return Owners == null || Array.BinarySearch(Owners, slot.OwnerId) >= 0;
     }
 }
 
 /// <summary>A site's totals across all threads, with clock overhead removed.</summary>
+[StructLayout(LayoutKind.Sequential)]
 public struct SiteTotal
 {
     public long MainUnits;
@@ -72,7 +88,7 @@ public struct SiteTotal
 /// Everything one measuring run found. All totals come from the same frames with every call timed.
 /// The object is reused by the next run, so read it before starting another.
 /// </summary>
-public sealed unsafe class CaptureResult
+public sealed class CaptureResult
 {
     private readonly long[] _scopes = new long[Scope.Count];
     private readonly SiteTotal[] _sites = new SiteTotal[Site.Count];
@@ -172,6 +188,24 @@ public sealed unsafe class CaptureResult
 
     public long ScopeUnits(int scope) => _scopes[scope];
 
+    /// <summary>True when the Advanced "Who allocates" setting was on, so the rows' allocated bytes mean something.</summary>
+    public bool AllocationsMeasured { get; private set; }
+
+    /// <summary>
+    /// Simulated frames in which the game thread's not-running time was measured. Zero means it wasn't measured at all:
+    /// the Advanced setting was off, or this server has no way to read it.
+    /// </summary>
+    public long NotRunningFrames { get; private set; }
+
+    private long _notRunningUnits;
+
+    /// <summary>
+    /// Not running per frame, over only the frames that measured it, so a run in which the setting was turned on or off
+    /// part way doesn't read low. Like the other per-frame figures it covers simulated frames. Zero when
+    /// <see cref="NotRunningFrames"/> is zero.
+    /// </summary>
+    public double NotRunningPerFrame => NotRunningFrames == 0L ? 0d : _notRunningUnits / (double)NotRunningFrames;
+
     public SiteTotal SiteTotal(int site) => _sites[site - Site.First];
 
     public double SimSpeed =>
@@ -265,22 +299,30 @@ public sealed unsafe class CaptureResult
         WorstFrameUnits = 0U;
         EndedEarly = false;
         UnattachedCalls = 0L;
+        NotRunningFrames = 0L;
+        _notRunningUnits = 0L;
     }
 
-    internal void AddFrame(FrameRecord* record, bool simulated)
+    internal void AddFrame(ref FrameRecord record, bool simulated)
     {
         Frames++;
 
         for (int scope = 1; scope < Scope.Count; scope++)
-            _scopes[scope] += record->ScopeUnits[scope];
+            _scopes[scope] += record.ScopeUnits[scope];
 
         if (!simulated)
             return;
 
+        if (record.Flags.Has(FrameFlags.NotRunningMeasured))
+        {
+            NotRunningFrames++;
+            _notRunningUnits += record.ScopeUnits[Scope.NotRunning];
+        }
+
         SimulatedFrames++;
-        BusyUnits += record->BusyUnits;
-        if (record->BusyUnits > WorstFrameUnits)
-            WorstFrameUnits = record->BusyUnits;
+        BusyUnits += record.BusyUnits;
+        if (record.BusyUnits > WorstFrameUnits)
+            WorstFrameUnits = record.BusyUnits;
     }
 
     /// <summary>
@@ -288,13 +330,15 @@ public sealed unsafe class CaptureResult
     /// being written. A run passes no scales, because it times everything for its whole length. A
     /// sweep passes them, so sites measured for part of a period read as if measured for all of it.
     /// </summary>
-    internal void Roll(CaptureFilter? filter, double* phaseScale, double* siteScale)
+    internal void Roll(CaptureFilter? filter, double[]? phaseScale, double[]? siteScale)
     {
+        AllocationsMeasured = Allocations.MeasuredWholePeriod;
+        Allocations.StartPeriod();
         int blocks = ThreadBlocks.Count;
 
         for (int b = 0; b < blocks; b++)
         {
-            ThreadBlock* block = ThreadBlocks.At(b);
+            ThreadBlock block = ThreadBlocks.At(b);
             bool main = b == 0;
 
             RollEntities(block, main, filter, phaseScale);
@@ -303,39 +347,51 @@ public sealed unsafe class CaptureResult
         }
     }
 
-    private void RollEntities(ThreadBlock* block, bool main, CaptureFilter? filter, double* phaseScale)
+    private void RollEntities(ThreadBlock block, bool main, CaptureFilter? filter, double[]? phaseScale)
     {
-        OpenTable<EntitySlot> table = block->Entities;
+        OpenTable<EntitySlot> table = block.Entities;
         int capacity = table.Capacity;
+        long[]? allocated = block.EntityAlloc;
 
         for (int i = 0; i < capacity; i++)
         {
-            EntitySlot* slot = table.At(i);
-            if (slot->Id == 0L)
+            ref EntitySlot slot = ref table.At(i);
+            if (slot.Id == 0L)
                 continue;
 
-            if (filter == null || filter.Accepts(slot))
-                RollEntity(slot, main, phaseScale);
+            long bytes = allocated?[i] ?? 0L;
+
+            if (filter == null || filter.Accepts(ref slot))
+                RollEntity(ref slot, main, phaseScale, bytes);
 
             // Writing only used slots leaves the rest of a big table out of the cache.
-            *slot = default;
+            slot = default;
+            if (allocated != null)
+                allocated[i] = 0L;
         }
     }
 
-    private void RollEntity(EntitySlot* slot, bool main, double* phaseScale)
+    private void RollEntity(ref EntitySlot slot, bool main, double[]? phaseScale, long allocatedBytes)
     {
-        // Script runs happen inside their block's own update, so adding them would count them twice.
-        double scriptScale = phaseScale == null ? 1d : phaseScale[Phase.Other];
-        long script = (long)(Clock.ToUnits(slot->PhaseTicks[Phase.Other]) * scriptScale);
-        if (script > 0L)
-            Scripts.Add(slot->Id, main ? script : 0L, main ? 0L : script, 0L, slot->MaxUnits, slot->Id);
+        // Script runs have slots of their own. They happen inside whatever ran them, usually their block's own update,
+        // which has already counted their time and bytes, so they go to the scripts list and nowhere else.
+        if (EntityKeys.IsScript(slot.Id))
+        {
+            double scriptScale = phaseScale == null ? 1d : phaseScale[Phase.Other];
+            long script = (long)(Calibration.WithoutOverhead(Clock.ToUnits(slot.PhaseTicks[Phase.Other]), slot.Samples) * scriptScale);
+            long block = EntityKeys.BlockOf(slot.Id);
+            if (script > 0L)
+                Scripts.Add(block, main ? script : 0L, main ? 0L : script, (long)(slot.Samples * scriptScale), slot.MaxUnits, block, (long)(allocatedBytes * scriptScale));
+
+            return;
+        }
 
         long ticks = 0L;
         double scaledTicks = 0d;
 
         for (int phase = 0; phase < Phase.Other; phase++)
         {
-            long phaseTicks = slot->PhaseTicks[phase];
+            long phaseTicks = slot.PhaseTicks[phase];
             ticks += phaseTicks;
             scaledTicks += phaseScale == null ? phaseTicks : phaseTicks * phaseScale[phase];
         }
@@ -344,54 +400,55 @@ public sealed unsafe class CaptureResult
             return;
 
         double scale = scaledTicks / ticks;
-        long units = (long)(Calibration.WithoutOverhead(Clock.ToUnits(ticks), slot->Samples) * scale);
-        long calls = (long)(slot->Samples * scale);
+        long units = (long)(Calibration.WithoutOverhead(Clock.ToUnits(ticks), slot.Samples) * scale);
+        long calls = (long)(slot.Samples * scale);
         long mainUnits = main ? units : 0L;
         long workerUnits = main ? 0L : units;
-        uint max = slot->MaxUnits;
-        long id = slot->Id;
-        long typeKey = EntityKeys.TypeOf(slot->DefinitionKey);
-        bool onGrid = slot->GridId != 0L;
-        bool isBlock = onGrid && id != slot->GridId;
+        long alloc = (long)(allocatedBytes * scale);
+        uint max = slot.MaxUnits;
+        long id = slot.Id;
+        long typeKey = EntityKeys.TypeOf(slot.DefinitionKey);
+        bool onGrid = slot.GridId != 0L;
+        bool isBlock = onGrid && id != slot.GridId;
 
         if (onGrid)
         {
-            Grids.Add(slot->GridId, mainUnits, workerUnits, calls, max, id);
-            Owners.Add(slot->OwnerId, mainUnits, workerUnits, calls, max, id);
+            Grids.Add(slot.GridId, mainUnits, workerUnits, calls, max, id, alloc);
+            Owners.Add(slot.OwnerId, mainUnits, workerUnits, calls, max, id, alloc);
         }
 
         if (isBlock)
         {
-            BlockTypes.Add(typeKey, mainUnits, workerUnits, calls, max, id);
-            Definitions.Add(slot->DefinitionKey, mainUnits, workerUnits, calls, max, id);
+            BlockTypes.Add(typeKey, mainUnits, workerUnits, calls, max, id, alloc);
+            Definitions.Add(slot.DefinitionKey, mainUnits, workerUnits, calls, max, id, alloc);
         }
 
-        EntityTypes.Add(isBlock ? EntityKeys.Blocks : typeKey, mainUnits, workerUnits, calls, max, id);
+        EntityTypes.Add(isBlock ? EntityKeys.Blocks : typeKey, mainUnits, workerUnits, calls, max, id, alloc);
     }
 
-    private void RollKeys(ThreadBlock* block, bool main, double* siteScale)
+    private void RollKeys(ThreadBlock block, bool main, double[]? siteScale)
     {
-        OpenTable<KeySlot> table = block->Keys;
+        OpenTable<KeySlot> table = block.Keys;
         int capacity = table.Capacity;
 
         for (int i = 0; i < capacity; i++)
         {
-            KeySlot* slot = table.At(i);
-            if (slot->Key == 0L)
+            ref KeySlot slot = ref table.At(i);
+            if (slot.Key == 0L)
                 continue;
 
-            int site = (int)slot->Scope;
+            int site = (int)slot.Scope;
             RollupTable? target = TableFor(site);
 
             if (target != null)
             {
                 double scale = siteScale == null ? 1d : siteScale[site];
-                long units = (long)(Calibration.WithoutOverhead(Clock.ToUnits(slot->ScaledTicks), slot->Samples) * scale);
-                long calls = (long)(slot->Samples * scale);
-                target.Add(SiteKeys.ValueOf(slot->Key), main ? units : 0L, main ? 0L : units, calls, slot->MaxUnits, 0L);
+                long units = (long)(Calibration.WithoutOverhead(Clock.ToUnits(slot.ScaledTicks), slot.Samples) * scale);
+                long calls = (long)(slot.Samples * scale);
+                target.Add(SiteKeys.ValueOf(slot.Key), main ? units : 0L, main ? 0L : units, calls, slot.MaxUnits, 0L, (long)(slot.AllocBytes * scale));
             }
 
-            *slot = default;
+            slot = default;
         }
     }
 
@@ -424,12 +481,12 @@ public sealed unsafe class CaptureResult
         }
     }
 
-    private void RollSites(ThreadBlock* block, bool main)
+    private void RollSites(ThreadBlock block, bool main)
     {
         for (int site = Site.First; site <= Site.Last; site++)
         {
-            long calls = block->SiteSamples[site];
-            long units = (long)Calibration.WithoutOverhead(Clock.ToUnits(block->SiteTicks[site]), calls);
+            long calls = block.SiteSamples[site];
+            long units = (long)Calibration.WithoutOverhead(Clock.ToUnits(block.SiteTicks[site]), calls);
             ref SiteTotal total = ref _sites[site - Site.First];
 
             if (main)
@@ -438,7 +495,7 @@ public sealed unsafe class CaptureResult
                 total.WorkerUnits += units;
 
             total.Calls += calls;
-            total.OverflowUnits += Clock.ToUnits(block->OverflowTicks[site]);
+            total.OverflowUnits += Clock.ToUnits(block.OverflowTicks[site]);
         }
     }
 }
@@ -451,7 +508,7 @@ public sealed unsafe class CaptureResult
 /// Steps run at the end of a frame on the game thread, when workers are idle. Clearing and totalling
 /// touch a lot of memory, so they run on a low priority thread while the game carries on.
 /// </summary>
-public static unsafe class Capture
+public static class Capture
 {
     // A worker could still be finishing a call when a gate closes. Two frame ends let it finish.
     private const int SettleFrames = 2;
@@ -464,9 +521,12 @@ public static unsafe class Capture
 
     private static CaptureState s_state;
     private static CaptureResult? s_result;
-    private static CaptureFilter? s_filter;
+    // The run's own copy of the caller's filter, so a caller that changes or reuses its filter can't change a run.
+    private static readonly CaptureFilter s_filter = new();
+    private static bool s_filtered;
     private static Action<CaptureResult?>? s_done;
     private static Exception? s_fault;
+    private static Exception? s_phaseFault;
     private static long s_started;
     private static long s_deadline;
     private static long s_unattachedAtStart;
@@ -474,6 +534,9 @@ public static unsafe class Capture
     private static int s_wait;
     private static bool s_finished;
     private static bool s_clusters;
+    private static bool s_stopped;
+    private static string? s_label;
+    private static string? s_requester;
 
     /// <summary>Runs background steps on the calling thread, so tests control when they happen.</summary>
     internal static bool Inline
@@ -496,11 +559,35 @@ public static unsafe class Capture
     /// <summary>Set when Monitor has shut itself down, so no run can start.</summary>
     public static bool Closed { get; set; }
 
-    /// <summary>Seconds until the current run finishes measuring.</summary>
+    /// <summary>
+    /// Told when a run is asked for (false) and when it starts measuring (true), with its seconds, so the host can write
+    /// a log line for each. Called on the game thread, once per run each, never per frame.
+    /// </summary>
+    public static Action<bool, int>? PhaseChanged { get; set; }
+
+    /// <summary>What <see cref="PhaseChanged"/> threw, once, for the host to log later. A log line must never stop a run.</summary>
+    public static Exception? TakePhaseFault() => Interlocked.Exchange(ref s_phaseFault, null);
+
+    /// <summary>What the current or last run was for, such as a command's name. Set when it was asked for.</summary>
+    public static string? RunLabel => s_label;
+
+    /// <summary>Who asked for the current or last run. Null means Monitor itself, after it noticed lag.</summary>
+    public static string? RunRequester => s_requester;
+
+    /// <summary>
+    /// True when an admin stopped the run being handed over, so its null result isn't a failure. Read it
+    /// inside the callback. It stays set until the next run is asked for.
+    /// </summary>
+    public static bool Stopped => s_stopped;
+
+    /// <summary>Seconds until the current run finishes measuring. Zero once it's ending.</summary>
     public static int SecondsLeft
     {
         get
         {
+            if (s_stopped)
+                return 0;
+
             switch (s_state)
             {
                 case CaptureState.Requested:
@@ -517,14 +604,16 @@ public static unsafe class Capture
 
     /// <summary>
     /// Asks for a run. <paramref name="done"/> is called from <see cref="Deliver"/> with the totals, or
-    /// null on failure. <paramref name="clusters"/> also times physics clusters, which changes how
-    /// physics is scheduled, so pass it only when the results are wanted and it's known to be safe.
+    /// null on failure or when <see cref="Stopped"/>. <paramref name="clusters"/> also times physics clusters,
+    /// which changes how physics is scheduled, so pass it only when the results are wanted and it's known to be
+    /// safe. <paramref name="label"/> and <paramref name="requester"/> say what the run is for and who asked,
+    /// so a refused caller can be told. They're only kept, never read on the frame hook.
     /// </summary>
-    public static CaptureStart TryStart(int seconds, CaptureFilter? filter, Action<CaptureResult?> done, bool clusters = false)
+    public static CaptureStart TryStart(int seconds, CaptureFilter? filter, Action<CaptureResult?> done, bool clusters = false, string? label = null, string? requester = null)
     {
         // Nothing would ever move a run on, and whoever asked would wait for ever.
         if (Closed)
-            return CaptureStart.NotReady;
+            return CaptureStart.Closed;
 
         if (s_state != CaptureState.Idle || s_finished)
             return CaptureStart.Busy;
@@ -536,12 +625,44 @@ public static unsafe class Capture
             return CaptureStart.Paused;
 
         s_seconds = seconds;
-        s_filter = filter;
+        s_filtered = filter != null;
+        if (filter != null)
+            s_filter.CopyFrom(filter);
+
         s_clusters = clusters;
         s_done = done;
         s_fault = null;
+        s_stopped = false;
+        s_label = label;
+        s_requester = requester;
         s_state = CaptureState.Requested;
+        NotePhase(measuring: false, seconds);
         return CaptureStart.Started;
+    }
+
+    /// <summary>
+    /// Ends the current run without a result. One that's measuring closes its gates and settles exactly as at its
+    /// deadline, and its totals are dropped when it's handed over, so whoever asked gets null with
+    /// <see cref="Stopped"/> set. Returns false when there's nothing to stop. A run that has finished and is only waiting
+    /// to be handed over counts as nothing to stop, because its totals are done and may be evidence for lag. Call on the
+    /// game thread.
+    /// </summary>
+    public static bool Stop()
+    {
+        if (s_stopped || s_state == CaptureState.Idle)
+            return false;
+
+        s_stopped = true;
+
+        // Nothing has been touched yet, so it can end here.
+        if (s_state == CaptureState.Requested)
+        {
+            s_filtered = false;
+            s_state = CaptureState.Idle;
+            s_finished = true;
+        }
+
+        return true;
     }
 
     /// <summary>Gives up on a run that nothing will now finish, so whoever asked isn't left waiting. Call on the game thread.</summary>
@@ -567,11 +688,11 @@ public static unsafe class Capture
         Action<CaptureResult?>? done = s_done;
         s_finished = false;
         s_done = null;
-        done?.Invoke(s_fault == null ? s_result : null);
+        done?.Invoke(s_fault == null && !s_stopped ? s_result : null);
     }
 
     /// <summary>Called at the end of every frame while <see cref="Active"/>. Allocates nothing while measuring.</summary>
-    internal static void OnFrame(FrameRecord* record, bool simulated, bool paused)
+    internal static void OnFrame(ref FrameRecord record, bool simulated, bool paused)
     {
         switch (s_state)
         {
@@ -599,7 +720,8 @@ public static unsafe class Capture
                 {
                     s_fault = Background.Fault;
 
-                    if (s_fault != null)
+                    // A stopped run never opens, so it ends the same way as one that couldn't clear.
+                    if (s_fault != null || s_stopped)
                         Finish();
                     else
                         Open();
@@ -608,12 +730,12 @@ public static unsafe class Capture
                 break;
 
             case CaptureState.Measuring:
-                s_result!.AddFrame(record, simulated);
+                s_result!.AddFrame(ref record, simulated);
                 if (paused)
                     s_result.EndedEarly = true;
 
                 long now = Clock.Now();
-                if (paused || now >= s_deadline)
+                if (paused || now >= s_deadline || s_stopped)
                 {
                     DetailController.CloseAll();
                     Gates.Close(Site.PhysicsCluster);
@@ -664,13 +786,27 @@ public static unsafe class Capture
         s_result!.ClustersTimed = s_clusters;
         Markers.AddRunStarted(s_seconds);
         s_state = CaptureState.Measuring;
+        NotePhase(measuring: true, s_seconds);
+    }
+
+    // A log line must never stop a run, so a host's fault here is kept for the host to log later, and the run carries on.
+    private static void NotePhase(bool measuring, int seconds)
+    {
+        try
+        {
+            PhaseChanged?.Invoke(measuring, seconds);
+        }
+        catch (Exception exception)
+        {
+            Interlocked.Exchange(ref s_phaseFault, exception);
+        }
     }
 
     private static void Finish()
     {
         DetailController.Resume();
         Sweep.Restart();
-        s_filter = null;
+        s_filtered = false;
         s_state = CaptureState.Idle;
         s_finished = true;
     }
@@ -692,7 +828,7 @@ public static unsafe class Capture
     {
         s_result!.UnattachedCalls = ThreadBlocks.Unattached - s_unattachedAtStart;
         s_result.Slowest.Collect(0UL);
-        s_result.Roll(s_filter, null, null);
+        s_result.Roll(s_filtered ? s_filter : null, null, null);
         s_result.TrafficSeconds = NetTraffic.TakeSentRpcs(s_result.RpcsSent);
     }
 
@@ -702,10 +838,13 @@ public static unsafe class Capture
     internal static void ResetForTests()
     {
         s_state = CaptureState.Idle;
-        s_filter = null;
+        s_filtered = false;
         s_done = null;
         s_fault = null;
         s_finished = false;
+        s_stopped = false;
+        s_label = null;
+        s_requester = null;
         Background.ResetForTests();
     }
 }

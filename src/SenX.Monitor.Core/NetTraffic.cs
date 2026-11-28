@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -20,7 +21,7 @@ public enum NetKind
 
 /// <summary>One peer's running totals. Must keep the peer first, because this is also a table slot.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public struct PeerTraffic
+public struct PeerTraffic : ITableSlot
 {
     public long Peer;
     public long SentBytes;
@@ -33,20 +34,43 @@ public struct PeerTraffic
     public long SeenReceived;
     public long SeenFailed;
     public long SeenRpcs;
+
+    long ITableSlot.TableKey { readonly get => Peer; set => Peer = value; }
+
+    long ITableSlot.CompareExchangeKey(long value, long comparand) => Interlocked.CompareExchange(ref Peer, value, comparand);
+
+#if NETCOREAPP
+    // .NET 10's Volatile.Read takes a read-only reference, so this can be a readonly member there.
+    readonly long ITableSlot.VolatileKey() => Volatile.Read(in Peer);
+#else
+    long ITableSlot.VolatileKey() => Volatile.Read(ref Peer);
+#endif
 }
 
 /// <summary>One RPC's running totals. Must keep the key first, because this is also a table slot.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public struct RpcTraffic
+public struct RpcTraffic : ITableSlot
 {
     public long Key;
     public long Bytes;
     public long Events;
     public long SeenBytes;
     public long SeenEvents;
+
+    long ITableSlot.TableKey { readonly get => Key; set => Key = value; }
+
+    long ITableSlot.CompareExchangeKey(long value, long comparand) => Interlocked.CompareExchange(ref Key, value, comparand);
+
+#if NETCOREAPP
+    // .NET 10's Volatile.Read takes a read-only reference, so this can be a readonly member there.
+    readonly long ITableSlot.VolatileKey() => Volatile.Read(in Key);
+#else
+    long ITableSlot.VolatileKey() => Volatile.Read(ref Key);
+#endif
 }
 
 /// <summary>What one peer did since the last time it was asked about.</summary>
+[StructLayout(LayoutKind.Sequential)]
 public struct PeerDelta
 {
     public long SentBytes;
@@ -66,7 +90,7 @@ public struct PeerDelta
 /// removed, so nothing is emptied under a reader. Should a very long uptime see more peers than fit,
 /// later ones only lose their own row, and the totals stay right.
 /// </summary>
-public static unsafe class NetTraffic
+public static class NetTraffic
 {
     /// <summary>Different peers seen between restarts, not players online.</summary>
     public const int PeerSlots = 1 << 11;
@@ -79,8 +103,10 @@ public static unsafe class NetTraffic
 
     private static OpenTable<PeerTraffic> s_peers;
     private static OpenTable<RpcTraffic> s_sentRpcs;
-    private static long* s_sent;
-    private static long* s_rolledSent;
+    // No initializers, so this class has no static constructor and the network thread's calls carry no class-init check.
+    // These two are only null before Initialize, and nothing that counts runs before it, so they're read with '!'.
+    private static long[]? s_sent;
+    private static long[]? s_rolledSent;
     private static long s_received;
     private static long s_failed;
     private static long s_rpcs;
@@ -97,32 +123,32 @@ public static unsafe class NetTraffic
         if (s_ready)
             return;
 
-        s_peers = OpenTable<PeerTraffic>.Allocate(PeerSlots);
-        s_sentRpcs = OpenTable<RpcTraffic>.Allocate(RpcSlots);
-        s_sent = Native.Allocate<long>(Kinds);
-        s_rolledSent = Native.Allocate<long>(Kinds);
+        s_peers = new OpenTable<PeerTraffic>(PeerSlots);
+        s_sentRpcs = new OpenTable<RpcTraffic>(RpcSlots);
+        s_sent = new long[Kinds];
+        s_rolledSent = new long[Kinds];
         s_ready = true;
     }
 
     /// <summary>A packet handed to the network for one peer. Network thread only.</summary>
     public static void Sent(ulong peer, int bytes, NetKind kind, bool accepted)
     {
-        PeerTraffic* slot = Slot(peer);
+        int slot = Slot(peer);
 
         if (!accepted)
         {
             s_failed++;
 
-            if (slot != null)
-                slot->FailedSends++;
+            if (slot >= 0)
+                s_peers.At(slot).FailedSends++;
 
             return;
         }
 
-        s_sent[(int)kind] += bytes;
+        s_sent![(int)kind] += bytes;
 
-        if (slot != null)
-            slot->SentBytes += bytes;
+        if (slot >= 0)
+            s_peers.At(slot).SentBytes += bytes;
     }
 
     /// <summary>A packet that arrived from one peer. Network thread only.</summary>
@@ -130,10 +156,10 @@ public static unsafe class NetTraffic
     {
         s_received += bytes;
 
-        PeerTraffic* slot = Slot(peer);
+        int slot = Slot(peer);
 
-        if (slot != null)
-            slot->ReceivedBytes += bytes;
+        if (slot >= 0)
+            s_peers.At(slot).ReceivedBytes += bytes;
     }
 
     /// <summary>An RPC from one peer. Game thread only. It only finds a slot, because a peer that sent one has already been received from.</summary>
@@ -141,10 +167,10 @@ public static unsafe class NetTraffic
     {
         s_rpcs++;
 
-        PeerTraffic* slot = peer == 0UL ? null : s_peers.Find((long)peer);
+        int slot = peer == 0UL ? -1 : s_peers.Find((long)peer);
 
-        if (slot != null)
-            slot->Rpcs++;
+        if (slot >= 0)
+            s_peers.At(slot).Rpcs++;
     }
 
     /// <summary>
@@ -153,13 +179,14 @@ public static unsafe class NetTraffic
     /// </summary>
     public static bool SentRpc(long key, long bytes)
     {
-        RpcTraffic* slot = s_sentRpcs.ClaimShared(key, out bool created);
+        int index = s_sentRpcs.ClaimShared(key, out bool created);
 
-        if (slot == null)
+        if (index < 0)
             return false;
 
-        Interlocked.Add(ref slot->Bytes, bytes);
-        Interlocked.Increment(ref slot->Events);
+        ref RpcTraffic slot = ref s_sentRpcs.At(index);
+        Interlocked.Add(ref slot.Bytes, bytes);
+        Interlocked.Increment(ref slot.Events);
         return created;
     }
 
@@ -176,19 +203,19 @@ public static unsafe class NetTraffic
 
         for (int i = 0; i < RpcSlots; i++)
         {
-            RpcTraffic* slot = s_sentRpcs.At(i);
-            long key = Volatile.Read(ref slot->Key);
+            ref RpcTraffic slot = ref s_sentRpcs.At(i);
+            long key = Volatile.Read(ref slot.Key);
 
             if (key == 0L)
                 continue;
 
-            long bytes = Volatile.Read(ref slot->Bytes);
-            long events = Volatile.Read(ref slot->Events);
-            long newBytes = bytes - slot->SeenBytes;
-            long newEvents = events - slot->SeenEvents;
+            long bytes = Volatile.Read(ref slot.Bytes);
+            long events = Volatile.Read(ref slot.Events);
+            long newBytes = bytes - slot.SeenBytes;
+            long newEvents = events - slot.SeenEvents;
 
-            slot->SeenBytes = bytes;
-            slot->SeenEvents = events;
+            slot.SeenBytes = bytes;
+            slot.SeenEvents = events;
 
             if (into != null && newBytes > 0L)
                 into.Add(key, newBytes, 0L, newEvents, 0U, key);
@@ -200,60 +227,61 @@ public static unsafe class NetTraffic
     /// <summary>What a peer did since the last time this was called for them. Game thread only.</summary>
     public static PeerDelta TakeDelta(ulong peer)
     {
-        PeerTraffic* slot = peer == 0UL ? null : s_peers.Find((long)peer);
+        int index = peer == 0UL ? -1 : s_peers.Find((long)peer);
 
-        if (slot == null)
+        if (index < 0)
             return default;
 
-        long sent = Volatile.Read(ref slot->SentBytes);
-        long received = Volatile.Read(ref slot->ReceivedBytes);
-        long failed = Volatile.Read(ref slot->FailedSends);
-        long rpcs = slot->Rpcs;
+        ref PeerTraffic slot = ref s_peers.At(index);
+        long sent = Volatile.Read(ref slot.SentBytes);
+        long received = Volatile.Read(ref slot.ReceivedBytes);
+        long failed = Volatile.Read(ref slot.FailedSends);
+        long rpcs = slot.Rpcs;
 
         var delta = new PeerDelta
         {
-            SentBytes = sent - slot->SeenSent,
-            ReceivedBytes = received - slot->SeenReceived,
-            FailedSends = failed - slot->SeenFailed,
-            Rpcs = rpcs - slot->SeenRpcs,
+            SentBytes = sent - slot.SeenSent,
+            ReceivedBytes = received - slot.SeenReceived,
+            FailedSends = failed - slot.SeenFailed,
+            Rpcs = rpcs - slot.SeenRpcs,
         };
 
-        slot->SeenSent = sent;
-        slot->SeenReceived = received;
-        slot->SeenFailed = failed;
-        slot->SeenRpcs = rpcs;
+        slot.SeenSent = sent;
+        slot.SeenReceived = received;
+        slot.SeenFailed = failed;
+        slot.SeenRpcs = rpcs;
         return delta;
     }
 
     /// <summary>Fills in one second of history. Allocates nothing, and is safe while the network thread counts.</summary>
-    internal static void Roll(RollupRecord* row)
+    internal static void Roll(ref RollupRecord row)
     {
         long sent = 0L;
 
         for (int kind = 0; kind < Kinds; kind++)
         {
-            uint kilobytes = KilobytesSince(ref s_sent[kind], ref s_rolledSent[kind]);
+            uint kilobytes = KilobytesSince(ref s_sent![kind], ref s_rolledSent![kind]);
             sent += kilobytes;
 
             switch ((NetKind)kind)
             {
                 case NetKind.StateSync:
-                    row->StateSyncKb = kilobytes;
+                    row.StateSyncKb = kilobytes;
                     break;
                 case NetKind.Events:
-                    row->EventsKb = kilobytes;
+                    row.EventsKb = kilobytes;
                     break;
                 case NetKind.Replication:
-                    row->ReplicationKb = kilobytes;
+                    row.ReplicationKb = kilobytes;
                     break;
             }
         }
 
-        row->SentKb = (uint)sent;
-        row->ReceivedKb = KilobytesSince(ref s_received, ref s_rolledReceived);
+        row.SentKb = (uint)sent;
+        row.ReceivedKb = KilobytesSince(ref s_received, ref s_rolledReceived);
 
         long rpcs = s_rpcs;
-        row->RpcsIn = (uint)(rpcs - s_rolledRpcs);
+        row.RpcsIn = (uint)(rpcs - s_rolledRpcs);
         s_rolledRpcs = rpcs;
     }
 
@@ -261,7 +289,7 @@ public static unsafe class NetTraffic
     internal static void Skip()
     {
         for (int kind = 0; kind < Kinds; kind++)
-            s_rolledSent[kind] = Volatile.Read(ref s_sent[kind]);
+            s_rolledSent![kind] = Volatile.Read(ref s_sent![kind]);
 
         s_rolledReceived = Volatile.Read(ref s_received);
         s_rolledRpcs = s_rpcs;
@@ -276,7 +304,7 @@ public static unsafe class NetTraffic
         return (uint)kilobytes;
     }
 
-    private static PeerTraffic* Slot(ulong peer) => peer == 0UL ? null : s_peers.Claim((long)peer, out bool _);
+    private static int Slot(ulong peer) => peer == 0UL ? -1 : s_peers.Claim((long)peer, out bool _);
 
     internal static void ResetForTests()
     {
@@ -286,8 +314,8 @@ public static unsafe class NetTraffic
 
         for (int kind = 0; kind < Kinds; kind++)
         {
-            s_sent[kind] = 0L;
-            s_rolledSent[kind] = 0L;
+            s_sent![kind] = 0L;
+            s_rolledSent![kind] = 0L;
         }
 
         s_received = 0L;

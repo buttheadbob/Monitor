@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -66,7 +67,7 @@ public static class QuasarBridge
         catch (Exception exception) when (!(exception is NotSupportedException))
         {
             MonitorLog.Error("Monitor could not answer Quasar.", exception);
-            throw new InvalidOperationException(Worker.Closed ? ClosedMessage : "Monitor could not answer that request.");
+            throw new InvalidOperationException(Worker.Closed ? ClosedMessage : "Monitor could not answer that request.", exception);
         }
     }
 
@@ -79,6 +80,7 @@ public static class QuasarBridge
         (string.IsNullOrEmpty(payloadJson) ? null : JsonConvert.DeserializeObject<T>(payloadJson!)) ?? new T();
 
     // A JSON string, so the channel can read it straight into a byte array.
-    private static string PackHistory(string? payloadJson) =>
+    // Internal for the offline command check, which reads the payload without waiting on a task.
+    internal static string PackHistory(string? payloadJson) =>
         Worker.PackHistory(Read<HistoryPullRequest>(payloadJson), (bytes, length) => "\"" + Convert.ToBase64String(bytes, 0, length) + "\"");
 }

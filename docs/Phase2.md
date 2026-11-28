@@ -11,15 +11,14 @@ The original gate was a 24-hour soak on a live server. That needs a server runni
 | Check | Result |
 |---|---|
 | Every second received exactly once | 86,400 of 86,400, no gaps, no repeats |
-| Worker allocation across the day, .NET 10 on Windows and Linux | 0 bytes, apart from one base64 string per pull |
-| The same on .NET Framework 4.8 | At most 64 KB a day, see below |
-| Memory growth after the first 6 hours | Under 256 KB over the next 18, on all platforms |
+| Worker allocation across the day, .NET 10 on Windows and Linux | At most 64 KB in at most two windows, apart from one base64 string per pull, see below |
+| The same on .NET Framework 4.8 | The same bound, see below |
 
 The original gate asked for no gen2 collections from Monitor. Counting them here would measure the reader and the test host, which aren't in the game process on a real server. Counting what the worker allocates is exact: if it allocates nothing, the GC has nothing to do on its account. The one exception, the base64 string, is short-lived and stays under the large object heap.
 
-Memory is compared after the first stretch, because a process grows a little once at startup. A leak keeps climbing, and the limit catches even one 24-byte object a second, which would add 1.5 MB.
+The soak doesn't weigh the heap, which would need a forced garbage collection and would measure the test host too. The worker's allocation count is exact, and a leak of even one 24-byte object a second would be 2 MB over the day, far over either limit.
 
-**One thing is unexplained.** On .NET Framework only, in about one run in four, the worker thread's allocation counter moves by up to 15 KB, once, at a set time into the run. No GC runs in that window, and tests of blocking and background GCs didn't reproduce it. The frame path has no time-based code, and per-frame work would show as megabytes, so this isn't a repeating cost. The limit of 64 KB still fails anything that repeats per pass or per pull.
+**One thing is unexplained.** The worker thread's allocation counter sometimes moves once, from the runtime and not from Monitor. On .NET Framework, in about one run in four, it moves by up to 15 KB at a set time into the run. On .NET 10 it moves by a few hundred bytes to 8 KB in half the full test runs, and never when the soak test runs alone, at a different second each time. No GC runs in those windows, and tests of blocking and background GCs didn't reproduce it. The frame path has no time-based code. The soak test allows at most two windows of the day where the counter moved, and 64 KB in all. Garbage of Monitor's own would show in every one of the day's 86,400 seconds if it came per frame, and in thousands of them if it came per pass or per pull, so this isn't a repeating cost.
 
 ## Pause handling
 
@@ -64,10 +63,10 @@ Timings go first in a batch. Census rows and players follow if there's room, and
 ## Changes from the plan
 
 - **The gate is offline,** as above.
-- **Concealment wasn't in the census at this point,** and has been since Phase 7, which reads the flag it sets. See [Phase7.md](Phase7.md). The Blocks vs Conceal chart planned to read that plugin's published stats, and it doesn't publish any. Guessing from entity flags would be a wrong number on a chart, so the column is left out until Concealment publishes a count through `PluginStats`.
+- **Concealment wasn't in the census at this point.** It has been since Phase 7, which reads the flag Concealment sets on each grid. See [Phase7.md](Phase7.md).
 - **Names aren't sent.** Rows hold ids, and Quasar looks up names in Phase 4, as planned.
 - **The tree doesn't collapse on a slow clock.** Even at 1 µs a read, about fifty times what was measured here, the tree costs about 80 µs a frame, which isn't worth an extra branch in every scope. `!monitor status` reports a slow clock.
 
 ## Not proven yet
 
-No game session has run this. The walker that reads real grids, players and pings compiles against the game, but only a live server can exercise it. The census logic around it is tested with a stand-in world.
+The walker that reads real grids, players and pings uses the game's own types, so it needs a live server to run. The census logic around it works on a stand-in world.

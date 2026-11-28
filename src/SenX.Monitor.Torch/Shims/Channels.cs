@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 
 // What the shared services take from System.Threading.Channels: a bounded queue with one reader that drops
@@ -28,7 +29,9 @@ internal static class Channel
 internal sealed class Channel<T>(int capacity)
 {
     private readonly Queue<T> _items = new();
-    private readonly SemaphoreSlim _ready = new(0);
+
+    // The one reader's wait while the queue is empty, if it's waiting. Guarded by the queue's lock.
+    private TaskCompletionSource<bool>? _waiting;
 
     public ChannelWriter<T> Writer => new(this);
 
@@ -36,25 +39,40 @@ internal sealed class Channel<T>(int capacity)
 
     internal bool Add(T item)
     {
+        TaskCompletionSource<bool>? wake;
+
         lock (_items)
         {
             if (_items.Count >= capacity)
                 _items.Dequeue();
-            else
-                _ready.Release();
 
             _items.Enqueue(item);
+            wake = _waiting;
+            _waiting = null;
         }
 
+        wake?.TrySetResult(true);
         return true;
     }
 
     internal async Task<T> TakeAsync(CancellationToken token)
     {
-        await _ready.WaitAsync(token).ConfigureAwait(false);
+        while (true)
+        {
+            TaskCompletionSource<bool> waiting;
 
-        lock (_items)
-            return _items.Dequeue();
+            lock (_items)
+            {
+                if (_items.Count > 0)
+                    return _items.Dequeue();
+
+                waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiting = waiting;
+            }
+
+            using (token.Register(() => waiting.TrySetCanceled(token)))
+                await waiting.Task.ConfigureAwait(false);
+        }
     }
 }
 

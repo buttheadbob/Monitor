@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -26,6 +27,7 @@ internal static class CallSiteRewriter
     private static readonly MethodInfo ClockNow = AccessTools.Method(typeof(Clock), nameof(Clock.Now));
     private static readonly MethodInfo TreeStop = AccessTools.Method(typeof(TreeHooks), nameof(TreeHooks.Stop));
     private static readonly MethodInfo FrameEnd = AccessTools.Method(typeof(FrameEngine), nameof(FrameEngine.OnFrameEnd));
+    private static readonly MethodInfo FrameStart = AccessTools.Method(typeof(FrameEngine), nameof(FrameEngine.OnFrameStart));
 
     public static bool Matches(CodeInstruction instruction, CallTarget target) =>
         CallMatch.Matches(instruction.opcode, instruction.operand, target);
@@ -83,8 +85,14 @@ internal static class CallSiteRewriter
         CodeInstruction displaced = insertAt < output.Count ? output[insertAt] : call;
 
         var read = new CodeInstruction(OpCodes.Call, ClockNow);
-        read.MoveLabelsFrom(displaced);
-        read.MoveBlocksFrom(displaced);
+
+        // A frame's start also reads the game thread's CPU time, when the Advanced "Not running" setting is on.
+        CodeInstruction first = target.Kind == CallSiteKind.FrameEnd ? new CodeInstruction(OpCodes.Call, FrameStart) : read;
+        first.MoveLabelsFrom(displaced);
+        first.MoveBlocksFrom(displaced);
+
+        if (first != read)
+            output.Insert(insertAt++, first);
 
         output.Insert(insertAt, read);
         output.Insert(insertAt + 1, new CodeInstruction(OpCodes.Stloc, started));

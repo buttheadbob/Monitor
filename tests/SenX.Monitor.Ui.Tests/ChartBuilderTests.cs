@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
@@ -18,7 +18,7 @@ public sealed class ChartBuilderTests : IDisposable
 
     public ChartBuilderTests()
     {
-        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
         _charts = new ChartBuilder(_store, _servers);
     }
 
@@ -97,7 +97,7 @@ public sealed class ChartBuilderTests : IDisposable
         return batch;
     }
 
-    private static string Name(HistoryDimension kind, long key) => kind == HistoryDimension.Factions ? "F" + key : "Grid " + key;
+    private static string Name(HistoryDimension kind, long key) => kind == HistoryDimension.Factions ? "F" + key.ToString(CultureInfo.InvariantCulture) : "Grid " + key.ToString(CultureInfo.InvariantCulture);
 
     private HistoryBatch Players(int second, params (long Identity, long Faction)[] players)
     {
@@ -164,13 +164,35 @@ public sealed class ChartBuilderTests : IDisposable
     }
 
     [Fact]
-    public void Lines_are_biggest_first()
+    public void Stacked_bands_keep_the_frames_order_so_the_legend_matches_the_stack()
     {
         _store.Add(Server, Batch(5), Name);
 
-        List<double> latest = Chart("overview", "cause").Lines.Where(line => !line.Overlay).Select(line => line.Values[^1] ?? 0d).ToList();
+        List<string> bands = Chart("overview", "cause").Lines.Where(line => !line.Overlay).Select(line => line.Name).ToList();
+        List<string> order = FrameParts.All.Select(part => part.Name).Where(name => name != FrameParts.IdleName).ToList();
 
-        Assert.Equal(latest.OrderByDescending(value => value), latest);
+        Assert.Equal(order, bands);
+    }
+
+    [Fact]
+    public void Parts_that_sit_side_by_side_have_colours_well_apart()
+    {
+        static string Color(string name) => FrameParts.All.Single(part => part.Name == name).Color;
+
+        Assert.NotEqual(Color("Entities"), Color("Session components"), StringComparer.Ordinal);
+        Assert.NotEqual(Color("Network"), Color("Replication"), StringComparer.Ordinal);
+        Assert.Equal(FrameParts.All.Length, FrameParts.All.Select(part => part.Color).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void Counts_read_as_whole_numbers()
+    {
+        _store.Add(Server, Batch(5), Name);
+
+        foreach (string id in new[] { "players", "blocks", "pcu", "objects", "blocksConceal" })
+            Assert.True(Chart("world", id).Whole, id);
+
+        Assert.False(Chart("overview", "sim").Whole);
     }
 
     [Fact]
@@ -193,7 +215,7 @@ public sealed class ChartBuilderTests : IDisposable
 
         List<ChartLine> lines = Chart("overview", "cause").Lines.ToList();
 
-        Assert.Equal(1000d / 60d, lines.Single(line => line.Name == "Frame budget").Values[0]!.Value, 6);
+        Assert.Equal(1000d / 60d, lines.Single(line => line.Name == "Frame budget").Values[0]!.Value, 3);
         Assert.Equal(1d, lines.Single(line => line.Name == "Sim speed").Values[0]!.Value, 3);
         Assert.True(lines.Single(line => line.Name == "Sim speed").SecondScale);
     }
@@ -256,11 +278,28 @@ public sealed class ChartBuilderTests : IDisposable
         Assert.Equal(3d, first.Values[1]!.Value, 3);
     }
 
+    [Theory]
+    [InlineData("costs", "costs")]
+    [InlineData("mods", "mods")]
+    public void A_cost_chart_draws_plain_lines_with_its_unit_on_the_axis(string view, string id)
+    {
+        HistoryBatch batch = Batch(1);
+        batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Grids, Key = 1L, MainUnits = 10000U });
+        batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Mods, Key = 1L, MainUnits = 10000U });
+        _store.Add(Server, batch, Name);
+
+        ChartData costs = Chart(view, id);
+
+        Assert.True(costs.Plain);
+        Assert.Equal("ms per frame", costs.AxisLabel);
+        Assert.False(costs.Stacked);
+    }
+
     private static string ModName(HistoryDimension kind, long key) => kind switch
     {
         HistoryDimension.Mods => key == 1L ? "Mod: One" : "Mod: One More",
-        HistoryDimension.ModParts => ModNames.Part(key < 100L ? "Mod: One" : "Mod: One More", "Part" + key),
-        _ => "Grid " + key,
+        HistoryDimension.ModParts => ModNames.Part(key < 100L ? "Mod: One" : "Mod: One More", "Part" + key.ToString(CultureInfo.InvariantCulture)),
+        _ => "Grid " + key.ToString(CultureInfo.InvariantCulture),
     };
 
     private void Mods()
@@ -298,7 +337,7 @@ public sealed class ChartBuilderTests : IDisposable
         ChartData mods = Chart("mods", "mods");
 
         Assert.Equal(2, mods.Times.Length);
-        Assert.Equal(["Mod: One", "Mod: One More"], mods.Lines.Select(line => line.Name));
+        Assert.Equal(["Mod: One", "Mod: One More"], mods.Lines.Select(line => line.Name), StringComparer.Ordinal);
         Assert.Equal(3d, mods.Lines[0].Values[1]!.Value, 3);
     }
 
@@ -309,7 +348,7 @@ public sealed class ChartBuilderTests : IDisposable
 
         ChartData parts = Parts("Mod: One");
 
-        Assert.Equal(["Part10", "Part11"], parts.Lines.Select(line => line.Name));
+        Assert.Equal(["Part10", "Part11"], parts.Lines.Select(line => line.Name), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -334,7 +373,7 @@ public sealed class ChartBuilderTests : IDisposable
     public void A_parts_name_starts_with_its_mod(string mod, string part, string expected)
     {
         Assert.Equal(expected, ModNames.Part(mod, part));
-        Assert.StartsWith(ModNames.PartsOf(mod), expected);
+        Assert.StartsWith(ModNames.PartsOf(mod), expected, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -652,6 +691,31 @@ public sealed class ChartBuilderTests : IDisposable
     }
 
     [Fact]
+    public void Markers_say_what_kind_they_are_for_the_charts_key()
+    {
+        _store.ServerStarted(Server, _started.Ticks, [], []);
+        Saved();
+
+        ChartsResponse response = _charts.Build("costs", Server, 60, HistoryDimension.Grids);
+
+        Assert.Contains(response.Markers, marker => marker.Text == "Server started" && marker.Kind == "Restart");
+        Assert.Contains(response.Markers, marker => marker.Text == "World saved" && marker.Kind == "Save");
+    }
+
+    [Theory]
+    [InlineData(StoredMarkerKind.Save, "Save")]
+    [InlineData(StoredMarkerKind.Restart, "Restart")]
+    [InlineData(StoredMarkerKind.Change, "Plugin or mod change")]
+    [InlineData(StoredMarkerKind.Lag, "Lag")]
+    [InlineData(StoredMarkerKind.Measuring, "Run or detail change")]
+    [InlineData(StoredMarkerKind.JoinHitch, "Join hitch")]
+    [InlineData(StoredMarkerKind.ThreadJump, "Thread jump")]
+    public void Every_kind_of_marker_has_a_name(StoredMarkerKind kind, string name)
+    {
+        Assert.Equal(name, ChartBuilder.KindName(kind));
+    }
+
+    [Fact]
     public void A_marker_time_is_on_the_charts_time_scale()
     {
         _store.ServerStarted(Server, _started.Ticks, [], []);
@@ -691,8 +755,8 @@ public sealed class ChartBuilderTests : IDisposable
 
         ChartData sim = _charts.Build("servers", string.Empty, 5, HistoryDimension.Grids).Charts.Single(chart => chart.Id == "serversSim");
 
-        Assert.Equal(["Alpha", "Beta"], sim.Lines.Select(line => line.Name));
-        Assert.NotEqual(sim.Lines[0].Color, sim.Lines[1].Color);
+        Assert.Equal(["Alpha", "Beta"], sim.Lines.Select(line => line.Name), StringComparer.Ordinal);
+        Assert.NotEqual(sim.Lines[0].Color, sim.Lines[1].Color, StringComparer.Ordinal);
         Assert.All(sim.Lines, line => Assert.Equal(sim.Times.Length, line.Values.Length));
         Assert.All(sim.Lines, line => Assert.All(line.Values, value => Assert.NotNull(value)));
     }
@@ -738,9 +802,9 @@ public sealed class ChartBuilderTests : IDisposable
 
         ChartsResponse response = _charts.Build("all", string.Empty, 5, HistoryDimension.Grids);
 
-        Assert.Equal(ChartBuilder.AllServersCharts, response.Charts.Select(chart => chart.Id));
+        Assert.Equal(ChartBuilder.AllServersCharts, response.Charts.Select(chart => chart.Id), StringComparer.Ordinal);
         Assert.Empty(response.Markers);
-        Assert.All(response.Charts, chart => Assert.Equal(["Alpha", "Beta"], chart.Lines.Select(line => line.Name)));
+        Assert.All(response.Charts, chart => Assert.Equal(["Alpha", "Beta"], chart.Lines.Select(line => line.Name), StringComparer.Ordinal));
 
         ChartData sim = response.Charts.Single(chart => chart.Id == "allSim");
         Assert.All(sim.Lines, line => Assert.All(line.Values, value => Assert.NotNull(value)));
@@ -762,7 +826,7 @@ public sealed class ChartBuilderTests : IDisposable
     public void Twenty_servers_never_share_a_colour_and_line_style()
     {
         for (int i = 0; i < 20; i++)
-            _servers.Servers.Add(new MonitorServer("s" + i, "Server " + i.ToString("00"), "history-" + i));
+            _servers.Servers.Add(new MonitorServer("s" + i.ToString(CultureInfo.InvariantCulture), "Server " + i.ToString("00", CultureInfo.InvariantCulture), "history-" + i.ToString(CultureInfo.InvariantCulture)));
 
         ChartData sim = _charts.Build("all", string.Empty, 5, HistoryDimension.Grids).Charts.Single(chart => chart.Id == "allSim");
 

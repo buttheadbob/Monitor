@@ -2,8 +2,6 @@
 
 The three things left over from earlier phases: network usage per player, per-RPC timing, and Blocks vs Conceal.
 
-**Tested on a test server.** Its tests pass, and it has run on a test server with no players. It hasn't run on a real server yet.
-
 ## Network usage per player
 
 Monitor timed network code but had no bytes, so "sim 1.00 but rubberbanding" couldn't be explained.
@@ -48,7 +46,7 @@ The table holds 2048 RPCs, about 80 KB. The game has more than that, and uses fa
 This was waiting on Concealment publishing a count, because guessing from entity flags would put a wrong number on a chart. It turns out no guess is needed. Concealment marks everything it stops with its own flag, `(EntityFlags)4`, in both its Torch and Magnetar builds. The game doesn't use that bit, so a census pass only has to read it.
 
 - **Grids and blocks concealed** are kept with each pass. They're counted in the totals as well, because concealed grids are still in the world.
-- **Blocks vs Conceal** is on the World tab, with active and concealed lines.
+- **Blocks and concealment** is on the full board, with active and concealed lines. The World tab's **Grids: stations and ships** chart has a concealed grids line.
 - **Nothing was asked of Concealment.** It needs no change, and Monitor doesn't reference it. With no Concealment, the concealed line reads zero.
 
 ## Replies for the game and for Discord
@@ -124,7 +122,7 @@ Limits:
 
 ## The format changed
 
-History batches went from `MNH2` to `MNH3` here, because seconds and players gained columns, and they've since moved on to `MNH4`. The worker and the Quasar plugin ship together, and nothing has been collected yet, so nothing needs migrating.
+History batches went from `MNH2` to `MNH3` here, because seconds and players gained columns, and they've since moved on to `MNH5`, which added the Who allocates and Not running columns. The worker and the Quasar plugin ship together, and both must be the same version, as the CHANGELOG says: a Quasar plugin can't read another version's history.
 
 ## Limits
 
@@ -140,15 +138,15 @@ History batches went from `MNH2` to `MNH3` here, because seconds and players gai
 - **RPC time isn't kept per player,** only the count.
 - **Concealment in cluster mode** doesn't set its flag, so concealed reads zero there. A different plugin that hides grids its own way isn't seen either.
 
-## Tests to run
+## Tests
 
-Written and compiling, but not run:
+The tests:
 
 - `tests/SenX.Monitor.Core.Tests`: `NetTrafficTests`, including real threads on the shared table, `ChatReportTests`, which replay a bot joining replies and splitting them on newlines, plus additions to `SweepTests`, `CaptureTests`, `HistoryTests` and `GroupRotationTests`.
 - `tests/SenX.Monitor.Magnetar.Tests`: `NetHooksTests`, `ChatReplyTests`, plus tallies through real Harmony in `RewriterTests`.
 - `tests/SenX.Monitor.Ui.Tests`: additions to `ChartBuilderTests`, `HistoryStoreTests`, `PublicApiTests` and `ReportTextTests`, with `PublicApi.approved.txt` regenerated. That file only gained lines.
 
-`QueuedFor` and the concealed flag on a real grid have no tests, because they need the game.
+`QueuedFor` and the concealed flag on a real grid need the game.
 
 These need a real server:
 

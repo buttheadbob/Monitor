@@ -1,5 +1,7 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -47,7 +49,7 @@ internal static class TargetTable
 
         void Add(Assembly assembly, string type, string method, int parameters, params CallTarget[] targets)
         {
-            string id = type + "::" + method + "/" + parameters;
+            string id = type + "::" + method + "/" + parameters.ToString(CultureInfo.InvariantCulture);
             table.Add(new CallerSpec(id, Resolve(assembly, type, method, parameters), targets));
         }
 
@@ -275,7 +277,7 @@ internal static class TargetTable
     private static MethodInfo? Generic(Type type, string method, params Type[] arguments) =>
         Hook(type, method)?.MakeGenericMethod(arguments);
 
-    private static MethodBase? Resolve(Assembly assembly, string typeName, string method, int parameters)
+    private static MethodInfo? Resolve(Assembly assembly, string typeName, string method, int parameters)
     {
         Type? type = assembly.GetType(typeName, throwOnError: false);
         if (type == null)

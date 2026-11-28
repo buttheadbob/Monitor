@@ -8,7 +8,7 @@ namespace SenX.Monitor.Core.Tests;
 /// Windows hides unit conversion, because its clock already ticks in 100 ns. These run the conversion
 /// as other clocks would, so a mistake that only hurts Linux can't pass on a Windows machine.
 /// </summary>
-public unsafe class ClockAccuracyTests : IDisposable
+public sealed class ClockAccuracyTests : IDisposable
 {
     private const long Linux = 1_000_000_000L;
     private const long OldQpc = 3_579_545L;
@@ -16,7 +16,10 @@ public unsafe class ClockAccuracyTests : IDisposable
 
     public ClockAccuracyTests() => TestSetup.Reset();
 
-    public void Dispose() => Clock.Initialize();
+    public void Dispose()
+    {
+        Clock.Initialize();
+    }
 
     [Fact]
     public void Linux_ticks_convert_exactly()
@@ -42,7 +45,7 @@ public unsafe class ClockAccuracyTests : IDisposable
     public void A_server_up_for_days_does_not_overflow()
     {
         Clock.UseFrequency(Linux);
-        long thirtyDays = 30L * 86_400L * Linux;
+        const long thirtyDays = 30L * 86_400L * Linux;
 
         Assert.Equal(30L * 86_400L * Clock.UnitsPerSecond, Clock.ToUnits(thirtyDays));
     }
@@ -64,8 +67,8 @@ public unsafe class ClockAccuracyTests : IDisposable
         for (int i = 0; i < 1000; i++)
             Recorder.AddKey(Site, 7L, 350L, 0);
 
-        Assert.Equal(350_000L, ThreadBlocks.Current()->SiteTicks[Site]);
-        Assert.Equal(3500L, Clock.ToUnits(ThreadBlocks.Current()->SiteTicks[Site]));
+        Assert.Equal(350_000L, ThreadBlocks.Current()!.SiteTicks[Site]);
+        Assert.Equal(3500L, Clock.ToUnits(ThreadBlocks.Current()!.SiteTicks[Site]));
     }
 
     [Fact]
@@ -74,9 +77,9 @@ public unsafe class ClockAccuracyTests : IDisposable
         Clock.UseFrequency(Linux);
 
         for (int i = 0; i < 1000; i++)
-            Recorder.AddEntity(Site, Phase.Before, 7L, 30L, 0);
+            Recorder.AddEntity(Site, Phase.Before, 7L, 30L, 0, out _);
 
-        Assert.Equal(300L, Clock.ToUnits(ThreadBlocks.Current()->SiteTicks[Site]));
+        Assert.Equal(300L, Clock.ToUnits(ThreadBlocks.Current()!.SiteTicks[Site]));
     }
 
     [Fact]
@@ -84,6 +87,6 @@ public unsafe class ClockAccuracyTests : IDisposable
     {
         Recorder.AddKey(Site, 7L, -500L, 0);
 
-        Assert.Equal(0L, ThreadBlocks.Current()->SiteTicks[Site]);
+        Assert.Equal(0L, ThreadBlocks.Current()!.SiteTicks[Site]);
     }
 }

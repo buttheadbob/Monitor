@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -76,14 +77,17 @@ public sealed class SampleRate
     /// </summary>
     public static Dictionary<DateTime, double> Weights(IEnumerable<DateTime> times)
     {
-        List<DateTime> ordered = times.Distinct().OrderBy(time => time).ToList();
+        List<DateTime> ordered = times.Distinct().ToList();
+        ordered.Sort();
         var weights = new Dictionary<DateTime, double>(ordered.Count);
 
         for (int index = 0; index < ordered.Count; index++)
         {
-            TimeSpan gap = index + 1 < ordered.Count
-                ? ordered[index + 1] - ordered[index]
-                : index > 0 ? ordered[index] - ordered[index - 1] : Normal;
+            TimeSpan gap;
+            if (index + 1 < ordered.Count)
+                gap = ordered[index + 1] - ordered[index];
+            else
+                gap = index > 0 ? ordered[index] - ordered[index - 1] : Normal;
 
             weights[ordered[index]] = Math.Min(gap.TotalSeconds, Normal.TotalSeconds);
         }

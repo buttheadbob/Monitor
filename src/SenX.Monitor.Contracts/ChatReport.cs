@@ -1,5 +1,7 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -105,13 +107,19 @@ public sealed class ChatReport
     public const int InGameLineWidth = 46;
 
     private const string Bars = "▁▂▃▄▅▆▇█";
-    private const string ZeroWidthSpace = "​";
+    private const string ZeroWidthSpace = "\u200B";
 
     // Discord keeps these at the start of a name, where it would trim ordinary spaces.
-    private const string EmSpace = " ";
+    private const string EmSpace = "\u2003";
     private const string CellGap = "  ";
     private const string RowIndent = "  ";
     private const string FiguresIndent = "   ";
+
+    // One space in game, so four short figures fit on a line of 46.
+    private const string GameCellGap = " ";
+
+    /// <summary>A column of shares of the frame. Game chat shows these as whole numbers.</summary>
+    public const string FrameHeader = "Frame";
 
     private enum Kind
     {
@@ -146,6 +154,9 @@ public sealed class ChatReport
         public string Text { get; }
 
         public bool KeepWithNext { get; }
+
+        /// <summary>For a table row: its table's header line, written again when the row starts a new page.</summary>
+        public string? Header { get; set; }
     }
 
     private readonly List<Entry> _entries = new();
@@ -207,6 +218,10 @@ public sealed class ChatReport
             {
                 pages.Add(page.ToString());
                 page.Clear();
+
+                // A row on a new page still says what its figures are.
+                if (pieces[i].Header is { } header && header.Length + 1 + text.Length <= limit)
+                    page.Append(header);
             }
 
             if (page.Length > 0)
@@ -223,7 +238,7 @@ public sealed class ChatReport
 
     /// <summary>The whole report as plain text, in one piece, for the log.</summary>
     public override string ToString() =>
-        string.Join(Environment.NewLine, PiecesOf(ChatStyle.InGame).Select(piece => piece.Text.Replace("\n", Environment.NewLine)));
+        string.Join(Environment.NewLine, PiecesOf(ChatStyle.InGame).Select(piece => piece.Text.Replace("\n", Environment.NewLine, StringComparison.Ordinal)));
 
     private ChatReport Add(Entry entry)
     {
@@ -249,7 +264,13 @@ public sealed class ChatReport
                     pieces.Add(new Piece(discord ? "**" + text + "**" : "-- " + text + " --", keepWithNext: true));
                     break;
                 case Kind.Note:
-                    pieces.Add(new Piece(discord ? "*" + text + "*" : text));
+                    // Game chat leaves out the thread column, so it leaves out what explains it too.
+                    if (!discord)
+                        text = WithoutThreadNote(text);
+
+                    if (text.Length > 0)
+                        pieces.Add(new Piece(discord ? "*" + text + "*" : text));
+
                     break;
                 case Kind.Warning:
                     pieces.Add(new Piece(discord ? "⚠️ **" + text + "**" : "Warning: " + text));
@@ -336,7 +357,7 @@ public sealed class ChatReport
         foreach (double value in trend.Values)
         {
             double share = range > 0d && !double.IsNaN(value) ? (value - trend.Lowest) / range : 0d;
-            int index = (int)Math.Round(Math.Max(0d, Math.Min(1d, share)) * (Bars.Length - 1));
+            int index = (int)Math.Round(Math.Max(0d, Math.Min(1d, share)) * (Bars.Length - 1), MidpointRounding.ToEven);
 
             bars.Append(Bars[index]);
         }
@@ -348,11 +369,14 @@ public sealed class ChatReport
     {
         int[] widths = ColumnWidths(table);
 
+        string? headerLine = null;
+
         if (table.Headers.Length > 0)
         {
             string header = string.Join(CellGap, table.Headers.Select((text, column) => text.PadLeft(widths[column])));
 
-            yield return new Piece("> " + Code(header) + " " + table.NameHeader, keepWithNext: true);
+            headerLine = "> " + Code(header) + " " + table.NameHeader;
+            yield return new Piece(headerLine, keepWithNext: true);
         }
 
         foreach ((int Depth, string Name, string[] Cells) row in table.Rows)
@@ -360,22 +384,89 @@ public sealed class ChatReport
             string cells = string.Join(CellGap, Enumerable.Range(0, widths.Length).Select(column => CellOf(row.Cells, column).PadLeft(widths[column])));
             string name = string.Concat(Enumerable.Repeat(EmSpace, row.Depth)) + SafeForDiscord(row.Name);
 
-            yield return new Piece(cells.Length == 0 ? "> " + name : "> " + Code(cells) + " " + name);
+            yield return new Piece(cells.Length == 0 ? "> " + name : "> " + Code(cells) + " " + name) { Header = headerLine };
         }
     }
 
+    // The thread column is left out, because Main and Work already say it, and the line has little room.
     private static IEnumerable<Piece> GameTable(ChatTable table)
     {
         foreach ((int Depth, string Name, string[] Cells) row in table.Rows)
         {
             string indent = string.Concat(Enumerable.Repeat(RowIndent, row.Depth));
-            string figures = string.Join(CellGap, table.Headers.Select((header, column) => header + " " + CellOf(row.Cells, column)));
+            var lines = new List<string>();
+            Wrap(OneLine(row.Name).Split(' ').Where(word => word.Length > 0).ToList(), indent, " ", lines);
 
-            yield return new Piece(figures.Length == 0
-                ? indent + OneLine(row.Name)
-                : indent + OneLine(row.Name) + "\n" + indent + FiguresIndent + figures);
+            var figures = new List<string>(table.Headers.Length);
+
+            for (int column = 0; column < table.Headers.Length; column++)
+            {
+                string header = table.Headers[column];
+                if (header == ThreadTags.Header)
+                    continue;
+
+                string cell = CellOf(row.Cells, column);
+                figures.Add(header + " " + (header == FrameHeader ? WholeShare(cell) : cell));
+            }
+
+            Wrap(figures, indent + FiguresIndent, GameCellGap, lines);
+#if NETCOREAPP
+            yield return new Piece(string.Join('\n', lines));
+#else
+            yield return new Piece(string.Join("\n", lines));
+#endif
         }
     }
+
+    // Fills lines no wider than the game's width. A part too long for any line is cut into pieces.
+    private static void Wrap(List<string> parts, string prefix, string gap, List<string> lines)
+    {
+        int room = Math.Max(InGameLineWidth - prefix.Length, 8);
+        var line = new StringBuilder();
+
+        foreach (string whole in parts)
+        {
+            int start = 0;
+
+            do
+            {
+                string part = whole.Substring(start, Math.Min(room, whole.Length - start));
+                start += part.Length;
+
+                if (line.Length > 0 && line.Length + gap.Length + part.Length > room)
+                {
+                    lines.Add(prefix + line);
+                    line.Clear();
+                }
+
+                if (line.Length > 0)
+                    line.Append(gap);
+
+                line.Append(part);
+            }
+            while (start < whole.Length);
+        }
+
+        if (line.Length > 0)
+            lines.Add(prefix + line);
+    }
+
+    private static string WholeShare(string cell)
+    {
+        if (cell.Length == 0 || cell[cell.Length - 1] != '%'
+            || !double.TryParse(cell.Remove(cell.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out double share))
+        {
+            return cell;
+        }
+
+        return Math.Round(share, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%";
+    }
+
+    private static string WithoutThreadNote(string text) =>
+        text.Replace(" " + ThreadTags.Note, string.Empty, StringComparison.Ordinal)
+            .Replace(ThreadTags.Note + " ", string.Empty, StringComparison.Ordinal)
+            .Replace(ThreadTags.Note, string.Empty, StringComparison.Ordinal)
+            .Trim();
 
     private static int[] ColumnWidths(ChatTable table)
     {
@@ -399,10 +490,24 @@ public sealed class ChatReport
     private static string OneLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
 
     // Grid, player and script names are typed by players. An embed can't ping, but a bot might post a
-    // message instead, so a name of @everyone is made harmless, and it can't pose as a link either.
-    public static string SafeForDiscord(string text) =>
-        OneLine(text)
-            .Replace("@", "@" + ZeroWidthSpace)
-            .Replace("](", "] (")
+    // message instead, so a name of @everyone is made harmless. It also can't pose as a link, bare or in markdown, and a
+    // star, underscore, bar, tilde or angle bracket shows as itself rather than as formatting, a channel or a link.
+    public static string SafeForDiscord(string text)
+    {
+        string safe = OneLine(text)
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("@", "@" + ZeroWidthSpace, StringComparison.Ordinal)
+            .Replace("](", "] (", StringComparison.Ordinal)
+            .Replace("://", ":" + ZeroWidthSpace + "//", StringComparison.Ordinal)
+            .Replace("*", "\\*", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal)
+            .Replace("~", "\\~", StringComparison.Ordinal)
+            .Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace("<", "\\<", StringComparison.Ordinal)
+            .Replace(">", "\\>", StringComparison.Ordinal)
             .Replace('`', '\'');
+
+        // At the start of a line a hash makes a heading.
+        return safe.Length > 0 && safe[0] == '#' ? "\\" + safe : safe;
+    }
 }

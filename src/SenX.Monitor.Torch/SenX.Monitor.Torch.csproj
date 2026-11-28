@@ -10,14 +10,26 @@
     <AssemblyName>SenX.Monitor.Torch</AssemblyName>
     <RootNamespace>SenX.Monitor.Torch</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <TorchDir Condition="'$(TorchDir)' == ''">$(DS64)\..</TorchDir>
 
     <!-- The access attribute is defined in source, so the publicizer must not inject a second copy. -->
     <PublicizerRuntimeStrategies>Unsafe</PublicizerRuntimeStrategies>
+
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+
+    <!-- The worker's shared files are compiled here too. TORCH lets them say what's true on Torch, where the lag settings
+         are Monitor's own saved ones and there's no Quasar to send them. -->
+    <DefineConstants>$(DefineConstants);TORCH</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
 
   <!-- All of these are already in Torch's folder, so none are copied. -->
   <ItemGroup>
@@ -40,12 +52,15 @@
   <!-- Build time only. This changes what the compiler can see, and ships nothing. -->
   <ItemGroup>
     <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" ExcludeAssets="contentFiles" />
+    <!-- Span for .NET Framework. DedicatedServer64 ships System.Memory.dll 4.0.1.2, the assembly this package holds. -->
+    <PackageReference Include="System.Memory" Version="4.5.5" ExcludeAssets="runtime" PrivateAssets="all" />
     <Publicize Include="Sandbox.Game" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="TorchPreview" />
-    <InternalsVisibleTo Include="SenX.Monitor.Torch.Lock" />
+    <InternalsVisibleTo Include="SenX.Monitor.Torch.Checks" />
+    <InternalsVisibleTo Include="SenX.Monitor.Torch.Tests" />
     <!-- WPF projects leave these two out of the default imports, and the shared files expect them. -->
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
@@ -56,6 +71,7 @@
 
   <!-- The same files Quasar's build uses. What net48 lacks is in Shims, so these stay as they are. -->
   <ItemGroup>
+    <Compile Include="..\SenX.Monitor.Api\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
     <Compile Include="..\SenX.Monitor\Components\Charts\ChartTypes.cs" Link="Shared\ChartTypes.cs" />
     <Compile Include="..\SenX.Monitor\Services\BoardBuilder.cs" Link="Shared\BoardBuilder.cs" />
     <Compile Include="..\SenX.Monitor\Services\BoardPage.cs" Link="Shared\BoardPage.cs" />
@@ -72,12 +88,15 @@
     <Compile Include="..\SenX.Monitor\Services\MonitorBaselines.cs" Link="Shared\MonitorBaselines.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorCollector.cs" Link="Shared\MonitorCollector.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorIncidents.cs" Link="Shared\MonitorIncidents.cs" />
+    <Compile Include="..\SenX.Monitor\Services\MonitorLogger.cs" Link="Shared\MonitorLogger.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorRuns.cs" Link="Shared\MonitorRuns.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorSettings.cs" Link="Shared\MonitorSettings.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorTools.cs" Link="Shared\MonitorTools.cs" />
     <Compile Include="..\SenX.Monitor\Services\MonitorWebhooks.cs" Link="Shared\MonitorWebhooks.cs" />
     <Compile Include="..\SenX.Monitor\Services\ReportText.cs" Link="Shared\ReportText.cs" />
     <Compile Include="..\SenX.Monitor\Services\StateFiles.cs" Link="Shared\StateFiles.cs" />
+    <Compile Include="..\SenX.Monitor\Services\TriggerSections.cs" Link="Shared\TriggerSections.cs" />
+    <Compile Include="..\SenX.Monitor\Services\TreeAverages.cs" Link="Shared\TreeAverages.cs" />
   </ItemGroup>
 
   <!-- The full board's page, the same files Quasar serves, built into the plugin for its small web server. -->
@@ -106,9 +125,14 @@
       <PluginFile Include="manifest.xml" />
       <PluginFile Include="$(OutDir)SenX.Monitor*.dll" />
       <PluginFile Include="$(OutDir)SenX.Monitor*.pdb" />
+      <!-- MIT asks for the licence in every copy: Monitor's own, and uPlot's, because the board's uPlot is built into the
+           DLL. Torch loads only the .dll files from the zip, so these sit beside them unread. -->
+      <PluginNotice Include="..\..\LICENSE" ZipName="LICENSE" />
+      <PluginNotice Include="..\SenX.Monitor\wwwroot\lib\uplot\LICENSE" ZipName="uPlot-LICENSE" />
     </ItemGroup>
     <RemoveDir Directories="$(PluginStage)" />
     <Copy SourceFiles="@(PluginFile)" DestinationFolder="$(PluginStage)" />
+    <Copy SourceFiles="@(PluginNotice)" DestinationFiles="@(PluginNotice->'$(PluginStage)%(ZipName)')" />
     <ZipDirectory SourceDirectory="$(PluginStage)" DestinationFile="$(PluginZip)" Overwrite="true" />
   </Target>
 

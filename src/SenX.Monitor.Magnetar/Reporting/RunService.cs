@@ -1,4 +1,6 @@
+#nullable enable
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -51,9 +53,9 @@ internal static class RunService
     public static Task<RunStartResponse> StartAsync(RunStartRequest request, Action<long>? started = null)
     {
         if (request.Seconds < 1 || request.Seconds > CaptureArgs.MaxSeconds)
-            return Task.FromResult(new RunStartResponse { Message = "Seconds must be from 1 to " + CaptureArgs.MaxSeconds + "." });
+            return Task.FromResult(new RunStartResponse { Message = "Seconds must be from 1 to " + CaptureArgs.MaxSeconds.ToString(CultureInfo.InvariantCulture) + "." });
 
-        return ServerApi.OnGameThreadAsync(() => Start(request, started), CancellationToken.None);
+        return ServerApi.OnGameThreadAsync(() => StartOnGameThread(request, started), CancellationToken.None);
     }
 
     /// <summary>The state of a run, as JSON. Safe from any thread.</summary>
@@ -71,7 +73,7 @@ internal static class RunService
 
     private static string Unknown() => JsonConvert.SerializeObject(new RunResultResponse { State = RunState.Unknown });
 
-    private static RunStartResponse Start(RunStartRequest request, Action<long>? onStarted)
+    private static RunStartResponse StartOnGameThread(RunStartRequest request, Action<long>? onStarted)
     {
         long id = s_lastId + 1L;
         string? clusterProblem = request.Clusters ? PatchEngine.ClusterTurnProblem() : null;
@@ -84,10 +86,11 @@ internal static class RunService
             request.Seconds,
             filter,
             result => Finish(id, result, clusterProblem, request.RequestedBy),
-            request.Clusters && clusterProblem == null);
+            request.Clusters && clusterProblem == null,
+            requester: request.RequestedBy);
 
         if (started != CaptureStart.Started)
-            return new RunStartResponse { Message = "The run didn't start: " + started + ".", RetrySeconds = started == CaptureStart.Busy ? Math.Max(Capture.SecondsLeft, 1) : 0 };
+            return new RunStartResponse { Message = "The run didn't start, because " + RunWords.Why(started) + ".", RetrySeconds = started == CaptureStart.Busy ? Math.Max(Capture.SecondsLeft, 1) : 0 };
 
         s_lastId = id;
         Volatile.Write(ref s_runningId, id);
@@ -110,12 +113,18 @@ internal static class RunService
 
         try
         {
-            response = result == null ? Failed() : LagReport.BuildRun(result, RowsPerList, clusterProblem);
+            if (result != null)
+                response = LagReport.BuildRun(result, RowsPerList, clusterProblem);
+            else if (Capture.Stopped)
+                response = new RunResultResponse { State = RunState.Failed, Problem = RunWords.Stopped };
+            else
+                response = Failed();
+
             response.RequestedBy = requestedBy;
         }
         catch (Exception exception)
         {
-            MonitorLog.Error("Monitor could not pack a run for Quasar.", exception);
+            MonitorLog.Error("Monitor could not pack a finished run.", exception);
             response = new RunResultResponse { State = RunState.Failed, Problem = "The run couldn't be totalled: " + exception.Message };
         }
 

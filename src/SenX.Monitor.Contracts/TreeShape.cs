@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 
 namespace SenX.Monitor.Contracts;
@@ -93,7 +94,12 @@ public static class TreeShape
         new(40, 16, "Entities simulate"),
         new(41, 16, "Entities once"),
         new(42, 0, "Monitor"),
+        new(43, 0, "Game thread not running"),
+        new(44, 43, "Waiting for a core"),
     };
+
+    /// <summary>The Advanced parts. They overlap the frame's own parts, and are only there when measured.</summary>
+    public static bool IsAdvanced(int id) => id is HistoryScopes.NotRunning or HistoryScopes.WaitingForCore;
 
     /// <summary>What sits directly inside a part.</summary>
     public static IEnumerable<TreeNode> ChildrenOf(int id)

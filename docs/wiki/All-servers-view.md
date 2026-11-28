@@ -1,6 +1,6 @@
 # All servers view
 
-The All servers view shows every connected server on one page: a gauge for each, and charts with a line for each.
+The All servers view shows every connected server on one page: a gauge for each, a table of the latest figures, and charts with a line for each.
 
 ![All servers view with five gauges and charts below](images/all-servers.png)
 
@@ -10,9 +10,9 @@ The All servers view shows every connected server on one page: a gauge for each,
 
 On the Monitor page in Quasar, open the server list at the top and pick **All servers**. It is the first entry.
 
-The tabs are hidden in this view, because they belong to one server. Click a gauge, or pick a server in the list, to go back to that server's own pages.
+The tabs are hidden in this view, because they belong to one server. Click a gauge or a name in the table, or pick a server in the list, to go back to that server's own pages.
 
-The **Servers** tab on a single server's page still works as before. It shows all servers in one table.
+The **All servers** pop-out link next to **Full charts** is hidden here, because Full charts already opens every server.
 
 ## The gauges
 
@@ -27,9 +27,13 @@ Click a card to open that server.
 
 Servers in a cluster are grouped under the cluster's name.
 
+## The table
+
+Under the gauges, **Latest figures** has one row per server: sim speed, available frame time, frame p99, players, ping, grids, blocks and PCU. Click a server's name to open it. A server with nothing collected says why. This table used to be the **Servers** tab.
+
 ## The charts
 
-Below the gauges are 12 charts. Each has one line per server:
+Below the table are 12 charts. Each has one line per server:
 
 | Chart | Shows |
 |---|---|
@@ -47,14 +51,14 @@ Below the gauges are 12 charts. Each has one line per server:
 | PCU | Total PCU on each server |
 
 - Click a server's name under a chart to hide or show its line.
-- Lines 1 to 8 have their own colours. After the eighth server, the colours repeat as dashed lines, then as dotted lines.
+- Lines 1 to 8 have their own colours, and each server keeps its colour on every chart. After the eighth server, the colours repeat as dashed lines, then as dotted lines.
 - The charts use the **Range** you picked at the top.
 
 ## How fresh it is
 
-| Servers | Gauges | Charts refresh |
+| Servers | Gauges and table | Charts refresh |
 |---|---|---|
-| 1 to 5 | Kept up to date each second | Every 5 seconds |
+| 1 to 5 | Refresh every 2 seconds, from data collected each second | Every 5 seconds |
 | More than 5 | Up to 30 seconds old | Every 30 seconds |
 
 With more than 5 servers, keeping each one fresh would multiply the work for one browser tab, so the page uses Quasar's normal 30-second collection.

@@ -1,3 +1,4 @@
+#nullable enable
 using System.Net;
 
 namespace SenX.Monitor.Services;
@@ -14,29 +15,37 @@ public static class BoardPage
     /// <summary>The page's data.</summary>
     public const string DataRoute = "api/monitor/board";
 
+    /// <summary>
+    /// What the page may load and do: its own files and data only, no inline script or style, no plugins, no forms, no base
+    /// address of its own, and nobody else's page showing it. Colours are set through the style object, which this allows.
+    /// Names come from players, so this is a second line if an escape is ever missed.
+    /// </summary>
+    public const string ContentSecurityPolicy = "default-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
     /// <summary>The page, finding its files under this path.</summary>
     public static string Html(string assetBase)
     {
         // The page lives at monitor/board, so a path relative to the site's root wouldn't work from there.
-        string files = WebUtility.HtmlEncode(assetBase.StartsWith("/", StringComparison.Ordinal) ? assetBase : "../" + assetBase);
+        string files = WebUtility.HtmlEncode(assetBase.StartsWith('/') ? assetBase : "../" + assetBase);
 
-        return $$"""
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Monitor</title>
-            <link rel="stylesheet" href="{{files}}lib/uplot/uPlot.min.css">
-            <link rel="stylesheet" href="{{files}}board.css">
-            </head>
-            <body data-api="../{{DataRoute}}">
-            <div id="board"></div>
-            <script src="{{files}}lib/uplot/uPlot.iife.min.js"></script>
-            <script src="{{files}}board.js"></script>
-            </body>
-            </html>
-            """;
+        // Lines end in \n whatever the source file uses, so the page is the same from every checkout.
+        return string.Join(
+            "\n",
+            "<!DOCTYPE html>",
+            "<html lang=\"en\">",
+            "<head>",
+            "<meta charset=\"utf-8\">",
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+            "<title>Monitor</title>",
+            $"<link rel=\"stylesheet\" href=\"{files}lib/uplot/uPlot.min.css\">",
+            $"<link rel=\"stylesheet\" href=\"{files}board.css\">",
+            "</head>",
+            $"<body data-api=\"../{DataRoute}\">",
+            "<div id=\"board\"></div>",
+            $"<script src=\"{files}lib/uplot/uPlot.iife.min.js\"></script>",
+            $"<script src=\"{files}board.js\"></script>",
+            "</body>",
+            "</html>");
     }
 }
 
@@ -48,6 +57,7 @@ public static class BoardRequest
     private const long LatestSeconds = 253402300799L;
 
     private static readonly TimeSpan s_longRead = TimeSpan.FromHours(1d);
+    private static readonly TimeSpan s_recentSlack = TimeSpan.FromMinutes(1d);
     private static readonly SemaphoreSlim s_longReads = new(MostLongReads, MostLongReads);
 
     /// <summary>What was asked for, with what to answer: 200, 404 for a server there's no record of, or 429 when busy.</summary>
@@ -61,7 +71,7 @@ public static class BoardRequest
     public static bool Known(HistoryStore store, IMonitorServers servers, string? server) =>
         string.IsNullOrEmpty(server)
         || servers.Connected().Any(item => item.HistoryId == server)
-        || store.KnownServers().Any(item => item.Id == server);
+        || store.KnownServers().Exists(item => item.Id == server);
 
     /// <summary>
     /// Runs a read, turning it down if too many long ones are going. Past an hour they read files and can take a
@@ -70,7 +80,9 @@ public static class BoardRequest
     public static T? Limited<T>(DateTime from, DateTime to, Func<T> read)
         where T : class
     {
-        if (to - from <= s_longRead)
+        // Only a window that is short and recent is served from memory. A short one that starts days back reads files too.
+        // An hour's board starts an hour and a few moments back by the time it gets here, so recent has a minute to spare.
+        if (to - from <= s_longRead && DateTime.UtcNow - from <= s_longRead + s_recentSlack)
             return read();
 
         if (!s_longReads.Wait(0))

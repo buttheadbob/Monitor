@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -230,7 +231,7 @@ public sealed record MonitorReply
     public MonitorFrame? Frame { get; init; }
 
     /// <summary>What the average frame went on, in ms, by category such as Physics or Network. Each ms is in one category only.</summary>
-    public IReadOnlyDictionary<string, double> PartsMs { get; init; } = new Dictionary<string, double>();
+    public IReadOnlyDictionary<string, double> PartsMs { get; init; } = new Dictionary<string, double>(StringComparer.Ordinal);
 
     /// <summary>Details only a run has. Null for history.</summary>
     public MonitorRunDetails? Run { get; init; }
@@ -267,6 +268,12 @@ public sealed record MonitorRunDetails(string? RunId, double Seconds, long Frame
 
     /// <summary>Worker thread time per frame in the game's parallel updates, summed across workers. Since version 4.</summary>
     public double ParallelWorkerMs { get; init; }
+
+    /// <summary>
+    /// Game thread time per frame, in frames' busy part, when the thread wasn't running: its wall time less its own CPU time.
+    /// Null when the Advanced "Not running" setting was off. Since version 5.
+    /// </summary>
+    public double? NotRunningMs { get; init; }
 }
 
 /// <summary>One list in a reply.</summary>
@@ -317,6 +324,12 @@ public sealed record MonitorRow(string Name, long? Id, double MainMs, double Wor
 
     /// <summary>A cluster's costliest grids. Empty for the rest.</summary>
     public IReadOnlyList<MonitorRow> Members { get; init; } = [];
+
+    /// <summary>
+    /// KB allocated per frame on the row's own threads. Null when the Advanced "Who allocates" setting was off, and for
+    /// clusters and traffic. Since version 5.
+    /// </summary>
+    public double? AllocKb { get; init; }
 }
 
 public sealed record MonitorSlowCall(double Ms, string Kind, string Name, bool MainThread);

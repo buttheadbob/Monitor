@@ -1,22 +1,31 @@
+#nullable enable
 using System;
 using System.Runtime.InteropServices;
 
 namespace SenX.Monitor.Core;
 
 /// <summary>
-/// Packs history for Quasar: rollup rows, census rows and the latest players and factions. Quasar
+/// Packs history for Quasar: rollup rows, census rows, block type counts and the latest players and factions. Quasar
 /// pulls these on its own schedule and says where it got to, so it can be away for up to an hour and
 /// miss nothing. Reads only the rings, so it works from any thread and never touches the game.
 /// A batch is complete in itself, and stays small enough to pass through every JSON layer without
 /// reaching the large object heap. What doesn't fit comes in the next pull.
 /// </summary>
-public static unsafe class HistoryWriter
+public static class HistoryWriter
 {
     /// <summary>The largest batch. As base64 inside JSON it stays under the large object heap threshold.</summary>
     public const int MaxBytes = 16 * 1024;
 
-    /// <summary>"MNH4" in little-endian order. Changes if the format does.</summary>
-    public const uint Magic = 0x34484E4DU;
+    /// <summary>
+    /// "MNH5" in little-endian order. Changes if the format does, and a reader reads nothing from a batch with another
+    /// magic: a Quasar plugin and a server's Monitor exchange history only when both write and read the same one. MNH5
+    /// came with Who allocates and Not running (two more group columns and two more scopes than MNH4), so a Quasar plugin
+    /// from before it gets no history from this server, and this one none from an older server, until both are updated.
+    /// </summary>
+    public const uint Magic = 0x35484E4DU;
+
+    /// <summary>Size of the fixed header at the start of every batch. A test checks it against the header's real layout.</summary>
+    public const int HeaderSize = 168;
 
     // Counted by hand, because a rollup's size includes padding at the end that isn't a column.
     private const int RollupColumns = 20 + Scope.Count;
@@ -24,11 +33,11 @@ public static unsafe class HistoryWriter
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private struct Header
     {
-        public uint Magic;
-        public int RollupColumns;
+        public uint FileMagic;
+        public int RollupColumnCount;
         public int CensusColumns;
         public int Reserved;
-        public long StartedUtcTicks;
+        public long StartedUtc;
         public long RollupFirst;
         public long RollupHead;
         public int RollupCount;
@@ -50,10 +59,17 @@ public static unsafe class HistoryWriter
         public long MarkerHead;
         public int MarkerCount;
         public int MarkerBytes;
+        public long BlockTypeFirst;
+        public long BlockTypeHead;
+        public int BlockTypeCount;
+        public int BlockTypeBytes;
     }
 
     /// <summary>Size of the fixed header at the start of every batch.</summary>
-    public static int HeaderBytes => sizeof(Header);
+    public static int HeaderBytes => HeaderSize;
+
+    /// <summary>The header's size as the runtime lays it out, so a test can hold <see cref="HeaderSize"/> to it.</summary>
+    internal static int MeasuredHeaderBytes => Marshal.SizeOf<Header>();
 
     /// <summary>When this server started, as UTC ticks. A new value tells Quasar that sequence numbers restarted.</summary>
     public static long StartedUtcTicks { get; set; }
@@ -62,47 +78,56 @@ public static unsafe class HistoryWriter
     /// Writes one batch, starting at the given sequence numbers. Rows older than the ring holds are
     /// skipped, and the batch's first sequence shows the gap. Returns the bytes written.
     /// </summary>
-    public static int Write(long fromRollup, long fromCensus, long fromDetail, byte* output, int capacity, long fromGroups = 0L, long fromMarkers = 0L)
+    public static int Write(long fromRollup, long fromCensus, long fromDetail, Span<byte> output, long fromGroups = 0L, long fromMarkers = 0L, long fromBlockTypes = 0L)
     {
-        if (capacity < sizeof(Header))
-            throw new ArgumentOutOfRangeException(nameof(capacity));
+        if (output.Length < HeaderSize)
+            throw new ArgumentOutOfRangeException(nameof(output));
 
         var header = default(Header);
-        header.Magic = Magic;
-        header.RollupColumns = RollupColumns;
-        header.CensusColumns = sizeof(CensusRecord) / sizeof(uint);
-        header.StartedUtcTicks = StartedUtcTicks;
+        header.FileMagic = Magic;
+        header.RollupColumnCount = RollupColumns;
+        header.CensusColumns = ColumnsOf<CensusRecord>();
+        header.StartedUtc = StartedUtcTicks;
 
-        int used = sizeof(Header);
+        int used = HeaderSize;
 
         // Timings first, because everything else can wait a pull if a batch fills up.
-        header.RollupBytes = WriteRing(FrameEngine.Rollups, header.RollupColumns, fromRollup, output + used, capacity - used, out header.RollupFirst, out header.RollupHead, out header.RollupCount);
+        header.RollupBytes = WriteRing(FrameEngine.Rollups, header.RollupColumnCount, fromRollup, output.Slice(used), out header.RollupFirst, out header.RollupHead, out header.RollupCount);
         used += header.RollupBytes;
 
-        header.CensusBytes = WriteRing(Census.Rows, header.CensusColumns, fromCensus, output + used, capacity - used, out header.CensusFirst, out header.CensusHead, out header.CensusCount);
+        header.CensusBytes = WriteRing(Census.Rows, header.CensusColumns, fromCensus, output.Slice(used), out header.CensusFirst, out header.CensusHead, out header.CensusCount);
         used += header.CensusBytes;
 
         // Only whole totals, so a batch that reaches the head has everything of the last one. Thread jumps ride here
-        // as rows of list 14, and an older reader that doesn't know that list stores them as rows nobody asks for.
-        // The format is otherwise the same, so the magic stays.
-        header.GroupBytes = WriteRing(Sweep.Rows, sizeof(GroupRecord) / sizeof(uint), fromGroups, output + used, capacity - used, out header.GroupFirst, out header.GroupHead, out header.GroupCount, Sweep.WholeRows);
+        // as rows of list 14. The group rows are wider in this format (see Magic), so a reader of another version
+        // refuses the whole batch by its magic, and never reads these rows with the old width.
+        header.GroupBytes = WriteRing(Sweep.Rows, ColumnsOf<GroupRecord>(), fromGroups, output.Slice(used), out header.GroupFirst, out header.GroupHead, out header.GroupCount, Sweep.WholeRows);
         used += header.GroupBytes;
 
-        header.MarkerBytes = WriteRing(Markers.Rows, sizeof(MarkerRecord) / sizeof(uint), fromMarkers, output + used, capacity - used, out header.MarkerFirst, out header.MarkerHead, out header.MarkerCount);
+        header.MarkerBytes = WriteRing(Markers.Rows, ColumnsOf<MarkerRecord>(), fromMarkers, output.Slice(used), out header.MarkerFirst, out header.MarkerHead, out header.MarkerCount);
         used += header.MarkerBytes;
 
-        used += WriteDetail(fromDetail, output + used, capacity - used, ref header);
+        // Only whole passes, so a batch that reaches the head has every type of the last one.
+        header.BlockTypeBytes = WriteRing(Census.TypeRows, ColumnsOf<BlockTypeRecord>(), fromBlockTypes, output.Slice(used), out header.BlockTypeFirst, out header.BlockTypeHead, out header.BlockTypeCount, Census.WholeTypeRows);
+        used += header.BlockTypeBytes;
 
-        *(Header*)output = header;
+        used += WriteDetail(fromDetail, output.Slice(used), ref header);
+
+        MemoryMarshal.Cast<byte, Header>(output.Slice(0, HeaderSize))[0] = header;
         return used;
     }
 
-    private static int WriteRing(RecordRing ring, int columns, long from, byte* output, int capacity, out long first, out long head, out int count, long upTo = long.MaxValue)
-    {
-        uint* previous = stackalloc uint[columns];
-        Clear(previous, columns);
+    /// <summary>The uint columns in one record of a ring, padding included.</summary>
+    internal static int ColumnsOf<T>() where T : struct => Marshal.SizeOf<T>() / sizeof(uint);
 
-        byte* row = stackalloc byte[ring.RecordBytes];
+    private static int WriteRing<T>(RecordRing<T> ring, int columns, long from, Span<byte> output, out long first, out long head, out int count, long upTo = long.MaxValue)
+        where T : unmanaged
+    {
+        Span<uint> previous = stackalloc uint[columns];
+        previous.Clear();
+
+        Span<T> row = stackalloc T[1];
+        ReadOnlySpan<uint> values = MemoryMarshal.Cast<T, uint>(row);
 
         head = Math.Min(ring.Head, upTo);
         first = Math.Max(Math.Max(from, ring.Oldest), 0L);
@@ -112,10 +137,10 @@ public static unsafe class HistoryWriter
 
         for (long sequence = first; sequence < head; sequence++)
         {
-            if (!ring.TryCopy(sequence, row))
+            if (!ring.TryCopy(sequence, out row[0]))
                 break;
 
-            int bytes = DeltaCodec.Encode((uint*)row, 1, columns, previous, output + used, capacity - used);
+            int bytes = DeltaCodec.Encode(values, 1, columns, previous, output.Slice(used));
             if (bytes < 0)
                 break;
 
@@ -126,7 +151,7 @@ public static unsafe class HistoryWriter
         return used;
     }
 
-    private static int WriteDetail(long from, byte* output, int capacity, ref Header header)
+    private static int WriteDetail(long from, Span<byte> output, ref Header header)
     {
         // Nothing new since the last pull, so don't send it again.
         if (Census.DetailSequence <= from)
@@ -135,10 +160,10 @@ public static unsafe class HistoryWriter
             return 0;
         }
 
-        int playerColumns = sizeof(CensusPlayer) / sizeof(uint);
-        int factionColumns = sizeof(CensusFaction) / sizeof(uint);
-        CensusPlayer* players = stackalloc CensusPlayer[Census.MaxPlayers];
-        CensusFaction* factions = stackalloc CensusFaction[Census.MaxFactions];
+        int playerColumns = ColumnsOf<CensusPlayer>();
+        int factionColumns = ColumnsOf<CensusFaction>();
+        Span<CensusPlayer> players = stackalloc CensusPlayer[Census.MaxPlayers];
+        Span<CensusFaction> factions = stackalloc CensusFaction[Census.MaxFactions];
 
         if (!Census.TryCopyDetail(players, factions, out int playerCount, out int factionCount, out int dropped, out long sequence))
         {
@@ -146,15 +171,15 @@ public static unsafe class HistoryWriter
             return 0;
         }
 
-        uint* previous = stackalloc uint[Math.Max(playerColumns, factionColumns)];
-        Clear(previous, playerColumns);
+        Span<uint> previous = stackalloc uint[Math.Max(playerColumns, factionColumns)];
+        previous.Slice(0, playerColumns).Clear();
 
-        int playerBytes = DeltaCodec.Encode((uint*)players, playerCount, playerColumns, previous, output, capacity);
-        Clear(previous, factionColumns);
+        int playerBytes = DeltaCodec.Encode(MemoryMarshal.Cast<CensusPlayer, uint>(players.Slice(0, playerCount)), playerCount, playerColumns, previous, output);
+        previous.Slice(0, factionColumns).Clear();
 
         int factionBytes = playerBytes < 0
             ? -1
-            : DeltaCodec.Encode((uint*)factions, factionCount, factionColumns, previous, output + playerBytes, capacity - playerBytes);
+            : DeltaCodec.Encode(MemoryMarshal.Cast<CensusFaction, uint>(factions.Slice(0, factionCount)), factionCount, factionColumns, previous, output.Slice(playerBytes));
 
         if (factionBytes < 0)
         {
@@ -169,11 +194,5 @@ public static unsafe class HistoryWriter
         header.Dropped = dropped;
         header.DetailBytes = playerBytes + factionBytes;
         return header.DetailBytes;
-    }
-
-    private static void Clear(uint* values, int count)
-    {
-        for (int i = 0; i < count; i++)
-            values[i] = 0U;
     }
 }
