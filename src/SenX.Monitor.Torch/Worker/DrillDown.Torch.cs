@@ -1,3 +1,4 @@
+#nullable enable
 using System.Reflection;
 using System.Reflection.Emit;
 using Torch.Managers.PatchManager;
@@ -61,7 +62,7 @@ internal static partial class DrillDown
     /// labels and exception blocks move to the first new instruction, the same as Monitor's own
     /// patches. A site that doesn't fit is left alone, and the method still runs as written.
     /// </summary>
-    private static IEnumerable<MsilInstruction> Transpile(IEnumerable<MsilInstruction> instructions, Func<Type, MsilLocal> __localCreator)
+    private static List<MsilInstruction> Transpile(IEnumerable<MsilInstruction> instructions, Func<Type, MsilLocal> __localCreator)
     {
         MsilLocal whole = __localCreator(typeof(long));
         MsilLocal started = __localCreator(typeof(long));

@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 using Sandbox.Game.Entities;
 using SenX.Monitor.Core;
@@ -106,8 +107,9 @@ public static class LogicHooks
             return;
         }
 
+        long allocated = Allocations.Before();
         long started = Clock.Now();
         default(TCall).Invoke(component, entityUpdate);
-        KeyedRecord.AddType(default(TSite).Id, component.GetType(), Clock.Now() - started, shift);
+        KeyedRecord.AddType(default(TSite).Id, component.GetType(), Clock.Now() - started, shift, Allocations.Since(allocated));
     }
 }

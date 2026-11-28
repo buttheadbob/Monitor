@@ -1,3 +1,5 @@
+#nullable enable
+using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -66,6 +68,18 @@ public struct GroupRecord
     /// <summary>For owners and factions, the grids the last census found. Zero for the rest.</summary>
     public uint Grids;
 
+    /// <summary>
+    /// Bytes allocated per frame, plus one, with the Advanced "Who allocates" setting. Zero means it wasn't measured, so a
+    /// measured zero is never mistaken for one that wasn't. Read through <see cref="AllocBytesPerFrame"/>.
+    /// </summary>
+    public uint AllocStored;
+
+    /// <summary>The row holds longs, so it is padded to a whole 8 bytes anyway. Named, so the reader knows the column is there. Always zero for now.</summary>
+    public uint Unused;
+
+    /// <summary>Bytes allocated per frame, or null when not measured.</summary>
+    public readonly uint? AllocBytesPerFrame => AllocStored == 0U ? null : AllocStored - 1U;
+
     /// <summary>For a thread jump, the list the object is in. Kept in <see cref="Blocks"/>, which jumps don't use.</summary>
     public readonly GroupDimension JumpedList => (GroupDimension)Blocks;
 
@@ -80,6 +94,12 @@ public struct GroupRecord
     /// Kept in <see cref="MaxUnits"/>. Zero for every other row.
     /// </summary>
     public readonly uint JumpsNotListed => Dimension == GroupDimension.ThreadJumps && Blocks == 0U ? MaxUnits : 0U;
+
+    /// <summary>
+    /// True for the row each list ends with, which holds the time of every row the total left out, so a list adds up to
+    /// its real total. It isn't a thing of its own, so anything that lists rows leaves it out.
+    /// </summary>
+    public readonly bool IsAllOther => Key == RollupTable.AllOtherKey && Dimension != GroupDimension.ThreadJumps;
 }
 
 /// <summary>
@@ -92,7 +112,7 @@ public struct GroupRecord
 /// many frames it was really measured for. Otherwise a group measured a quarter of the time would
 /// read a quarter as high, and a grid's phases couldn't be added together.
 /// </summary>
-public static unsafe class Sweep
+public static class Sweep
 {
     public const int PeriodSeconds = 30;
 
@@ -105,10 +125,27 @@ public static unsafe class Sweep
     /// <summary>Enough for the top of each mod's own list.</summary>
     public const int ModPartRows = 80;
 
-    /// <summary>Over an hour of sweeps, with every list full and the most thread jumps: 401 rows a sweep.</summary>
+    /// <summary>
+    /// With "Who allocates" on, each list also keeps the rows that allocated most and aren't already in it, so code that
+    /// is quick but makes a lot of garbage isn't left out of the totals.
+    /// </summary>
+    public const int AllocatorRows = 5;
+
+    /// <summary>Over an hour of sweeps, with every list full, every allocator kept and the most thread jumps: 480 rows a sweep.</summary>
     public const int RingRows = 1 << 16;
 
-    private const int MostRowsInTotal = (12 * RowsPerDimension) + ModRows + ModPartRows + ThreadJumps.MostPerSweep + 1;
+    /// <summary>The lists a total writes. Each one can end with an "All other" row.</summary>
+    public const int Lists = 14;
+
+    private const int MostRowsInTotal = (12 * RowsPerDimension) + ModRows + ModPartRows + (13 * AllocatorRows) + Lists + ThreadJumps.MostPerSweep + 1;
+
+    /// <summary>How many of a list's rows are its top by time. Any after them are its top allocators.</summary>
+    public static int RowsFor(GroupDimension dimension) => dimension switch
+    {
+        GroupDimension.Mods => ModRows,
+        GroupDimension.ModParts => ModPartRows,
+        _ => RowsPerDimension,
+    };
 
     // A worker could still be finishing a call when a gate closes. Two frame ends let it finish.
     private const int SettleFrames = 2;
@@ -124,12 +161,12 @@ public static unsafe class Sweep
     private static readonly System.Action<RollupRow> s_addToFaction = AddToFaction;
     private static readonly System.Action<RollupRow> s_addToMod = AddToMod;
 
-    private static RecordRing? s_rows;
-    private static GroupRecord* s_scratch;
+    private static RecordRing<GroupRecord>? s_rows;
+    private static GroupRecord[] s_scratch = Array.Empty<GroupRecord>();
     private static int s_scratchRows;
     private static System.Exception? s_fault;
-    private static double* s_phaseScale;
-    private static double* s_siteScale;
+    private static double[] s_phaseScale = Array.Empty<double>();
+    private static double[] s_siteScale = Array.Empty<double>();
     private static State s_state;
     private static long s_next;
     private static long s_frames;
@@ -139,7 +176,7 @@ public static unsafe class Sweep
     private static int s_wait;
     private static bool s_totalsReady;
 
-    public static RecordRing Rows => s_rows!;
+    public static RecordRing<GroupRecord> Rows => s_rows!;
 
     /// <summary>
     /// Where finished totals end in <see cref="Rows"/>. Past this is a total still being written, so anything
@@ -154,7 +191,7 @@ public static unsafe class Sweep
     /// Says whose code a key is, as a stable id, or zero for the game's own. The worker sets this,
     /// because only it can see mods. It's called on the low priority thread.
     /// </summary>
-    public static System.Func<long, long>? OwnerOf;
+    public static System.Func<long, long>? OwnerOf { get; set; }
 
     /// <summary>
     /// Every grid and owner from the latest total, not just the top rows. Null while new ones are being
@@ -171,10 +208,12 @@ public static unsafe class Sweep
         if (s_rows != null)
             return;
 
-        s_rows = new RecordRing(sizeof(GroupRecord), RingRows);
-        s_scratch = Native.Allocate<GroupRecord>(MostRowsInTotal);
-        s_phaseScale = Native.Allocate<double>(Phase.Count);
-        s_siteScale = Native.Allocate<double>(Gates.Capacity);
+        s_scratch = new GroupRecord[MostRowsInTotal];
+        s_phaseScale = new double[Phase.Count];
+        s_siteScale = new double[Gates.Capacity];
+
+        // Last, because it says the rest is ready.
+        s_rows = new RecordRing<GroupRecord>(RingRows);
     }
 
     /// <summary>Called at the end of every frame. Allocates nothing.</summary>
@@ -290,7 +329,7 @@ public static unsafe class Sweep
         // All at once and last, so a fault partway through can't leave part of a total in the ring.
         for (int i = 0; i < s_scratchRows; i++)
         {
-            *(GroupRecord*)s_rows!.Reserve() = s_scratch[i];
+            s_rows!.Reserve() = s_scratch[i];
             s_rows.Commit();
         }
 
@@ -305,40 +344,105 @@ public static unsafe class Sweep
             return;
 
         CaptureResult result = Capture.SharedResult();
-        result.Mods.Add(owner, row.MainUnits, row.WorkerUnits, row.Calls, row.MaxUnits, owner);
-        result.ModParts.Add(row.Key, row.MainUnits, row.WorkerUnits, row.Calls, row.MaxUnits, owner);
+        result.Mods.Add(owner, row.MainUnits, row.WorkerUnits, row.Calls, row.MaxUnits, owner, row.AllocBytes);
+        result.ModParts.Add(row.Key, row.MainUnits, row.WorkerUnits, row.Calls, row.MaxUnits, owner, row.AllocBytes);
     }
 
     private static void AddToFaction(RollupRow owner) =>
-        Capture.SharedResult().Factions.Add(Census.FactionOf(owner.Key), owner.MainUnits, owner.WorkerUnits, owner.Calls, owner.MaxUnits, owner.Representative);
+        Capture.SharedResult().Factions.Add(Census.FactionOf(owner.Key), owner.MainUnits, owner.WorkerUnits, owner.Calls, owner.MaxUnits, owner.Representative, owner.AllocBytes);
 
     private static void Write(CaptureResult result, RollupTable table, GroupDimension dimension, long since, int most = RowsPerDimension)
     {
-        RollupRow* rows = stackalloc RollupRow[most];
-        int count = table.CopyTop(rows, most);
-        bool sized = dimension == GroupDimension.Grids || dimension == GroupDimension.Owners || dimension == GroupDimension.Factions;
+        Span<RollupRow> rows = stackalloc RollupRow[most];
+        int count = table.CopyTop(rows);
+
+        // What's left once every row written is taken off, which starts as everything the list holds.
+        RollupRow rest = default;
+        rest.Key = RollupTable.AllOtherKey;
+        rest.MainUnits = table.TotalMainUnits;
+        rest.WorkerUnits = table.TotalWorkerUnits;
+        rest.Calls = table.TotalCalls;
+        rest.AllocBytes = table.TotalAllocBytes;
 
         for (int i = 0; i < count; i++)
         {
-            RollupRow* row = rows + i;
-            GroupRecord* record = s_scratch + s_scratchRows++;
-
-            bool traffic = dimension == GroupDimension.RpcsSent;
-
-            record->UnitsSinceStart = since;
-            record->Key = row->Key;
-            record->Representative = row->Representative;
-            record->Dimension = dimension;
-            record->MainUnits = traffic ? 0U : Narrow(result.PerFrame(row->MainUnits));
-            record->WorkerUnits = Narrow(result.PerFrame(row->WorkerUnits));
-            record->CentiCallsPerFrame = Narrow(result.PerFrame(row->Calls) * 100d);
-            record->MaxUnits = row->MaxUnits;
-            record->BytesPerSecond = traffic ? Narrow(result.BytesPerSecond(row->MainUnits)) : 0U;
-
-            CensusCount counted = !sized ? default : dimension == GroupDimension.Owners ? Census.CountOfOwner(row->Key) : Census.CountOf(row->Key);
-            record->Blocks = counted.Blocks;
-            record->Grids = counted.Grids;
+            WriteRow(result, ref rows[i], dimension, since);
+            TakeOff(ref rest, ref rows[i]);
         }
+
+        if (result.AllocationsMeasured && dimension != GroupDimension.RpcsSent)
+        {
+            Span<RollupRow> allocators = stackalloc RollupRow[AllocatorRows];
+            int allocating = table.CopyTopAllocators(allocators);
+
+            for (int a = 0; a < allocating; a++)
+            {
+                if (Contains(rows, count, allocators[a].Key))
+                    continue;
+
+                WriteRow(result, ref allocators[a], dimension, since);
+                TakeOff(ref rest, ref allocators[a]);
+            }
+        }
+
+        // One row for the rest, so the rows of a list add up to all of it. A list with nothing left out needs none.
+        rest.MainUnits = System.Math.Max(rest.MainUnits, 0L);
+        rest.WorkerUnits = System.Math.Max(rest.WorkerUnits, 0L);
+        rest.Calls = System.Math.Max(rest.Calls, 0L);
+        rest.AllocBytes = System.Math.Max(rest.AllocBytes, 0L);
+
+        if (rest.MainUnits > 0L || rest.WorkerUnits > 0L || rest.Calls > 0L || rest.AllocBytes > 0L)
+            WriteRow(result, ref rest, dimension, since);
+    }
+
+    private static void TakeOff(ref RollupRow rest, ref RollupRow row)
+    {
+        rest.MainUnits -= row.MainUnits;
+        rest.WorkerUnits -= row.WorkerUnits;
+        rest.Calls -= row.Calls;
+        rest.AllocBytes -= row.AllocBytes;
+    }
+
+    private static bool Contains(ReadOnlySpan<RollupRow> rows, int count, long key)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (rows[i].Key == key)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void WriteRow(CaptureResult result, ref RollupRow row, GroupDimension dimension, long since)
+    {
+        bool sized = row.Key != RollupTable.AllOtherKey
+                     && (dimension == GroupDimension.Grids || dimension == GroupDimension.Owners || dimension == GroupDimension.Factions);
+        ref GroupRecord record = ref s_scratch[s_scratchRows++];
+
+        bool traffic = dimension == GroupDimension.RpcsSent;
+
+        record.UnitsSinceStart = since;
+        record.Key = row.Key;
+        record.Representative = row.Representative;
+        record.Dimension = dimension;
+        record.MainUnits = traffic ? 0U : Narrow(result.PerFrame(row.MainUnits));
+        record.WorkerUnits = Narrow(result.PerFrame(row.WorkerUnits));
+        record.CentiCallsPerFrame = Narrow(result.PerFrame(row.Calls) * 100d);
+        record.MaxUnits = row.MaxUnits;
+        record.BytesPerSecond = traffic ? Narrow(result.BytesPerSecond(row.MainUnits)) : 0U;
+        record.AllocStored = !traffic && result.AllocationsMeasured ? System.Math.Min(Narrow(result.PerFrame(row.AllocBytes)), uint.MaxValue - 1U) + 1U : 0U;
+
+        CensusCount counted;
+        if (!sized)
+            counted = default;
+        else if (dimension == GroupDimension.Owners)
+            counted = Census.CountOfOwner(row.Key);
+        else
+            counted = Census.CountOf(row.Key);
+
+        record.Blocks = counted.Blocks;
+        record.Grids = counted.Grids;
     }
 
     private static void WriteJumps(long since)
@@ -346,31 +450,31 @@ public static unsafe class Sweep
         for (int i = 0; i < ThreadJumps.Count; i++)
         {
             ThreadJump jump = ThreadJumps.At(i);
-            GroupRecord* record = s_scratch + s_scratchRows++;
+            ref GroupRecord record = ref s_scratch[s_scratchRows++];
 
-            *record = default;
-            record->UnitsSinceStart = since;
-            record->Key = jump.Key;
-            record->Representative = jump.Representative;
-            record->Dimension = GroupDimension.ThreadJumps;
-            record->MainUnits = Narrow(jump.MainUnits);
-            record->WorkerUnits = Narrow(jump.WorkerUnits);
-            record->CentiCallsPerFrame = Narrow(jump.CentiCallsPerFrame);
-            record->MaxUnits = jump.MaxUnits;
-            record->Blocks = (uint)jump.Dimension;
-            record->Grids = ((uint)jump.From << 8) | (uint)jump.To;
+            record = default;
+            record.UnitsSinceStart = since;
+            record.Key = jump.Key;
+            record.Representative = jump.Representative;
+            record.Dimension = GroupDimension.ThreadJumps;
+            record.MainUnits = Narrow(jump.MainUnits);
+            record.WorkerUnits = Narrow(jump.WorkerUnits);
+            record.CentiCallsPerFrame = Narrow(jump.CentiCallsPerFrame);
+            record.MaxUnits = jump.MaxUnits;
+            record.Blocks = (uint)jump.Dimension;
+            record.Grids = ((uint)jump.From << 8) | (uint)jump.To;
         }
 
         // Says how many weren't listed, so a cap is never silent.
         if (ThreadJumps.Total > ThreadJumps.Count)
         {
-            GroupRecord* record = s_scratch + s_scratchRows++;
+            ref GroupRecord record = ref s_scratch[s_scratchRows++];
 
-            *record = default;
-            record->UnitsSinceStart = since;
-            record->Key = RollupTable.NoKey;
-            record->Dimension = GroupDimension.ThreadJumps;
-            record->MaxUnits = (uint)(ThreadJumps.Total - ThreadJumps.Count);
+            record = default;
+            record.UnitsSinceStart = since;
+            record.Key = RollupTable.NoKey;
+            record.Dimension = GroupDimension.ThreadJumps;
+            record.MaxUnits = (uint)(ThreadJumps.Total - ThreadJumps.Count);
         }
     }
 
@@ -381,7 +485,7 @@ public static unsafe class Sweep
     {
         foreach (GroupRecord row in rows)
         {
-            *(GroupRecord*)s_rows!.Reserve() = row;
+            s_rows!.Reserve() = row;
             s_rows.Commit();
         }
 

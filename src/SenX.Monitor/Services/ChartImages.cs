@@ -1,3 +1,4 @@
+#nullable enable
 using SenX.Monitor.Api;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
@@ -16,15 +17,27 @@ internal static class ChartImages
 
     private static readonly BoardLevel[] s_simLevels = [new(1d, ChartColors.Good), new(0.7d, ChartColors.Bad)];
 
-    /// <summary>The picture, or null when that range has nothing to draw.</summary>
-    public static byte[]? Draw(ChartBuilder charts, string server, MonitorChart chart, DateTime from, DateTime to, int width, int height)
+    /// <summary>
+    /// The picture, or null when that range has nothing to draw. It's made when a plugin asks for one, never on the
+    /// game thread, and each picture needs its own pixels and PNG bytes.
+    /// </summary>
+    public static async Task<byte[]?> RenderAsync(ChartBuilder charts, string server, MonitorChart chart, DateTime from, DateTime to, int width, int height, CancellationToken cancellationToken = default)
     {
         (string view, string id, HistoryDimension list, string title, BoardLevel[]? levels) = Find(chart);
 
         ChartsResponse response = charts.Build(view, server, from, to, list);
-        ChartData? data = response.Charts.FirstOrDefault(item => item.Id == id);
+        ChartData? data = null;
 
-        return data == null ? null : ChartImage.Render(data, title, width, height, response.Markers, levels);
+        for (int index = 0; index < response.Charts.Count; index++)
+        {
+            if (response.Charts[index].Id == id)
+            {
+                data = response.Charts[index];
+                break;
+            }
+        }
+
+        return data == null ? null : await ChartImage.RenderAsync(data, title, width, height, response.Markers, levels, cancellationToken).ConfigureAwait(false);
     }
 
     private static (string View, string Id, HistoryDimension List, string Title, BoardLevel[]? Levels) Find(MonitorChart chart) => chart switch

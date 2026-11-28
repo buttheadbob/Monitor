@@ -1,3 +1,4 @@
+#nullable enable
 using SenX.Monitor.Api;
 
 namespace SenX.Monitor.Contracts;

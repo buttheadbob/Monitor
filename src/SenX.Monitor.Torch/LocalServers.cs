@@ -1,3 +1,4 @@
+#nullable enable
 using Newtonsoft.Json;
 using Sandbox;
 using SenX.Monitor.Contracts;
@@ -76,10 +77,12 @@ public sealed class LocalServers : IMonitorServers
     private static T Read<T>(string json) where T : class, new() => JsonConvert.DeserializeObject<T>(json) ?? new T();
 
     // Patching belongs on the game thread, between frames, and so does reading what's in the session.
-    private static Task<T> OnGameThread<T>(Func<T> work)
+    private static readonly TimeSpan s_mostWaited = TimeSpan.FromSeconds(30);
+
+    private static async Task<T> OnGameThread<T>(Func<T> work)
     {
         if (MySandboxGame.Static == null)
-            return Task.FromException<T>(new InvalidOperationException("The game isn't running yet."));
+            throw new InvalidOperationException("The game isn't running yet.");
 
         // Without this, whoever awaits it would carry on on the game thread.
         var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -89,15 +92,25 @@ public sealed class LocalServers : IMonitorServers
             {
                 try
                 {
-                    answer.SetResult(work());
+                    answer.TrySetResult(work());
                 }
                 catch (Exception exception)
                 {
-                    answer.SetException(exception);
+                    answer.TrySetException(exception);
                 }
             },
             "Monitor request");
 
-        return answer.Task;
+        // A world that is unloading can drop what was queued, and nothing would ever finish this. The tab that waits for it
+        // would stay busy until Torch restarted, so it's given up on after a while.
+        using var timeout = new CancellationTokenSource();
+        Task finished = await Task.WhenAny(answer.Task, Task.Delay(s_mostWaited, timeout.Token)).ConfigureAwait(false);
+
+        if (finished != answer.Task)
+            answer.TrySetException(new TimeoutException("The game didn't run Monitor's request. A world may be unloading."));
+        else
+            timeout.Cancel();
+
+        return await answer.Task.ConfigureAwait(false);
     }
 }

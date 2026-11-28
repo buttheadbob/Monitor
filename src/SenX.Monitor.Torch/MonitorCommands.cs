@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 using PluginSdk.Commands;
 using Sandbox;
@@ -27,9 +28,13 @@ namespace SenX.Monitor.Torch;
 [Category("monitor")]
 public sealed class MonitorCommands : CommandModule
 {
-    private const string Options = "Options: --secs=N --top=N --grid=ID --this --player=NAME --faction=TAG --noblocks --block=TYPE";
+    private const string Options = "Options: --secs=N --top=N --grid=ID --this --player=NAME --faction=TAG --noblocks --block=TYPE --alloc";
     private const string GridOptions = Options + " --details --gps";
+
+    // Every row of these is a block, so --noblocks, which leaves blocks out, isn't offered.
+    private const string BlockOptions = "Options: --secs=N --top=N --grid=ID --this --player=NAME --faction=TAG --block=TYPE --alloc";
     private const string ListOptions = "Options: --secs=N --top=N";
+    private const string AllocListOptions = "Options: --secs=N --top=N --alloc";
     private const string PhysicsOptions = "Options: --secs=N --top=N. After a result: --inspect=N --takeme=N --takeme=done";
     private const string OnOrOff = "Use on or off.";
     private const string Root = "monitor ";
@@ -92,11 +97,11 @@ public sealed class MonitorCommands : CommandModule
     [Permission(MyPromoteLevel.Admin)]
     public void Grids() => Run(LagView.Grids, "grids");
 
-    [Command("blocktypes", "Times everything, then lists the costliest block types", Options)]
+    [Command("blocktypes", "Times everything, then lists the costliest block types", BlockOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void BlockTypes() => Run(LagView.BlockTypes, "block types");
 
-    [Command("blocks", "Times everything, then lists the costliest block definitions", Options)]
+    [Command("blocks", "Times everything, then lists the costliest block definitions", BlockOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Blocks() => Run(LagView.Blocks, "block definitions");
 
@@ -108,23 +113,23 @@ public sealed class MonitorCommands : CommandModule
     [Permission(MyPromoteLevel.Admin)]
     public void Factions() => Run(LagView.Factions, "factions");
 
-    [Command("scripts", "Times everything, then lists the costliest programmable blocks", Options)]
+    [Command("scripts", "Times everything, then lists the costliest programmable blocks", BlockOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Scripts() => Run(LagView.Scripts, "scripts");
 
-    [Command("session", "Times everything, then lists the costliest session components", ListOptions)]
+    [Command("session", "Times everything, then lists the costliest session components", AllocListOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Session() => Run(LagView.Session, "session components");
 
-    [Command("entities", "Times everything, then lists the costliest entity types", ListOptions)]
+    [Command("entities", "Times everything, then lists the costliest entity types", AllocListOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Entities() => Run(LagView.Entities, "entity types");
 
-    [Command("logic", "Times everything, then lists the costliest game logic components", ListOptions)]
+    [Command("logic", "Times everything, then lists the costliest game logic components", AllocListOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Logic() => Run(LagView.Logic, "game logic");
 
-    [Command("callbacks", "Times everything, then lists the costliest grid and deferred callbacks", ListOptions)]
+    [Command("callbacks", "Times everything, then lists the costliest grid and deferred callbacks", AllocListOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Callbacks() => Run(LagView.Callbacks, "callbacks");
 
@@ -132,13 +137,17 @@ public sealed class MonitorCommands : CommandModule
     [Permission(MyPromoteLevel.Admin)]
     public void Rpcs() => Run(LagView.Rpcs, "RPCs");
 
-    [Command("mods", "Times everything, then lists the costliest mods and plugins", ListOptions)]
+    [Command("mods", "Times everything, then lists the costliest mods and plugins", AllocListOptions)]
     [Permission(MyPromoteLevel.Admin)]
     public void Mods() => Run(LagView.Mods, "mods and plugins");
 
-    [Command("top", "Latest background totals: grids, blocktypes, blocks, players, factions, entities, session, logic, callbacks, rpcs, rpcssent, scripts or mods")]
+    [Command("top", "Latest background totals: grids, blocktypes, blocks, players, factions, entities, session, logic, callbacks, rpcs, rpcssent, scripts, mods or allocs")]
     [Permission(MyPromoteLevel.Admin)]
     public void Top(string list) => Reply(_ => AdminActions.Top(list));
+
+    [Command("census", "Grids, blocks and PCU from the latest census, with the most common block types")]
+    [Permission(MyPromoteLevel.Admin)]
+    public void Census() => Reply(_ => CensusReport.Latest());
 
     [Command("cleangps", "Removes the GPS markers Monitor sent you")]
     [Permission(MyPromoteLevel.Admin)]
@@ -152,15 +161,43 @@ public sealed class MonitorCommands : CommandModule
     [Permission(MyPromoteLevel.Admin)]
     public void Drill() => ReplyThenHold(context => DrillCommand.Run(context, Words()), () => DrillDown.Running);
 
-    [Command("trigger", "Run automatically when lag is noticed: on or off")]
+    [Command("watch", "Watch for lag, with alerts and automatic runs: on or off")]
     [Permission(MyPromoteLevel.Admin)]
-    public void Trigger() => OnOff(AdminActions.Trigger);
+    public void Watch() => OnOff(on => Keep(saved => AdminActions.Watch(on, saved), _ => settings => settings.Enabled = on));
+
+    [Command("trigger", "The same as watch: on or off")]
+    [Permission(MyPromoteLevel.Admin)]
+    public void Trigger() => OnOff(on => Keep(saved => AdminActions.Watch(on, saved), _ => settings => settings.Enabled = on));
+
+    [Command("debug", "Writes Monitor's info and warning lines to the server log: on or off")]
+    [Permission(MyPromoteLevel.Admin)]
+    public void Debug() => OnOff(on => Keep(saved => AdminActions.Debug(on, saved), _ => settings => settings.DebugLogs = on));
+
+    [Command("stop", "Ends the run that is measuring, without reporting it")]
+    [Permission(MyPromoteLevel.Admin)]
+    public void Stop() => Reply(_ => AdminActions.Stop());
+
+    [Command("advanced", "Advanced measurements: notrunning or allocs, on or off")]
+    [Permission(MyPromoteLevel.Admin)]
+    public void Advanced() => Reply(_ =>
+    {
+        string[] words = Words();
+
+        // Only the one switch the command turned on or off is saved. Asking what's on, a usage reply, or a refusal, such
+        // as Not running on a server that can't read the game thread's CPU time, saves nothing.
+        return Keep(saved => AdminActions.Advanced(words, saved), reply => ChatSettings.AdvancedChange(words, reply));
+    });
+
+    // On Torch the lag settings are Monitor's own saved ones, so what a command turned on or off is saved too: the value
+    // the command set, never the worker's copy read back, which may not hold the saved settings yet straight after a
+    // start. Then saving the Incidents tab keeps it, the tab shows it, and it lasts through a restart. A command that
+    // changed nothing writes nothing. Called on the game thread, straight after the change; the file is written off it.
+    private string Keep(Func<bool, string> command, Func<string, Action<TriggerSettings>?> change) =>
+        ChatSettings.Keep((Context.Plugin as MonitorTorchPlugin)?.Services?.FromChat, command, change);
 
     [Command("detail", "Set background detail: grouped, everything or off")]
     [Permission(MyPromoteLevel.Admin)]
-    public void Detail(string mode) => Reply(_ => Enum.TryParse(mode, ignoreCase: true, out DetailMode parsed)
-        ? AdminActions.Detail(parsed)
-        : "Use grouped, everything or off.");
+    public void Detail(string mode) => Reply(_ => AdminActions.Detail(mode));
 
     // Each command's own name, because that's what a Torch fault can leave at the front of its words.
     private string[] Words([CallerMemberName] string command = "") => CaptureArgs.WordsAfter(Root + command.ToLowerInvariant(), Context.Args);
@@ -196,9 +233,10 @@ public sealed class MonitorCommands : CommandModule
             return;
         }
 
-        var answered = new ManualResetEventSlim();
+        var answered = new ReplyCount();
         ReplyContext context = Who(answered);
         bool started = false;
+        int seen = 0;
 
         void Answer()
         {
@@ -207,18 +245,18 @@ public sealed class MonitorCommands : CommandModule
             started = !before && going();
 
             // That was the first reply, and what's being waited for is the next one.
-            answered.Reset();
+            seen = answered.Count;
         }
 
         Context.Torch.InvokeBlocking(Answer, GameThreadTimeoutMs);
 
         // A report's pages all go out in one go on the game thread, so they've gone once this has run.
-        if (started && answered.Wait(MostHeldMs))
+        if (started && answered.WaitPast(seen, MostHeldMs))
             Context.Torch.InvokeBlocking(() => { }, GameThreadTimeoutMs);
     }
 
     // Kept for later, because a run answers when it finishes, long after this command returned.
-    private ReplyContext Who(ManualResetEventSlim? answered = null)
+    private ReplyContext Who(ReplyCount? answered = null)
     {
         TorchContext torch = Context;
         IMyPlayer? player = torch.Player;
@@ -228,7 +266,52 @@ public sealed class MonitorCommands : CommandModule
         return new ReplyContext(caller, message =>
         {
             torch.Respond(message);
-            answered?.Set();
+            answered?.Add();
         });
+    }
+}
+
+// Counts a command's replies, so it can wait for the next one. Nothing to dispose, because a run may still answer
+// long after the command has returned.
+internal sealed class ReplyCount
+{
+    private readonly object _gate = new();
+    private int _count;
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+                return _count;
+        }
+    }
+
+    public void Add()
+    {
+        lock (_gate)
+        {
+            _count++;
+            System.Threading.Monitor.PulseAll(_gate);
+        }
+    }
+
+    /// <summary>Waits until there have been more than <paramref name="seen"/> replies, or the time is up. True if there have.</summary>
+    public bool WaitPast(int seen, int timeoutMs)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        lock (_gate)
+        {
+            while (_count <= seen)
+            {
+                int left = timeoutMs - (int)clock.ElapsedMilliseconds;
+
+                if (left <= 0 || !System.Threading.Monitor.Wait(_gate, left))
+                    return _count > seen;
+            }
+
+            return true;
+        }
     }
 }

@@ -1,4 +1,4 @@
-using System.Globalization;
+#nullable enable
 using System.Windows.Controls;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
@@ -85,13 +85,13 @@ public sealed class OverviewTab : MonitorTab
         _available.Value = Look.Num(available, "0.0") + " ms";
         _availableAtWorst.Value = Look.Num(availableAtWorst, "0.0") + " ms";
         _frameP99.Value = Look.Num(latest?.FrameP99, "0.0") + " ms";
-        _players.Value = census?.OnlinePlayers.ToString(CultureInfo.CurrentCulture) ?? "-";
+        _players.Value = Look.Count(census?.OnlinePlayers);
         _ping.Value = Look.Num(census?.PingMean, "0.0") + " ms";
         _sending.Value = Look.Num(latest?.SentKb, "0") + " KB/s";
-        _grids.Value = census?.Grids.ToString(CultureInfo.CurrentCulture) ?? "-";
-        _blocks.Value = census?.Blocks.ToString("N0", CultureInfo.CurrentCulture) ?? "-";
-        _pcu.Value = census?.Pcu.ToString("N0", CultureInfo.CurrentCulture) ?? "-";
-        _memory.Value = (census?.WorkingSetMb.ToString("N0", CultureInfo.CurrentCulture) ?? "-") + " MB";
+        _grids.Value = Look.Count(census?.Grids);
+        _blocks.Value = Look.Count(census?.Blocks);
+        _pcu.Value = Look.Count(census?.Pcu);
+        _memory.Value = Look.Count(census?.WorkingSetMb) + " MB";
         _gc.Value = store.GcMode(ServerId);
 
         List<string> unusual = Services.Baselines.UnusualNow(ServerId);
@@ -108,13 +108,13 @@ public sealed class OverviewTab : MonitorTab
         List<EventRow> events = markers
             .Where(marker => marker.Kind != StoredMarkerKind.ThreadJump)
             .Take(EventRows)
-            .Select(marker => new EventRow(marker.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), marker.Text))
+            .Select(marker => new EventRow(Look.When(marker.Time), marker.Text))
             .ToList();
 
         List<EventRow> jumps = markers
             .Where(marker => marker.Kind == StoredMarkerKind.ThreadJump)
             .Take(EventRows)
-            .Select(marker => new EventRow(marker.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), marker.Text))
+            .Select(marker => new EventRow(Look.When(marker.Time), marker.Text))
             .ToList();
 
         _eventsSection.Visibility = Look.VisibleIf(events.Count > 0);

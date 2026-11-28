@@ -1,34 +1,35 @@
 using System;
+using System.Globalization;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class StorageTests
+public class StorageTests
 {
     public StorageTests() => TestSetup.Reset();
 
-    private static void Write(RecordRing ring, long value)
+    private static void Write(RecordRing<long> ring, long value)
     {
-        *(long*)ring.Reserve() = value;
+        ring.Reserve() = value;
         ring.Commit();
     }
 
     [Fact]
     public void Ring_rejects_a_capacity_that_is_not_a_power_of_two() =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RecordRing(8, 100));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RecordRing<long>(100));
 
     [Fact]
     public void Ring_returns_what_was_written_in_order()
     {
-        var ring = new RecordRing(8, 16);
+        var ring = new RecordRing<long>(16);
         for (long i = 0; i < 10; i++)
             Write(ring, i * 3);
 
         long value;
         for (long i = 0; i < 10; i++)
         {
-            Assert.True(ring.TryCopy(i, (byte*)&value));
+            Assert.True(ring.TryCopy(i, out value));
             Assert.Equal(i * 3, value);
         }
     }
@@ -36,25 +37,25 @@ public unsafe class StorageTests
     [Fact]
     public void Ring_refuses_records_not_written_yet()
     {
-        var ring = new RecordRing(8, 16);
+        var ring = new RecordRing<long>(16);
         Write(ring, 1L);
 
         long value;
-        Assert.False(ring.TryCopy(1L, (byte*)&value));
-        Assert.False(ring.TryCopy(-1L, (byte*)&value));
+        Assert.False(ring.TryCopy(1L, out value));
+        Assert.False(ring.TryCopy(-1L, out value));
     }
 
     [Fact]
     public void Ring_refuses_overwritten_records_rather_than_returning_wrong_ones()
     {
-        var ring = new RecordRing(8, 16);
+        var ring = new RecordRing<long>(16);
         for (long i = 0; i < 100; i++)
             Write(ring, i);
 
         long value;
-        Assert.False(ring.TryCopy(10L, (byte*)&value));
+        Assert.False(ring.TryCopy(10L, out value));
         Assert.Equal(100L - 16L + 2L, ring.Oldest);
-        Assert.True(ring.TryCopy(ring.Oldest, (byte*)&value));
+        Assert.True(ring.TryCopy(ring.Oldest, out value));
         Assert.Equal(ring.Oldest, value);
     }
 
@@ -134,13 +135,9 @@ public unsafe class StorageTests
         var writePrevious = new uint[columns];
         var readPrevious = new uint[columns];
 
-        fixed (uint* input = source, output = decoded, wp = writePrevious, rp = readPrevious)
-        fixed (byte* bytes = encoded)
-        {
-            int length = DeltaCodec.Encode(input, rows, columns, wp, bytes, encoded.Length);
-            Assert.True(length > 0);
-            Assert.True(DeltaCodec.Decode(bytes, length, rows, columns, rp, output));
-        }
+        int length = DeltaCodec.Encode(source, rows, columns, writePrevious, encoded);
+        Assert.True(length > 0);
+        Assert.True(DeltaCodec.Decode(encoded.AsSpan(0, length), rows, columns, readPrevious, decoded));
 
         Assert.Equal(source, decoded);
     }
@@ -151,16 +148,12 @@ public unsafe class StorageTests
         uint[] source = { 0u, uint.MaxValue, 0u, uint.MaxValue, 1u, uint.MaxValue - 1 };
         var decoded = new uint[source.Length];
         var encoded = new byte[64];
-        uint writePrevious = 0;
-        uint readPrevious = 0;
+        var writePrevious = new uint[1];
+        var readPrevious = new uint[1];
 
-        fixed (uint* input = source, output = decoded)
-        fixed (byte* bytes = encoded)
-        {
-            int length = DeltaCodec.Encode(input, source.Length, 1, &writePrevious, bytes, encoded.Length);
-            Assert.True(length > 0);
-            Assert.True(DeltaCodec.Decode(bytes, length, source.Length, 1, &readPrevious, output));
-        }
+        int length = DeltaCodec.Encode(source, source.Length, 1, writePrevious, encoded);
+        Assert.True(length > 0);
+        Assert.True(DeltaCodec.Decode(encoded.AsSpan(0, length), source.Length, 1, readPrevious, decoded));
 
         Assert.Equal(source, decoded);
     }
@@ -175,15 +168,11 @@ public unsafe class StorageTests
         var writePrevious = new uint[columns];
         var readPrevious = new uint[columns];
 
-        fixed (uint* input = source, output = decoded, wp = writePrevious, rp = readPrevious)
-        fixed (byte* bytes = encoded)
-        {
-            int first = DeltaCodec.Encode(input, 6, columns, wp, bytes, encoded.Length);
-            int second = DeltaCodec.Encode(input + 6 * columns, 4, columns, wp, bytes + first, encoded.Length - first);
+        int first = DeltaCodec.Encode(source, 6, columns, writePrevious, encoded);
+        int second = DeltaCodec.Encode(source.AsSpan(6 * columns), 4, columns, writePrevious, encoded.AsSpan(first));
 
-            Assert.True(DeltaCodec.Decode(bytes, first, 6, columns, rp, output));
-            Assert.True(DeltaCodec.Decode(bytes + first, second, 4, columns, rp, output + 6 * columns));
-        }
+        Assert.True(DeltaCodec.Decode(encoded.AsSpan(0, first), 6, columns, readPrevious, decoded));
+        Assert.True(DeltaCodec.Decode(encoded.AsSpan(first, second), 4, columns, readPrevious, decoded.AsSpan(6 * columns)));
 
         Assert.Equal(source, decoded);
     }
@@ -195,11 +184,7 @@ public unsafe class StorageTests
         var encoded = new byte[8];
         var previous = new uint[8];
 
-        fixed (uint* input = source, wp = previous)
-        fixed (byte* bytes = encoded)
-        {
-            Assert.Equal(-1, DeltaCodec.Encode(input, 10, 8, wp, bytes, encoded.Length));
-        }
+        Assert.Equal(-1, DeltaCodec.Encode(source, 10, 8, previous, encoded));
     }
 
     [Fact]
@@ -211,12 +196,8 @@ public unsafe class StorageTests
         var readPrevious = new uint[8];
         var decoded = new uint[source.Length];
 
-        fixed (uint* input = source, output = decoded, wp = writePrevious, rp = readPrevious)
-        fixed (byte* bytes = encoded)
-        {
-            int length = DeltaCodec.Encode(input, 4, 8, wp, bytes, encoded.Length);
-            Assert.False(DeltaCodec.Decode(bytes, length / 2, 4, 8, rp, output));
-        }
+        int length = DeltaCodec.Encode(source, 4, 8, writePrevious, encoded);
+        Assert.False(DeltaCodec.Decode(encoded.AsSpan(0, length / 2), 4, 8, readPrevious, decoded));
     }
 
     [Fact]
@@ -227,15 +208,15 @@ public unsafe class StorageTests
         uint[] source = Series(rows, columns, 12);
         var encoded = new byte[source.Length * 5];
         var previous = new uint[columns];
-        int length;
 
-        fixed (uint* input = source, wp = previous)
-        fixed (byte* bytes = encoded)
-        {
-            length = DeltaCodec.Encode(input, rows, columns, wp, bytes, encoded.Length);
-        }
+        int length = DeltaCodec.Encode(source, rows, columns, previous, encoded);
 
-        int json = string.Join(",", source).Length;
-        Assert.True(length < json / 2, $"Encoded {length} bytes against {json} of JSON.");
+        // The length of the numbers written out with a comma between each, as JSON would hold them.
+        int json = source.Length - 1;
+
+        foreach (uint value in source)
+            json += value.ToString(CultureInfo.InvariantCulture).Length;
+
+        Assert.True(length < json / 2, $"Encoded {length.ToString(CultureInfo.InvariantCulture)} bytes against {json.ToString(CultureInfo.InvariantCulture)} of JSON.");
     }
 }

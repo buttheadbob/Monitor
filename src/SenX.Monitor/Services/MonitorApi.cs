@@ -1,7 +1,8 @@
+#nullable enable
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Api;
 using SenX.Monitor.Contracts;
 
@@ -27,9 +28,9 @@ public sealed class MonitorApi : IMonitorApi
     private readonly MonitorCollector _collector;
     private readonly MonitorIncidents _incidents;
     private readonly MonitorSettings _settings;
-    private readonly ILogger<MonitorApi> _logger;
-    private readonly ConcurrentDictionary<string, MonitorTools> _tools = new();
-    private readonly ConcurrentDictionary<string, DateTime> _nextInspect = new();
+    private readonly IMonitorLogger _logger;
+    private readonly ConcurrentDictionary<string, MonitorTools> _tools = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTime> _nextInspect = new(StringComparer.Ordinal);
     private readonly Channel<Action> _queue = Channel.CreateBounded<Action>(new BoundedChannelOptions(QueuedEvents)
     {
         FullMode = BoundedChannelFullMode.DropOldest,
@@ -45,7 +46,7 @@ public sealed class MonitorApi : IMonitorApi
         MonitorIncidents incidents,
         MonitorSettings settings,
         IHostApplicationLifetime lifetime,
-        ILogger<MonitorApi> logger)
+        IMonitorLogger logger)
     {
         _servers = servers;
         _store = store;
@@ -61,7 +62,7 @@ public sealed class MonitorApi : IMonitorApi
         store.MarkerAdded += (server, marker) => Queue(EventRecorded, ToEvent(server, marker));
         incidents.Changed += (server, incident) => Queue(IncidentChanged, new MonitorIncident(server, incident.Id, incident.Opened, incident.Closed, incident.Reason, incident.LowestSim));
 
-        _ = Task.Run(() => DeliverAsync(lifetime.ApplicationStopping));
+        _ = Task.Run(() => DeliverAsync(lifetime.ApplicationStopping), lifetime.ApplicationStopping);
     }
 
     public event Action<MonitorRunFinished>? RunFinished;
@@ -73,21 +74,42 @@ public sealed class MonitorApi : IMonitorApi
     /// <summary>For the tools, which build the sample only if someone wants it.</summary>
     internal event Action<(string Server, DateTime Time, DateTime Since)>? SampleKept;
 
-    /// <summary>Puts a request that changes the server in the log, with who asked.</summary>
-    internal void NoteRequest(string requestedBy, string what) => _logger.LogInformation("{RequestedBy} asked Monitor to {What}.", requestedBy, what);
+    /// <summary>
+    /// Puts a request that changes the server in the log, with who asked: a plugin, or an admin on Monitor's page. It is a
+    /// note, which the Debug logs setting never hides, because a record of who rebuilt methods on a live server has to be
+    /// there whatever it says.
+    /// </summary>
+    internal void NoteRequest(string requestedBy, string what) => _logger.LogNote("{RequestedBy} asked Monitor to {What}.", requestedBy, what);
 
-    public int Version => 4;
+    public int Version => 5;
 
     public IMonitorTools For(string server) => ToolsFor(server);
 
     /// <summary>The tools for one server. Torch's plugin hands its own to other plugins, as what they get from <see cref="MonitorServerApi"/>.</summary>
-    public MonitorTools ToolsFor(string server) =>
-        _tools.GetOrAdd(server, id => new MonitorTools(id, this, _servers, _store, _runs, _collector, _incidents, _settings, _nextInspect));
+    public MonitorTools ToolsFor(string server)
+    {
+        if (_tools.TryGetValue(server, out MonitorTools? tools))
+            return tools;
+
+        // Made under a lock, so two callers can't both make one: each listens for runs, and a spare would never stop.
+        lock (_toolsGate)
+        {
+            if (!_tools.TryGetValue(server, out tools))
+            {
+                tools = new MonitorTools(server, this, _servers, _store, _runs, _collector, _incidents, _settings, _nextInspect);
+                _tools[server] = tools;
+            }
+
+            return tools;
+        }
+    }
+
+    private readonly object _toolsGate = new();
 
     public IReadOnlyList<MonitorServerInfo> Servers()
     {
         DateTime now = DateTime.UtcNow;
-        var servers = new Dictionary<string, MonitorServerInfo>();
+        var servers = new Dictionary<string, MonitorServerInfo>(StringComparer.Ordinal);
 
         foreach (KnownServer known in _store.KnownServers())
             servers[known.Id] = new MonitorServerInfo(known.Id, known.Name, known.Cluster, false, known.LastSeen);
@@ -104,7 +126,7 @@ public sealed class MonitorApi : IMonitorApi
             return null;
 
         double[] split = FrameParts.Split(point);
-        var parts = new Dictionary<string, double>(split.Length);
+        var parts = new Dictionary<string, double>(split.Length, StringComparer.Ordinal);
 
         for (int part = 0; part < split.Length; part++)
             parts[FrameParts.All[part].Name] = split[part];
@@ -124,7 +146,7 @@ public sealed class MonitorApi : IMonitorApi
     }
 
     public IReadOnlyList<MonitorSavedRun> SavedRuns(string server) =>
-        _runs.List(server).Select(run => new MonitorSavedRun(run.Id, run.Time, run.Seconds, run.SimSpeed, run.AverageFrameMs)).ToList();
+        _runs.List(server).ConvertAll(run => new MonitorSavedRun(run.Id, run.Time, run.Seconds, run.SimSpeed, run.AverageFrameMs));
 
     public void KeepFresh(string server) => _collector.Watch(server);
 
@@ -136,7 +158,7 @@ public sealed class MonitorApi : IMonitorApi
             {
                 MonitorSource.Run => await RunAsync(request, cancellationToken).ConfigureAwait(false),
                 MonitorSource.History => FromHistory(request),
-                _ => FromSavedRun(request),
+                _ => await FromSavedRunAsync(request, cancellationToken).ConfigureAwait(false),
             };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -153,7 +175,7 @@ public sealed class MonitorApi : IMonitorApi
             return ReplyBuilder.Refused(request, "A run needs to say who asked for it.");
 
         if (request.Seconds < 1 || request.Seconds > MaxRunSeconds)
-            return ReplyBuilder.Refused(request, "Seconds must be from 1 to " + MaxRunSeconds + ".");
+            return ReplyBuilder.Refused(request, "Seconds must be from 1 to " + MaxRunSeconds.ToString(CultureInfo.InvariantCulture) + ".");
 
         if (_servers.Connected().FirstOrDefault(server => server.HistoryId == request.Server) is not { } target)
             return ReplyBuilder.Refused(request, NotConnected);
@@ -178,13 +200,13 @@ public sealed class MonitorApi : IMonitorApi
             : ReplyBuilder.FromRun(request, outcome.Result, outcome.RunId, DateTime.UtcNow);
     }
 
-    private MonitorReply FromSavedRun(MonitorRequest request)
+    private async Task<MonitorReply> FromSavedRunAsync(MonitorRequest request, CancellationToken cancellationToken)
     {
         SavedRunInfo? saved = request.RunId == null
             ? _runs.List(request.Server).FirstOrDefault()
-            : _runs.List(request.Server).FirstOrDefault(run => run.Id == request.RunId);
+            : _runs.List(request.Server).Find(run => run.Id == request.RunId);
 
-        if (saved == null || _runs.Load(request.Server, saved.Id) is not { } run)
+        if (saved == null || await _runs.LoadAsync(request.Server, saved.Id, cancellationToken).ConfigureAwait(false) is not { } run)
             return ReplyBuilder.Refused(request, "There's no saved run like that.");
 
         return ReplyBuilder.FromRun(request, run, saved.Id, saved.Time);
@@ -197,7 +219,7 @@ public sealed class MonitorApi : IMonitorApi
         DateTime to = request.To;
 
         if (to <= from)
-            return ReplyBuilder.Refused(request, "A range has to end after it starts, and history only goes back " + _settings.RetentionDays + " days.");
+            return ReplyBuilder.Refused(request, "A range has to end after it starts, and history only goes back " + _settings.RetentionDays.ToString(CultureInfo.InvariantCulture) + " days.");
 
         WindowSummary summary = _windows.Summarize(request.Server, from, to);
         IReadOnlyCollection<MonitorList> lists = ReplyBuilder.ListsFor(request);
@@ -214,9 +236,9 @@ public sealed class MonitorApi : IMonitorApi
             Frame = ToFrame(summary),
             PartsMs = ToParts(summary),
             Lists = lists.Select(list => HistoryList(list, rows)).ToList(),
-            Timeline = _store.Points(request.Server, from, to, MaxTimelinePoints).Select(ToPoint).ToList(),
-            World = _store.Census(request.Server, from, to).Select(row => ToWorld(row.Time, row.Row)).ToList(),
-            Events = _store.Markers(request.Server, from, to).Select(marker => ToEvent(request.Server, marker)).ToList(),
+            Timeline = _store.Points(request.Server, from, to, MaxTimelinePoints).ConvertAll(ToPoint),
+            World = _store.Census(request.Server, from, to).ConvertAll(row => ToWorld(row.Time, row.Row)),
+            Events = _store.Markers(request.Server, from, to).ConvertAll(marker => ToEvent(request.Server, marker)),
         };
     }
 
@@ -237,6 +259,7 @@ public sealed class MonitorApi : IMonitorApi
                     BytesPerSecond = row.BytesPerSecond,
                     Blocks = row.Blocks,
                     Grids = row.Grids,
+                    AllocKb = row.AllocKb,
                 })
                 .ToList(),
         };
@@ -254,7 +277,7 @@ public sealed class MonitorApi : IMonitorApi
 
     internal static Dictionary<string, double> ToParts(WindowSummary summary)
     {
-        var parts = new Dictionary<string, double>(summary.Parts.Count);
+        var parts = new Dictionary<string, double>(summary.Parts.Count, StringComparer.Ordinal);
 
         if (!summary.HasData)
             return parts;

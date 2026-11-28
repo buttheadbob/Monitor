@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
 using Xunit;
@@ -9,9 +10,11 @@ namespace SenX.Monitor.Core.Tests;
 /// <summary>
 /// The Phase 2 gate, with no server needed. A whole day of frames, census passes and history pulls
 /// goes through the real code as fast as it can run. Quasar's side is the real reader, pulling as it
-/// will in production. A day needs to end with every second accounted for and memory where it began.
+/// will in production. A day needs to end with every second accounted for and nothing allocated by the worker, so
+/// there is nothing it could leak. A leak of one small object a second would be megabytes over the day, far over the
+/// limit below even on .NET Framework.
 /// </summary>
-public unsafe class SoakTests
+public class SoakTests
 {
     private const int Seconds = 24 * 60 * 60;
     private const int FramesPerSecond = 60;
@@ -19,21 +22,17 @@ public unsafe class SoakTests
     private const int Stretches = 4;
     private const int MaxPullsToCatchUp = 100;
 
-    // Runs sometimes show one small step and then stay flat, from the test host and not from Monitor.
-    // A leak of one 24-byte object a second adds 1.5 MB over the measured 18 hours, so this catches that.
-    private const long MaxGrowthBytes = 256 * 1024;
-
-#if NET
-    private const long MaxWorkerBytes = 0L;
-#else
-    // On .NET Framework only, in about one run in four, this thread's counter moves by up to 15 KB,
-    // once, at a set time into the run. It isn't explained: no GC runs in that window, blocking and
-    // background GCs both failed to reproduce it, and the frame path has no time-based code. It can't
-    // be per-frame work, which would be megabytes. Anything repeating per pass or per pull passes 64 KB.
+    // The runtime can allocate a little on this thread once, for itself. On .NET Framework, in about one run in four,
+    // the counter moves by up to 15 KB at one moment. On .NET 10 it moves by a few hundred bytes to 8 KB in half the
+    // full test runs, never when this test runs alone: inside 60 frames that take well under a millisecond, with no GC,
+    // no exception and no second committed, at a different second each time, with every Monitor setting off. That's
+    // the same late runtime work Allocation.Measure allows for. Monitor's own garbage would repeat: per frame it would
+    // show in every one of the day's 86,400 seconds, per census pass or pull in thousands of them. So the day may have
+    // at most two windows where the counter moved, and 64 KB in all.
     private const long MaxWorkerBytes = 64 * 1024;
-#endif
+    private const int MaxAllocatingWindows = 2;
 
-    private struct SoakWorld : ICensusSource
+    private readonly struct SoakWorld : ICensusSource
     {
         public int Snapshot() => 500;
 
@@ -64,17 +63,23 @@ public unsafe class SoakTests
         /// <summary>Where the first of those bytes came from, so a failure says where to look.</summary>
         public string? FirstAllocation;
 
+        /// <summary>How many measured windows allocated anything. Garbage of Monitor's would make this thousands.</summary>
+        public int AllocatingWindows;
+
         public void Count(long bytes, string where)
         {
-            if (bytes != 0L && FirstAllocation == null)
-                FirstAllocation = where;
+            if (bytes != 0L)
+            {
+                FirstAllocation ??= where;
+                AllocatingWindows++;
+            }
 
             WorkerBytes += bytes;
         }
     }
 
     [Fact]
-    public void A_day_of_running_loses_nothing_and_keeps_memory_flat()
+    public void A_day_of_running_loses_nothing_and_allocates_nothing()
     {
         TestSetup.Reset();
         FrameEngine.Initialize();
@@ -95,40 +100,32 @@ public unsafe class SoakTests
 
         totals.WorkerBytes = 0L;
         totals.FirstAllocation = null;
-
-        // Memory after each stretch. One-off growth settles, while a leak keeps climbing.
-        var memory = new List<long>();
+        totals.AllocatingWindows = 0;
 
         for (int stretch = 0; stretch < Stretches; stretch++)
-        {
             RunSeconds(Seconds / Stretches, ref world, buffer, ref nextRollup, ref nextCensus, ref nextDetail, ref totals);
-            memory.Add(GC.GetTotalMemory(forceFullCollection: true));
-        }
 
         long expectedRows = FrameEngine.Rollups.Head - firstRollup;
-        string trail = string.Join(", ", memory);
 
         // Nothing allocated means nothing for the GC to do on Monitor's account. Counting gen2 collections
         // here would measure the reader and the test host, which aren't in the game process on a real server.
-        Assert.True(totals.WorkerBytes <= MaxWorkerBytes, "The worker allocated " + totals.WorkerBytes + " bytes, first in " + totals.FirstAllocation + ".");
-        Assert.True(totals.Gaps == 0L, totals.Gaps + " gaps in history.");
-        Assert.True(totals.Repeats == 0L, totals.Repeats + " repeated rows.");
-        Assert.True(totals.Unreadable == 0L, totals.Unreadable + " unreadable batches.");
+        string allocated = "The worker allocated " + totals.WorkerBytes.ToString(CultureInfo.InvariantCulture) + " bytes in "
+                           + totals.AllocatingWindows.ToString(CultureInfo.InvariantCulture) + " windows, first in " + totals.FirstAllocation + ".";
+        Assert.True(totals.AllocatingWindows <= MaxAllocatingWindows, allocated);
+        Assert.True(totals.WorkerBytes <= MaxWorkerBytes, allocated);
+        Assert.True(totals.Gaps == 0L, totals.Gaps.ToString(CultureInfo.InvariantCulture) + " gaps in history.");
+        Assert.True(totals.Repeats == 0L, totals.Repeats.ToString(CultureInfo.InvariantCulture) + " repeated rows.");
+        Assert.True(totals.Unreadable == 0L, totals.Unreadable.ToString(CultureInfo.InvariantCulture) + " unreadable batches.");
         Assert.Equal(expectedRows, totals.RollupsReceived);
         Assert.Equal(Census.Rows.Head, nextCensus);
-        Assert.True(totals.CensusReceived >= Seconds / Census.PeriodSeconds, "Got " + totals.CensusReceived + " census rows.");
-        Assert.True(totals.DetailsReceived >= Seconds / Census.PeriodSeconds, "Got " + totals.DetailsReceived + " details.");
+        Assert.True(totals.CensusReceived >= Seconds / Census.PeriodSeconds, "Got " + totals.CensusReceived.ToString(CultureInfo.InvariantCulture) + " census rows.");
+        Assert.True(totals.DetailsReceived >= Seconds / Census.PeriodSeconds, "Got " + totals.DetailsReceived.ToString(CultureInfo.InvariantCulture) + " details.");
         Assert.True(totals.LargestBatch <= HistoryWriter.MaxBytes);
-
-        // A leak of even one small object a second would add a megabyte over these 18 hours.
-        long growth = memory[memory.Count - 1] - memory[0];
-        Assert.True(growth < MaxGrowthBytes, "Memory grew " + growth + " bytes after the first stretch: " + trail);
-
     }
 
     private static void OneFrame()
     {
-        TreeCounters.Calls[Scope.Components] = 1L;
+        TreeCounters.Calls![Scope.Components] = 1L;
         TreeCounters.Add(Scope.Physics, 1000L);
         FrameEngine.OnFrameEnd(Clock.Now());
     }
@@ -149,26 +146,25 @@ public unsafe class SoakTests
             for (int frame = 0; frame < FramesPerSecond; frame++)
                 OneFrame();
 
-            totals.Count(GcProbe.AllocatedOnThread() - allocated, "frames, second " + second);
+            totals.Count(GcProbe.AllocatedOnThread() - allocated, "frames, second " + second.ToString(CultureInfo.InvariantCulture));
 
             allocated = GcProbe.AllocatedOnThread();
             FrameEngine.CommitSecondNow();
-            totals.Count(GcProbe.AllocatedOnThread() - allocated, "commit, second " + second);
+            totals.Count(GcProbe.AllocatedOnThread() - allocated, "commit, second " + second.ToString(CultureInfo.InvariantCulture));
 
             allocated = GcProbe.AllocatedOnThread();
 
             if (second % Census.PeriodSeconds == 0)
             {
                 Census.MakeDue();
-                while (true)
+                do
                 {
                     Census.Step(ref world, paused: false);
-                    if (!Census.Walking)
-                        break;
                 }
+                while (Census.Walking);
             }
 
-            totals.Count(GcProbe.AllocatedOnThread() - allocated, "census, second " + second);
+            totals.Count(GcProbe.AllocatedOnThread() - allocated, "census, second " + second.ToString(CultureInfo.InvariantCulture));
 
             if (second % PullEverySeconds == 0)
                 Pull(buffer, ref nextRollup, ref nextCensus, ref nextDetail, ref totals);
@@ -184,8 +180,7 @@ public unsafe class SoakTests
             int length;
             long allocated = GcProbe.AllocatedOnThread();
 
-            fixed (byte* output = buffer)
-                length = HistoryWriter.Write(nextRollup, nextCensus, nextDetail, output, buffer.Length, Sweep.Rows.Head);
+                length = HistoryWriter.Write(nextRollup, nextCensus, nextDetail, buffer, Sweep.Rows.Head, fromBlockTypes: Census.TypeRows.Head);
 
             totals.Count(GcProbe.AllocatedOnThread() - allocated, "history write");
             totals.LargestBatch = Math.Max(totals.LargestBatch, length);

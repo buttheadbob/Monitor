@@ -101,8 +101,23 @@ internal sealed class ScriptedServers : IMonitorServers
     public Task<DrillStartResponse> StartDrillAsync(string serverId, DrillStartRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<DrillResultResponse> DrillResultAsync(string serverId, DrillResultRequest request, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    /// <summary>Which server each drill-down and audit result was asked of, in order.</summary>
+    public List<string> ResultsAskedOf { get; } = [];
+
+    /// <summary>Answers a drill-down result by server id, when a test sets it.</summary>
+    public Func<string, DrillResultResponse>? DrillResult { get; set; }
+
+    /// <summary>Answers an audit result by server id, when a test sets it.</summary>
+    public Func<string, AuditResultResponse>? AuditResult { get; set; }
+
+    public Task<DrillResultResponse> DrillResultAsync(string serverId, DrillResultRequest request, CancellationToken cancellationToken)
+    {
+        if (DrillResult == null)
+            throw new NotSupportedException();
+
+        ResultsAskedOf.Add(serverId);
+        return Task.FromResult(DrillResult(serverId));
+    }
 
     public Task<PatchListResponse> ListPatchesAsync(string serverId, PatchListRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -110,8 +125,14 @@ internal sealed class ScriptedServers : IMonitorServers
     public Task<AuditStartResponse> StartAuditAsync(string serverId, AuditStartRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<AuditResultResponse> AuditResultAsync(string serverId, AuditResultRequest request, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    public Task<AuditResultResponse> AuditResultAsync(string serverId, AuditResultRequest request, CancellationToken cancellationToken)
+    {
+        if (AuditResult == null)
+            throw new NotSupportedException();
+
+        ResultsAskedOf.Add(serverId);
+        return Task.FromResult(AuditResult(serverId));
+    }
 
     public Task<byte[]> PullHistoryAsync(string serverId, HistoryPullRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

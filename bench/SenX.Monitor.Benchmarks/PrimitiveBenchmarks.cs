@@ -5,16 +5,16 @@ using SenX.Monitor.Core;
 namespace SenX.Monitor.Benchmarks;
 
 /// <summary>Cost of each hot-path primitive on its own, measured with the real default table sizes.</summary>
-public unsafe class PrimitiveBenchmarks
+public class PrimitiveBenchmarks
 {
     private const int Site = 21;
     private const int LoadedEntities = 100_000;
 
     private long[] _ids = Array.Empty<long>();
     private int _next;
-    private Action _callback = () => { };
+    private readonly Action _callback = () => { };
     private LogHistogram _histogram = null!;
-    private RecordRing _ring = null!;
+    private RecordRing<FrameRecord> _ring = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -33,7 +33,7 @@ public unsafe class PrimitiveBenchmarks
         {
             random.NextBytes(buffer);
             _ids[i] = BitConverter.ToInt64(buffer, 0) | 1L;
-            Recorder.AddEntity(Site, Phase.Before, _ids[i], 10L, 0);
+            Recorder.AddEntity(Site, Phase.Before, _ids[i], 10L, 0, out _);
         }
 
         for (int i = _ids.Length - 1; i > 0; i--)
@@ -43,7 +43,7 @@ public unsafe class PrimitiveBenchmarks
         }
 
         _histogram = new LogHistogram();
-        _ring = new RecordRing(160, 1 << 14);
+        _ring = new RecordRing<FrameRecord>(1 << 14);
     }
 
     private long NextId()
@@ -72,13 +72,13 @@ public unsafe class PrimitiveBenchmarks
     public bool SamplerHit() => Sampler.Hit(NextId(), Site, 3);
 
     [Benchmark(Description = "Thread block lookup (TLS)")]
-    public long ThreadBlockLookup() => (long)ThreadBlocks.Current();
+    public ThreadBlock? ThreadBlockLookup() => ThreadBlocks.Current();
 
     [Benchmark(Description = "Tree counter add")]
     public void TreeAdd() => TreeCounters.Add(Site, 100L);
 
     [Benchmark(Description = "Record entity, loaded table, random order")]
-    public void RecordEntity() => Recorder.AddEntity(Site, Phase.Before, NextId(), 100L, 3);
+    public void RecordEntity() => Recorder.AddEntity(Site, Phase.Before, NextId(), 100L, 3, out _);
 
     [Benchmark(Description = "Record key")]
     public void RecordKey() => Recorder.AddKey(Site, 77L, 100L, 3);
@@ -92,7 +92,7 @@ public unsafe class PrimitiveBenchmarks
     [Benchmark(Description = "Ring reserve and commit")]
     public void RingWrite()
     {
-        _ring.Reserve();
+        _ring.Reserve().Frame = 1UL;
         _ring.Commit();
     }
 

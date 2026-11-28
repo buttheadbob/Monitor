@@ -4,8 +4,10 @@
 @using SenX.Monitor.Contracts
 @implements IDisposable
 @inject IMonitorServers Servers
+@inject MonitorPageState Page
 @inject IAuthorizationService Authorization
 @inject AuthenticationStateProvider Authentication
+@inject MonitorRequestLog Requests
 
 <p class="monitor-hint">Looks inside a plugin, a mod or the game by timing what a method calls, with no help from whoever wrote it. This rebuilds the method while the server runs, so it takes a moment on the game thread, and it comes out by itself. It stops early if the timing costs too much.</p>
 
@@ -15,56 +17,59 @@
 }
 else
 {
-    <div class="monitor-row">
-        <label>Find <input type="search" @bind="_search" /></label>
-        <button type="button" @onclick="SearchAsync">Search</button>
-        <label>Time for <input type="number" min="1" max="120" @bind="_seconds" /> seconds</label>
-    </div>
+    <form class="monitor-row" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+        <label>Find <input type="search" @bind="_state.Search" /></label>
+        <button type="submit" class="monitor-secondary" disabled="@(_state.Until != null)">Search</button>
+        <label>Time for <input type="number" min="1" max="120" @bind="_state.Seconds" /> seconds</label>
+    </form>
 
-    @if (_message != null)
+    @if (_state.Message != null)
     {
-        <p class="monitor-notice">@_message</p>
+        <p class="monitor-notice">@_state.Message</p>
     }
 
-    @if (_roots.Count > 0 && _result == null && !_running)
+    @if (_state.Roots.Count > 0 && _state.Result == null && _state.Until == null)
     {
         <table class="monitor-table">
-            <thead><tr><th>Method</th><th>Whose</th><th></th></tr></thead>
+            <thead><tr><th class="monitor-text">Method</th><th class="monitor-text">Whose</th><th><span class="monitor-visually-hidden">Actions</span></th></tr></thead>
             <tbody>
-                @foreach (DrillRoot root in _roots)
+                @foreach (DrillRoot root in _state.Roots)
                 {
                     <tr>
-                        <td>@root.Name</td>
-                        <td>@root.Owner</td>
-                        <td class="monitor-actions"><button type="button" @onclick="() => DrillAsync(root.Id, root.Name)">Look inside</button></td>
+                        <td class="monitor-text" title="@root.Name">@root.Name</td>
+                        <td class="monitor-text">@root.Owner</td>
+                        <td class="monitor-actions"><button type="button" aria-label="@("Look inside " + root.Name)" @onclick="() => DrillAsync(root.Id, root.Name)">Look inside</button></td>
                     </tr>
                 }
             </tbody>
         </table>
     }
 
-    @if (_trail.Count > 0)
+    @if (_state.Trail.Count > 0)
     {
         <p class="monitor-hint">
-            @foreach ((string id, string name) in _trail.ToList())
+            @foreach ((string id, string name) in _state.Trail.ToList())
             {
-                <button type="button" class="monitor-entity-action" disabled="@_running" @onclick="() => BackToAsync(id, name)">@name</button>
+                <button type="button" class="monitor-entity-action" disabled="@(_state.Until != null)" @onclick="() => BackToAsync(id, name)">@name</button>
             }
         </p>
     }
 
-    @if (_running)
+    @if (_state.Until is { } until && _state.Trail.Count > 0)
     {
-        <p class="monitor-hint">Timing what @_trail[^1].Name calls.</p>
+        <p class="monitor-notice">Timing what @_state.Trail[^1].Name calls, @SecondsLeft(until) left.</p>
     }
 
-    @if (_result is { } result)
+    @* The count changes every second, so it isn't a status. This says once that it started and once that it ended. *@
+    <span class="monitor-visually-hidden" role="status">@(_state.Until != null ? "Timing." : string.Empty)</span>
+
+    @if (_state.Result is { } result)
     {
         <div class="monitor-tiles">
             <div class="monitor-stat"><span>Calls</span><b>@Num(result.CallsPerFrame, "0.##")/f</b></div>
             <div class="monitor-stat"><span>Main</span><b>@Num(result.MainMs, "0.00") ms/f</b></div>
-            <div class="monitor-stat"><span>Workers</span><b>@Num(result.WorkerMs, "0.00") ms/f</b></div>
-            <div class="monitor-stat" title="Main thread time not in anything it called."><span>Its own work</span><b>@Num(result.SelfMs, "0.00") ms/f</b></div>
+            <div class="monitor-stat"><span>Work</span><b>@Num(result.WorkerMs, "0.00") ms/f</b></div>
+            <div class="monitor-stat" title="Main thread time not in anything it called."><span>Its own work</span><b>@Num(result.SelfMs, "0.00") ms/f</b><small>Not in anything it called</small></div>
             <div class="monitor-stat"><span>Peak</span><b>@Num(result.PeakMs, "0.00") ms</b></div>
             <div class="monitor-stat"><span>Timing added</span><b>@Num(result.TimingMsPerFrame, "0.00") ms/f</b></div>
         </div>
@@ -89,13 +94,13 @@ else
         }
 
         <table class="monitor-table">
-            <thead><tr><th>Calls</th><th>Whose</th><th>Calls/f</th><th>Main ms/f</th><th>Workers ms/f</th><th>Peak ms</th><th>Thread</th><th></th></tr></thead>
+            <thead><tr><th>Calls</th><th class="monitor-text">Whose</th><th>Calls/f</th><th>Main ms/f</th><th>Work ms/f</th><th>Peak ms</th><th class="monitor-text">Thread</th><th></th></tr></thead>
             <tbody>
                 @foreach (DrillRow row in result.Rows)
                 {
                     <tr>
                         <td title="@row.Name">@row.Name</td>
-                        <td>@row.Owner</td>
+                        <td class="monitor-text">@row.Owner</td>
                         <td>@Num(row.CallsPerFrame, "0.##")</td>
                         <td>@Num(row.MainMs, "0.00")</td>
                         <td>@Num(row.WorkerMs, "0.00")</td>
@@ -104,7 +109,7 @@ else
                         <td class="monitor-actions">
                             @if (row.Id.Length > 0)
                             {
-                                <button type="button" disabled="@_running" @onclick="() => DrillAsync(row.Id, row.Name)">Look inside</button>
+                                <button type="button" aria-label="@("Look inside " + row.Name)" disabled="@(_state.Until != null)" @onclick="() => DrillAsync(row.Id, row.Name)">Look inside</button>
                             }
                         </td>
                     </tr>
@@ -120,16 +125,9 @@ else
     private static readonly TimeSpan s_pollEvery = TimeSpan.FromSeconds(1);
 
     private readonly CancellationTokenSource _closing = new();
-    private readonly List<(string Id, string Name)> _trail = [];
-    private List<DrillRoot> _roots = [];
-    private DrillResultResponse? _result;
-    private string _search = string.Empty;
-    private string? _message;
+    private InsideState _state = new();
     private string? _loadedServer;
-    private string? _loadedSearch;
-    private int _seconds = 10;
     private bool _canDrill;
-    private bool _running;
 
     [Parameter, EditorRequired] public MonitorServer Server { get; set; } = null!;
 
@@ -138,26 +136,31 @@ else
 
     protected override async Task OnInitializedAsync() => _canDrill = await MayDrillAsync();
 
+    // The last result stays while the tabs change, and a drill-down still timing is picked up again.
     protected override async Task OnParametersSetAsync()
     {
+        // The tab can close while it was still starting.
+        if (_closing.IsCancellationRequested)
+            return;
+
         bool newServer = Server.HistoryId != _loadedServer;
 
         if (newServer)
         {
             _loadedServer = Server.HistoryId;
-            _roots = [];
-            _result = null;
-            _trail.Clear();
-            _message = null;
+            _state = Page.Inside(Server.HistoryId);
+
+            if (_state.Until != null)
+                _ = FollowAsync(_state, Server, _closing.Token);
         }
 
-        if (StartWith != null && StartWith != _loadedSearch)
+        if (StartWith != null && StartWith != _state.StartedWith)
         {
-            _loadedSearch = StartWith;
-            _search = StartWith;
+            _state.StartedWith = StartWith;
+            _state.Search = StartWith;
             await SearchAsync();
         }
-        else if (newServer)
+        else if (newServer && !_state.Searched)
         {
             await SearchAsync();
         }
@@ -166,20 +169,25 @@ else
     private async Task SearchAsync()
     {
         // It takes a game frame, so someone who can only view shouldn't cost the server one.
-        if (!_canDrill)
+        if (!_canDrill || _state.Until != null)
             return;
 
-        _result = null;
-        _trail.Clear();
+        // The page can move to another server while this waits, so it keeps to the one it started on.
+        InsideState state = _state;
+        MonitorServer server = Server;
+        CancellationToken closing = _closing.Token;
+        state.Result = null;
+        state.Trail.Clear();
+        state.Searched = true;
 
         try
         {
-            _roots = (await Servers.DrillRootsAsync(Server.Id, new DrillRootsRequest { Text = _search }, _closing.Token)).Roots;
-            _message = _roots.Count == 0 ? "Nothing matches that." : null;
+            state.Roots = (await Servers.DrillRootsAsync(server.Id, new DrillRootsRequest { Text = state.Search }, closing)).Roots;
+            state.Message = state.Roots.Count == 0 ? "Nothing matches that." : null;
         }
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
-            _message = "The server didn't answer: " + exception.Message;
+            state.Message = "The server didn't answer. (" + exception.Message + ")";
         }
         catch (OperationCanceledException)
         {
@@ -195,53 +203,72 @@ else
 
     private Task BackToAsync(string id, string name)
     {
-        int index = _trail.FindIndex(step => step.Id == id);
+        int index = _state.Trail.FindIndex(step => step.Id == id);
 
         if (index >= 0)
-            _trail.RemoveRange(index, _trail.Count - index);
+            _state.Trail.RemoveRange(index, _state.Trail.Count - index);
 
         return DrillAsync(id, name);
     }
 
+    private static string SecondsLeft(DateTime until)
+    {
+        int left = (int)Math.Ceiling((until - DateTime.UtcNow).TotalSeconds);
+        return left > 0 ? left.ToString(CultureInfo.InvariantCulture) + " s" : "a moment";
+    }
+
     private async Task DrillAsync(string id, string name)
     {
-        // A hidden button isn't access control, and this rebuilds a method on a running server.
-        if (_running || !await MayDrillAsync())
+        // The page can move to another server while this waits, so it keeps to the one it was clicked on.
+        InsideState state = _state;
+        MonitorServer server = Server;
+        CancellationToken closing = _closing.Token;
+
+        // A hidden button isn't access control, and this rebuilds a method on a running server. A second click while the
+        // first is being checked or answered is turned away at once, before anything waits.
+        if (state.Until != null || state.Starting)
             return;
 
-        _running = true;
-        _message = null;
-        _result = null;
-        _trail.Add((id, name));
+        state.Starting = true;
+        bool may = false;
 
         try
         {
-            var request = new DrillStartRequest { Id = id, Seconds = Math.Clamp(_seconds, 1, 120) };
-            DrillStartResponse started = await Servers.StartDrillAsync(Server.Id, request, _closing.Token);
+            may = await MayDrillAsync();
+        }
+        finally
+        {
+            if (!may)
+                state.Starting = false;
+        }
+
+        if (!may)
+            return;
+
+        state.Message = null;
+        state.Result = null;
+        state.Trail.Add((id, name));
+
+        try
+        {
+            var request = new DrillStartRequest { Id = id, Seconds = Math.Clamp(state.Seconds, 1, 120) };
+            Requests.Note(await MonitorRequestLog.WhoAsync(Authentication), "look inside " + name + " on " + server.Name + " for " + request.Seconds.ToString(CultureInfo.InvariantCulture) + " s");
+            DrillStartResponse started = await Servers.StartDrillAsync(server.Id, request, closing);
 
             if (!started.Started)
             {
-                _message = started.Message ?? "It didn't start.";
-                _trail.RemoveAt(_trail.Count - 1);
+                state.Message = started.Message ?? "It didn't start.";
+                state.Trail.RemoveAt(state.Trail.Count - 1);
                 return;
             }
 
-            while (true)
-            {
-                await Task.Delay(s_pollEvery, _closing.Token);
-
-                DrillResultResponse result = await Servers.DrillResultAsync(Server.Id, new DrillResultRequest(), _closing.Token);
-
-                if (result.State == RunState.Running)
-                    continue;
-
-                _result = result;
-                return;
-            }
+            state.Until = DateTime.UtcNow.AddSeconds(request.Seconds);
+            await FollowAsync(state, server, closing);
         }
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
-            _message = "The server stopped answering: " + exception.Message;
+            state.Message = "The server stopped answering. (" + exception.Message + ")";
+            state.Until = null;
         }
         catch (OperationCanceledException)
         {
@@ -249,8 +276,55 @@ else
         }
         finally
         {
-            _running = false;
+            state.Starting = false;
         }
+    }
+
+    // Counts down while timing, then fetches the result from the server the drill-down runs on, whichever one the page
+    // shows meanwhile. Leaving the tab stops this, and coming back starts it again. One follows each server at a time.
+    private async Task FollowAsync(InsideState state, MonitorServer server, CancellationToken closing)
+    {
+        if (state.FollowedBy is { IsCancellationRequested: false })
+            return;
+
+        state.FollowedBy = closing;
+
+        try
+        {
+            while (state.Until != null)
+            {
+                await Task.Delay(s_pollEvery, closing);
+                await InvokeAsync(StateHasChanged);
+
+                if (DateTime.UtcNow < state.Until)
+                    continue;
+
+                DrillResultResponse result = await Servers.DrillResultAsync(server.Id, new DrillResultRequest(), closing);
+
+                if (result.State == RunState.Running)
+                    continue;
+
+                state.Result = result;
+                state.Until = null;
+            }
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+        {
+            state.Message = "The server stopped answering. (" + exception.Message + ")";
+            state.Until = null;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab or page closed, and the drill-down comes out by itself.
+            return;
+        }
+        finally
+        {
+            if (state.FollowedBy == closing)
+                state.FollowedBy = null;
+        }
+
+        await InvokeAsync(StateHasChanged);
     }
 
     private static string Num(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -15,9 +16,15 @@ public enum CaptureOptions
 
     Gps = 2,
     Details = 4,
+
+    /// <summary>Its rows can be ranked by what they allocate.</summary>
+    Alloc = 8,
+
+    /// <summary>Its rows hold grids' own updates, so --noblocks leaves rows to show. Block and script lists don't.</summary>
+    GridsOnly = 16,
 }
 
-/// <summary>Options for a lag-finding command, such as <c>--secs=30 --top=5 --this</c>.</summary>
+/// <summary>Options for a lag-finding command, such as "--secs=30 --top=5 --this".</summary>
 public sealed class CaptureArgs
 {
     public const int DefaultSeconds = 10;
@@ -32,6 +39,12 @@ public sealed class CaptureArgs
     public int Seconds { get; private set; } = DefaultSeconds;
 
     public int Top { get; private set; } = DefaultTop;
+
+    /// <summary>True when the caller gave --top, so a reply mustn't shorten its lists.</summary>
+    public bool TopGiven { get; private set; }
+
+    /// <summary>How many options were given, so a follow-up can refuse ones it would ignore.</summary>
+    public int OptionsGiven { get; private set; }
 
     /// <summary>Only this grid. Zero means every grid.</summary>
     public long GridId { get; private set; }
@@ -55,6 +68,9 @@ public sealed class CaptureArgs
     /// <summary>Sends the caller a GPS marker for each grid.</summary>
     public bool Gps { get; private set; }
 
+    /// <summary>Ranks rows by what they allocate, with "Who allocates" on.</summary>
+    public bool Alloc { get; private set; }
+
     /// <summary>A cluster from the last physics result to list the grids of.</summary>
     public int? Inspect { get; private set; }
 
@@ -67,16 +83,35 @@ public sealed class CaptureArgs
     /// <summary>True when this limits what a run counts.</summary>
     public bool Narrows => GridId != 0L || This || Player != null || Faction != null || NoBlocks || BlockType != null;
 
+    /// <summary>Why --noblocks is refused where every row is a block.</summary>
+    public const string NoBlocksProblem = "--noblocks leaves out every block, so this list would be empty. It works with grids, players and factions.";
+
     /// <summary>Says why these options don't suit a command. A filter that can't apply must not be quietly ignored.</summary>
     public string? ProblemWith(CaptureOptions allowed)
     {
-        if (Narrows && (allowed & CaptureOptions.Filters) == 0)
+        if (Narrows && !allowed.Has(CaptureOptions.Filters))
             return "This list can't be limited to a grid, player, faction or block type, because its rows aren't tied to one.";
 
-        if (Gps && (allowed & CaptureOptions.Gps) == 0)
+        // Every row of a block or script list is a block, so leaving blocks out would always answer "Nothing recorded".
+        if (NoBlocks && !allowed.Has(CaptureOptions.GridsOnly))
+            return NoBlocksProblem;
+
+        if (Gps && !allowed.Has(CaptureOptions.Gps))
             return "--gps only works with grids.";
 
-        return Details && (allowed & CaptureOptions.Details) == 0 ? "--details only works with grids and diagnose." : null;
+        if (Details && !allowed.Has(CaptureOptions.Details))
+            return "--details only works with grids and diagnose.";
+
+        return Alloc && !allowed.Has(CaptureOptions.Alloc)
+            ? "--alloc works with grids, blocktypes, blocks, players, factions, scripts, session, entities, logic, callbacks and mods."
+            : null;
+    }
+
+    /// <summary>Uses a shorter list when the caller didn't ask for a length, such as for game chat.</summary>
+    public void DefaultTopTo(int top)
+    {
+        if (!TopGiven)
+            Top = top;
     }
 
     /// <summary>True when an option only makes sense for the physics command.</summary>
@@ -88,11 +123,19 @@ public sealed class CaptureArgs
         var args = new CaptureArgs();
         error = null;
 
-        foreach (string word in words)
+        for (int at = 0; at < words.Count; at++)
         {
+            string word = words[at];
+
             if (!word.StartsWith("--secs=", System.StringComparison.OrdinalIgnoreCase))
             {
-                error = "This only takes --secs=N, because it reads history for the whole server.";
+                if (IsWhole(word))
+                    error = "Write it as --secs=" + word + ".";
+                else if (string.Equals(word, "--secs", System.StringComparison.OrdinalIgnoreCase) && at + 1 < words.Count && IsWhole(words[at + 1]))
+                    error = SpaceNotEquals(word, words[at + 1]);
+                else
+                    error = "This only takes --secs=N, because it reads history for the whole server.";
+
                 return null;
             }
 
@@ -108,17 +151,62 @@ public sealed class CaptureArgs
         return args;
     }
 
-    /// <summary>Reads options. An option that isn't known is an error, so a typo can't quietly measure the wrong thing.</summary>
-    public static CaptureArgs? Parse(IReadOnlyList<string> words, out string? error)
+    private static bool IsWhole(string word) => long.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out long _);
+
+    private static string SpaceNotEquals(string option, string value) => "Write " + option + "=" + value + ", with = and no space.";
+
+    // Options that need a value after =. Names are left out, because the words after them are the name.
+    private static bool TakesValue(string lower) =>
+        lower == "--secs" || lower == "--top" || lower == "--grid" || lower == "--entity" || lower == "--block" || lower == "--inspect" || lower == "--takeme";
+
+    private static bool IsName(string option)
+    {
+        string lower = option.ToLowerInvariant();
+        return lower == "--player" || lower == "--faction";
+    }
+
+    // The words after a name option, up to the next option, are part of the name. Quotes around it are dropped.
+    private static string NameFrom(IReadOnlyList<string> words, ref int at, string value)
+    {
+        while (at + 1 < words.Count && !words[at + 1].StartsWith("--", System.StringComparison.Ordinal))
+            value += " " + words[++at];
+
+        return value.Trim().Trim('"').Trim();
+    }
+
+    // A flag is on when it's there. "--gps=off" would otherwise turn it on, the opposite of what was typed.
+    private static string? NoValue(string name, int equals) =>
+        equals < 0 ? null : name + " doesn't take a value. Leave it out to keep it off, or write just " + name + ".";
+
+    /// <summary>
+    /// Reads options. An option that isn't known is an error, so a typo can't quietly measure the wrong thing.
+    /// <paramref name="takes"/> is the command's own options, such as "--secs=N --top=N", for that error to list.
+    /// </summary>
+    public static CaptureArgs? Parse(IReadOnlyList<string> words, out string? error, string? takes = null)
     {
         var args = new CaptureArgs();
         error = null;
 
-        foreach (string word in words)
+        for (int at = 0; at < words.Count; at++)
         {
-            int equals = word.IndexOf('=');
+            string word = words[at];
+            int equals = word.IndexOf('=', 0);
             string name = equals < 0 ? word : word.Substring(0, equals);
             string value = equals < 0 ? string.Empty : word.Substring(equals + 1);
+
+            if (word.StartsWith("--", System.StringComparison.Ordinal))
+                args.OptionsGiven++;
+
+            // "--secs 30" splits into two words, and the second would only be called not an option.
+            if (equals < 0 && TakesValue(name.ToLowerInvariant()) && at + 1 < words.Count && !words[at + 1].StartsWith("--", System.StringComparison.Ordinal))
+            {
+                error = SpaceNotEquals(name, words[at + 1]);
+                return null;
+            }
+
+            // Names can have spaces, and chat splits words on them: "--player=Player One" arrives as two words.
+            if (IsName(name))
+                value = NameFrom(words, ref at, value);
 
             switch (name.ToLowerInvariant())
             {
@@ -133,13 +221,17 @@ public sealed class CaptureArgs
                     if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int top) || top < 1 || top > MaxTop)
                         error = "--top must be from 1 to " + MaxTop.ToString(CultureInfo.InvariantCulture) + ".";
                     else
+                    {
                         args.Top = top;
+                        args.TopGiven = true;
+                    }
+
                     break;
 
                 case "--grid":
                 case "--entity":
                     if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long grid) || grid == 0L)
-                        error = name + " needs a grid's entity id.";
+                        error = name + " needs a grid's entity id. !monitor grids --details shows each grid's id.";
                     else
                         args.GridId = grid;
                     break;
@@ -167,19 +259,29 @@ public sealed class CaptureArgs
 
                 case "--this":
                     args.This = true;
+                    error = NoValue(name, equals);
                     break;
 
                 case "--noblocks":
                     args.NoBlocks = true;
+                    error = NoValue(name, equals);
                     break;
 
                 case "--details":
                 case "--detail":
                     args.Details = true;
+                    error = NoValue(name, equals);
                     break;
 
                 case "--gps":
                     args.Gps = true;
+                    error = NoValue(name, equals);
+                    break;
+
+                case "--alloc":
+                case "--allocs":
+                    args.Alloc = true;
+                    error = NoValue(name, equals);
                     break;
 
                 case "--inspect":
@@ -199,7 +301,12 @@ public sealed class CaptureArgs
                     break;
 
                 default:
-                    error = "Unknown option '" + word + "'.";
+                    if (!word.StartsWith("--", System.StringComparison.Ordinal))
+                        error = "'" + word + "' isn't an option. Options start with --, for example --secs=30.";
+                    else if (string.IsNullOrEmpty(takes))
+                        error = "Unknown option '" + word + "'.";
+                    else
+                        error = "Unknown option '" + word + "'. This command takes " + takes + ".";
                     break;
             }
 

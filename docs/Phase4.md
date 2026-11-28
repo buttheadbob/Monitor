@@ -2,7 +2,7 @@
 
 Quasar now collects history from every connected server, stores it, and shows it on a Monitor page.
 
-**Tested on a test server.** This has run in a real Quasar on a test machine, with one Magnetar server and no players, and its pages and boards have been opened there. It hasn't run on a real server yet.
+The pages have changed since this phase. The Servers tab is now the All servers view: pick **All servers** in the server list. Some Overview charts, such as garbage collections, allocation and memory, are now on Full charts only. The wiki's Reading the pages describes the pages as they are now.
 
 ## Gate
 
@@ -53,7 +53,7 @@ Charts follow the old dashboards: legends sort by current value, series under 0.
 
 Saves aren't drawn on ranges over 6 hours, where they'd hide the chart. A mod updating on the Workshop doesn't show, because the game keeps no version for it, and a plugin update only shows if its version number changed.
 
-**The Servers tab** uses what the collector gathers every 30 seconds, so it can be that far behind. Pulling every server each second for one open tab isn't worth it. Servers don't tick together, so their rows are put in shared steps of time: at least 5 seconds for timings, and 60 for players. A step keeps a server's lowest sim speed and available time and highest frame p99, because a dip is what someone is comparing. Colours go by position in name order here, not by name, so two servers can't share one.
+**The Servers tab, now the All servers view,** uses what the collector gathers every 30 seconds, so it can be that far behind. Pulling every server each second for one open tab isn't worth it. Servers don't tick together, so their rows are put in shared steps of time: at least 5 seconds for timings, and 60 for players. A step keeps a server's lowest sim speed and available time and highest frame p99, because a dip is what someone is comparing. Colours go by position in name order here, not by name, so two servers can't share one.
 
 **Runs** are followed by Quasar itself, so closing the page doesn't lose one. The newest result opens by itself when it finishes. Comparing two sorts each list by what changed most. Lists hold each run's top 20, so a row in only one run shows a dash and no change, because missing isn't the same as zero. Runs started by chat commands are saved here too, once Quasar next pulls from that server.
 
@@ -83,21 +83,21 @@ From the chart catalogue:
 
 Patches, incidents, baselines and the Entities page additions are in [Phase5.md](Phase5.md).
 
-## Tests to run
+## Tests
 
-Written and compiling, but not run:
+The tests:
 
 - `HistoryStoreTests`, `MonitorCollectorTests`, `ChartBuilderTests`, `MonitorRunsTests` and `MarkerTests` in `tests/SenX.Monitor.Ui.Tests`.
 - `MarkerTests` and the faction tests in `SweepTests` in `tests/SenX.Monitor.Core.Tests`.
 
-No tests yet: the Razor pages and charts. Open them in the preview host first, in light and dark, and at narrow widths. Check on the way:
+To check the Razor pages and charts, open them in the preview host first, in light and dark, and at narrow widths. Check on the way:
 
 - Tiles, tables and donuts update while Live is on, and hold still while it's off.
 - Dashed lines land on the right moments, and the zoom doesn't lose them.
-- The Servers tab's empty state, with one server and with none collected yet.
+- The empty state of the Servers tab, which is now the All servers view, with one server and with none collected yet.
 
 These also need a live server:
 
-- `identity.lookup`, `runtime.info`, `run.start` and `run.result` through the real channel, and everything in [Phase3.md](Phase3.md#tests-to-run).
+- `identity.lookup`, `runtime.info`, `run.start` and `run.result` through the real channel, and everything in [Phase3.md](Phase3.md#tests).
 - A world save draws a line, and the plugin list holds what's really installed and nothing else.
 - A cluster's picker groups, and a replaced node carrying on its slot.

@@ -1,3 +1,4 @@
+#nullable enable
 using System.Windows;
 using System.Windows.Controls;
 
@@ -11,6 +12,12 @@ public sealed class FlowGrid : Panel
         typeof(bool),
         typeof(FlowGrid),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsParentMeasure));
+
+    /// <summary>The narrowest a column of tables goes, so a name has room beside the figures, as on the page.</summary>
+    public const double TableColumn = 540d;
+
+    /// <summary>The gap between columns of tables.</summary>
+    public const double TableGap = 14d;
 
     public FlowGrid(double smallestColumn = 420d, double gap = 10d)
     {
@@ -116,6 +123,7 @@ public sealed class Tile : Border
 
     public string Value
     {
+        get => _value.Text;
         set
         {
             if (_value.Text != value)
@@ -143,6 +151,7 @@ public sealed class Notice : Border
     /// <summary>What it says, or null to go away.</summary>
     public string? Text
     {
+        get => Visibility == Visibility.Visible ? _text.Text : null;
         set
         {
             if (value != null && _text.Text != value)
@@ -185,5 +194,5 @@ public sealed class NumberBox : TextBox
         }
     }
 
-    public int Whole => (int)Math.Round(Number);
+    public int Whole => (int)Math.Round(Number, MidpointRounding.ToEven);
 }

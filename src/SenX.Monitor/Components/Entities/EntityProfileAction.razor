@@ -6,21 +6,31 @@
 @inject IAuthorizationService Authorization
 @inject AuthenticationStateProvider Authentication
 
-@if (EntityType == "Grid" && Target is { } target)
+@* Only someone who may control servers sees this, because a run adds cost to a live server. *@
+@if (_canRun && EntityType == "Grid" && Target is { } target)
 {
     <button type="button"
             class="monitor-entity-action"
-            title="@(_note ?? "Times every call on this grid for " + Seconds + " seconds. The result is on Monitor's Runs tab.")"
+            title="@("Times every call on this grid for " + Seconds + " seconds. The result is on Monitor's Runs tab.")"
             disabled="@Runs.Running(target.HistoryId)"
             @onclick="() => ProfileAsync(target)">
         @(Runs.Running(target.HistoryId) ? "Measuring" : "Profile")
     </button>
+
+    @if (_note != null)
+    {
+        <span class="monitor-hint" role="status">
+            @_note
+            <a href="@RunsLink(target)">Open the Runs tab</a>
+        </span>
+    }
 }
 
 @code {
     private const int Seconds = 10;
 
     private string? _note;
+    private bool _canRun;
 
     [Parameter] public string? AgentId { get; set; }
 
@@ -33,20 +43,33 @@
 
     private MonitorServer? Target => Servers.Connected().FirstOrDefault(row => row.AgentId == AgentId);
 
+    protected override async Task OnInitializedAsync() => _canRun = await MayRunAsync();
+
+    // Relative, so it follows the page's base address when Quasar is hosted under a path.
+    private static string RunsLink(MonitorServer target) => "monitor?server=" + Uri.EscapeDataString(target.HistoryId) + "&tab=Runs";
+
+    private async Task<bool> MayRunAsync()
+    {
+        AuthenticationState state = await Authentication.GetAuthenticationStateAsync();
+        return (await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Control)).Succeeded;
+    }
+
     private async Task ProfileAsync(MonitorServer target)
     {
         // A hidden button isn't access control, and a run adds cost to a live server.
-        AuthenticationState state = await Authentication.GetAuthenticationStateAsync();
-        if (!(await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Control)).Succeeded)
+        if (!await MayRunAsync())
             return;
 
         try
         {
-            _note = await Runs.StartAsync(target, new RunStartRequest { Seconds = Seconds, GridId = EntityId, Clusters = false }, CancellationToken.None);
+            // The run's log line names who asked, as a run from the Runs tab does.
+            string who = await MonitorRequestLog.WhoAsync(Authentication);
+            string? problem = await Runs.StartAsync(target, new RunStartRequest { Seconds = Seconds, GridId = EntityId, Clusters = false }, CancellationToken.None, who);
+            _note = problem ?? "Measuring this grid for " + Seconds + " seconds.";
         }
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
-            _note = "The server didn't answer: " + exception.Message;
+            _note = "The server didn't answer, so the run didn't start. (" + exception.Message + ")";
         }
     }
 }

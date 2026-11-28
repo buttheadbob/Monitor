@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -156,12 +157,12 @@ internal static partial class PatchAudit
     }
 
     [PatchPriority(int.MaxValue)]
-    private static IEnumerable<MsilInstruction> TranspileFirst(
+    private static List<MsilInstruction> TranspileFirst(
         IEnumerable<MsilInstruction> instructions,
         MethodBase __methodBase,
         Func<Type, MsilLocal> __localCreator) => Transpile(instructions, __methodBase, __localCreator);
 
-    private static IEnumerable<MsilInstruction> Transpile(
+    private static List<MsilInstruction> Transpile(
         IEnumerable<MsilInstruction> instructions,
         MethodBase __methodBase,
         Func<Type, MsilLocal> __localCreator)

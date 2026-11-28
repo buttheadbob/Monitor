@@ -1,4 +1,5 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
+using System.Reflection;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
 using SenX.Monitor.Services;
@@ -27,11 +28,11 @@ public sealed class MonitorCollectorTests : IDisposable
         FrameEngine.Start();
         HistoryWriter.StartedUtcTicks = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc).Ticks;
 
-        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
         _settings = new MonitorSettings(_directory);
         _incidents = NewIncidents(_servers);
         _runs = NewRuns(_servers);
-        _collector = new MonitorCollector(_servers, _store, _incidents, _runs, _settings, NullLogger<MonitorCollector>.Instance);
+        _collector = new MonitorCollector(_servers, _store, _incidents, _runs, _settings, NoLog.Instance);
     }
 
     // Other tests leave rows in the shared rings, so this brings the store up to date before a test writes its own.
@@ -42,6 +43,39 @@ public sealed class MonitorCollectorTests : IDisposable
 
         _servers.GroupsFrom = Sweep.Rows.Head;
         return _servers.Lookups;
+    }
+
+    [Fact]
+    public async Task A_batch_that_carries_nothing_and_moves_nothing_while_saying_there_is_more_is_not_asked_for_again()
+    {
+        await CatchUpAsync();
+
+        IMonitorServers proxy = DispatchProxy.Create<IMonitorServers, EmptyServers>();
+        var servers = (EmptyServers)proxy;
+        servers.Listed = [s_server];
+        int pulls = 0;
+
+        servers.Intercept = (method, _) =>
+        {
+            if (method.Name != nameof(IMonitorServers.PullHistoryAsync))
+                return null;
+
+            Interlocked.Increment(ref pulls);
+
+            // A batch with no rows, whose header says the rollups run on for a thousand more.
+            var buffer = new byte[HistoryWriter.MaxBytes];
+            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, buffer, Sweep.Rows.Head, fromBlockTypes: Census.TypeRows.Head);
+            byte[] bytes = buffer.Take(length).ToArray();
+            BitConverter.GetBytes(FrameEngine.Rollups.Head + 1000L).CopyTo(bytes, 32);
+
+            return Task.FromResult(bytes);
+        };
+
+        using var collector = new MonitorCollector(proxy, _store, NewIncidents(proxy), NewRuns(proxy), _settings, NoLog.Instance);
+
+        await collector.PullAsync(s_server, CancellationToken.None);
+
+        Assert.Equal(1, pulls);
     }
 
     [Fact]
@@ -95,6 +129,69 @@ public sealed class MonitorCollectorTests : IDisposable
         Assert.Equal("Grid Name 8802 moved from the game thread to worker threads", jump.Text);
     }
 
+    // One grid of 10 blocks, 4 of them one type, so 6 are armor.
+    private struct TypedWorld : ICensusSource
+    {
+        public const long Type = 0x7F00CAFE0000L;
+
+        public readonly int Snapshot() => 1;
+
+        public readonly void Visit(int index)
+        {
+            Census.AddGrid(Census.NoFaction, 10, 10);
+            Census.AddBlockType(Type, 4);
+        }
+
+        public readonly void Finish()
+        {
+            // Nothing to tidy up: the one grid is all there is.
+        }
+    }
+
+    [Fact]
+    public async Task Block_types_come_with_names_and_the_shared_rows_are_never_asked_about()
+    {
+        await CatchUpAsync();
+        _servers.Queries.Clear();
+
+        var world = default(TypedWorld);
+        Census.MakeDue();
+        Census.Step(ref world, paused: false);
+
+        for (int i = 0; i < 1000 && Census.Walking; i++)
+            Census.Step(ref world, paused: false);
+
+        await _collector.PullAsync(s_server, CancellationToken.None);
+
+        List<StoredBlockType> latest = _store.LatestBlockTypes(Server);
+
+        Assert.Contains(latest, row => row.Name == "Name " + TypedWorld.Type.ToString(CultureInfo.InvariantCulture) && row.Blocks == 4U);
+        Assert.Contains(latest, row => row.Name == BlockTypeNames.SimpleBlocks && row.Blocks == 6U);
+        Assert.Contains(_servers.Queries, query => query.Kind == HistoryDimension.BlockCounts && query.Key == TypedWorld.Type);
+        Assert.DoesNotContain(_servers.Queries, query => query.Kind == HistoryDimension.BlockCounts && query.Key is HistoryBlockType.SimpleBlocksKey or HistoryBlockType.OtherTypesKey);
+        Assert.Equal(Census.TypeRows.Head, _store.Position(Server).NextBlockTypes);
+    }
+
+    [Fact]
+    public async Task The_rest_of_a_list_is_never_asked_about_or_listed()
+    {
+        await CatchUpAsync();
+        _servers.Queries.Clear();
+        long since = FrameEngine.UnitsSinceStart(Clock.Now());
+
+        Sweep.WriteForTests(
+            new GroupRecord { UnitsSinceStart = since, Dimension = GroupDimension.Grids, Key = 8803L, Representative = 8803L, MainUnits = 500U },
+            new GroupRecord { UnitsSinceStart = since, Dimension = GroupDimension.Grids, Key = RollupTable.AllOtherKey, MainUnits = 300U });
+
+        await _collector.PullAsync(s_server, CancellationToken.None);
+
+        DateTime time = new DateTime(HistoryWriter.StartedUtcTicks, DateTimeKind.Utc).AddTicks(since);
+
+        Assert.DoesNotContain(_servers.Queries, query => query.Key == HistoryGroup.AllOtherKey);
+        Assert.Equal(8803L, Assert.Single(_store.LatestGroups(Server, HistoryDimension.Grids)).Key);
+        Assert.Equal(0.03f, Assert.Single(_store.Remainders(Server, HistoryDimension.Grids, time.AddMinutes(-10), time.AddMinutes(10))).MainMs, 4);
+    }
+
     [Fact]
     public async Task A_pull_while_the_world_loads_isnt_a_restart()
     {
@@ -109,7 +206,7 @@ public sealed class MonitorCollectorTests : IDisposable
     }
 
     private MonitorRuns NewRuns(IMonitorServers servers) =>
-        new(servers, _directory, new MonitorSettings(_directory), new NoLifetime(), NullLogger<MonitorRuns>.Instance);
+        new(servers, _directory, new MonitorSettings(_directory), new NoLifetime(), NoLog.Instance);
 
     private sealed class NoLifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
     {
@@ -128,8 +225,8 @@ public sealed class MonitorCollectorTests : IDisposable
         servers,
         _directory,
         new MonitorSettings(_directory),
-        new MonitorBaselines(_store, new MonitorSettings(_directory), NullLogger<MonitorBaselines>.Instance),
-        NullLogger<MonitorIncidents>.Instance);
+        new MonitorBaselines(_store, new MonitorSettings(_directory), NoLog.Instance),
+        NoLog.Instance);
 
     public void Dispose()
     {
@@ -139,11 +236,13 @@ public sealed class MonitorCollectorTests : IDisposable
             Directory.Delete(_directory, recursive: true);
     }
 
-    private sealed unsafe class FakeServers : IMonitorServers
+    private sealed class FakeServers : IMonitorServers
     {
         private readonly byte[] _buffer = new byte[HistoryWriter.MaxBytes];
 
         public int Lookups { get; private set; }
+
+        public List<IdentityQuery> Queries { get; } = [];
 
         /// <summary>Where group rows start for a pull. Unset, none are sent, because other tests share the ring.</summary>
         public long? GroupsFrom { get; set; }
@@ -193,10 +292,9 @@ public sealed class MonitorCollectorTests : IDisposable
         {
             Asked.Add(serverId);
 
-            fixed (byte* output = _buffer)
             {
                 long groups = GroupsFrom is { } from ? Math.Max(from, request.FromGroups) : Sweep.Rows.Head;
-                int length = HistoryWriter.Write(request.FromRollup, request.FromCensus, request.FromDetail, output, _buffer.Length, groups, request.FromMarkers);
+                int length = HistoryWriter.Write(request.FromRollup, request.FromCensus, request.FromDetail, _buffer, groups, request.FromMarkers, request.FromBlockTypes);
                 return Task.FromResult(_buffer.AsSpan(0, length).ToArray());
             }
         }
@@ -206,8 +304,10 @@ public sealed class MonitorCollectorTests : IDisposable
             Lookups++;
             var response = new IdentityResponse();
 
+            Queries.AddRange(request.Queries);
+
             foreach (IdentityQuery query in request.Queries)
-                response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = "Name " + query.Key });
+                response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = "Name " + query.Key.ToString(CultureInfo.InvariantCulture) });
 
             return Task.FromResult(response);
         }
@@ -219,11 +319,11 @@ public sealed class MonitorCollectorTests : IDisposable
             Task.FromResult(Runs.TryGetValue(request.RunId, out RunResultResponse? run) ? run : new RunResultResponse());
     }
 
-    private static unsafe void Seconds(int count)
+    private static void Seconds(int count)
     {
         for (int second = 0; second < count; second++)
         {
-            TreeCounters.Calls[Scope.Components] = 1L;
+            TreeCounters.Calls![Scope.Components] = 1L;
             FrameEngine.OnFrameEnd(Clock.Now());
             FrameEngine.CommitSecondNow();
         }
@@ -289,7 +389,7 @@ public sealed class MonitorCollectorTests : IDisposable
         HistoryWriter.StartedUtcTicks += TimeSpan.TicksPerDay;
         await _collector.PullAsync(new MonitorServer("node-2", "Slot 1", Slot), CancellationToken.None);
 
-        Assert.Equal(["node-1", "node-2"], _servers.Asked.Distinct());
+        Assert.Equal(["node-1", "node-2"], _servers.Asked.Distinct(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Equal(HistoryWriter.StartedUtcTicks, _store.Position(Slot).StartedUtcTicks);
         Assert.True(kept > 0);
         Assert.True(_store.Latest(Slot) != null);
@@ -339,6 +439,33 @@ public sealed class MonitorCollectorTests : IDisposable
         await _collector.PullAsync(s_server, CancellationToken.None);
 
         Assert.Single(MarkersOn(Server), marker => marker.Kind == StoredMarkerKind.Restart);
+    }
+
+    [Fact]
+    public async Task A_server_that_can_t_count_allocations_shows_who_allocates_as_not_available()
+    {
+        HistoryWriter.StartedUtcTicks = DateTime.UtcNow.AddHours(-1).Ticks;
+        Seconds(1);
+        Assert.False(_collector.AllocationsUnavailable(Server));
+
+        _servers.Runtime = new RuntimeInfoResponse { Plugins = [], Mods = [], AllocationsUnavailable = true };
+        await _collector.PullAsync(s_server, CancellationToken.None);
+
+        Assert.True(_collector.AllocationsUnavailable(Server));
+    }
+
+    [Fact]
+    public async Task A_server_that_can_t_read_the_game_thread_s_cpu_time_shows_not_running_as_not_available()
+    {
+        HistoryWriter.StartedUtcTicks = DateTime.UtcNow.AddHours(-1).Ticks;
+        Seconds(1);
+        Assert.False(_collector.NotRunningUnavailable(Server));
+
+        _servers.Runtime = new RuntimeInfoResponse { Plugins = [], Mods = [], NotRunningUnavailable = true };
+        await _collector.PullAsync(s_server, CancellationToken.None);
+
+        Assert.True(_collector.NotRunningUnavailable(Server));
+        Assert.False(_collector.AllocationsUnavailable(Server));
     }
 
     [Fact]
@@ -405,7 +532,7 @@ public sealed class MonitorCollectorTests : IDisposable
         await _collector.PullAsync(s_server, CancellationToken.None);
 
         SavedRunInfo saved = Assert.Single(_runs.List(Server));
-        Assert.Equal("Sam", _runs.Load(Server, saved.Id)!.RequestedBy);
+        Assert.Equal("Sam", (await _runs.LoadAsync(Server, saved.Id, CancellationToken.None))!.RequestedBy);
     }
 
     [Fact]
@@ -440,7 +567,7 @@ public sealed class MonitorCollectorTests : IDisposable
     public async Task Bytes_it_cant_read_are_an_error_and_not_a_silent_gap()
     {
         var broken = new BrokenServers();
-        using var collector = new MonitorCollector(broken, _store, NewIncidents(broken), NewRuns(broken), _settings, NullLogger<MonitorCollector>.Instance);
+        using var collector = new MonitorCollector(broken, _store, NewIncidents(broken), NewRuns(broken), _settings, NoLog.Instance);
 
         await Assert.ThrowsAsync<InvalidDataException>(() => collector.PullAsync(s_server, CancellationToken.None));
     }

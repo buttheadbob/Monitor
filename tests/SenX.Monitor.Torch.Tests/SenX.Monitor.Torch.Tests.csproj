@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests for the Torch build's own code: the board's web server, the log sink, the Runs, Tree and Incidents tabs' logic,
+    the settings chat commands save, the shims for what net48 lacks, and every tab drawn to a bitmap off screen. Built in
+    Monitor.Torch.slnx, because it needs Torch's folder like the plugin does. Nothing here starts Torch or the game.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <IsTestProject>true</IsTestProject>
+    <TorchDir Condition="'$(TorchDir)' == ''">$(DS64)\..</TorchDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <!-- The shared code uses Span. A test run outside Torch needs its own System.Memory.dll, and the test host's config
+         redirects every System.Memory to 4.0.5.0, so it has to be this version or newer. -->
+    <PackageReference Include="System.Memory" Version="4.6.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SenX.Monitor.Torch\SenX.Monitor.Torch.csproj" />
+    <!-- Torch brings these when Monitor is a plugin, and here nothing does, so they're copied. -->
+    <Reference Include="Newtonsoft.Json" HintPath="$(TorchDir)\Newtonsoft.Json.dll" Private="True" />
+    <Reference Include="NLog" HintPath="$(TorchDir)\NLog.dll" Private="True" />
+    <!-- The render test draws the page in Torch's own dark theme, which lives in Torch.Server and is built on the
+         MahApps and ControlzEx that ship with Torch. Copied, so WPF finds them next to the tests. -->
+    <Reference Include="Torch.Server" HintPath="$(TorchDir)\Torch.Server.exe" Private="True" />
+    <Reference Include="MahApps.Metro" HintPath="$(TorchDir)\MahApps.Metro.dll" Private="True" />
+    <Reference Include="ControlzEx" HintPath="$(TorchDir)\ControlzEx.dll" Private="True" />
+    <Reference Include="System.Windows.Interactivity" HintPath="$(TorchDir)\System.Windows.Interactivity.dll" Private="True" />
+    <!-- Each command's permission names a promote level from here, so reading the commands' attributes needs it. -->
+    <Reference Include="VRage.Game" HintPath="$(DS64)\VRage.Game.dll" Private="True" />
+  </ItemGroup>
+
+  <!--
+    The tab render test feeds the pages from the same simulated server as the previews. That file is written for
+    implicit usings, so these are the ones it needs.
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\samples\PreviewHost\SimulatedServers.cs" Link="SimulatedServers.cs" />
+    <!-- The check that each command's help lists what it takes, shared with the Magnetar tests. -->
+    <Compile Include="..\SenX.Monitor.Magnetar.Tests\CommandHelp.cs" Link="CommandHelp.cs" />
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+
+</Project>

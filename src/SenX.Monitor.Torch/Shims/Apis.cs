@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Concurrent;
 
 // Newer library calls the shared services make, kept to the ones they use. Each behaves as the real one
@@ -8,9 +9,21 @@ namespace System
     {
         extension(Math)
         {
-            public static double Clamp(double value, double lowest, double highest) => value < lowest ? lowest : value > highest ? highest : value;
+            public static double Clamp(double value, double lowest, double highest)
+            {
+                if (value < lowest)
+                    return lowest;
 
-            public static int Clamp(int value, int lowest, int highest) => value < lowest ? lowest : value > highest ? highest : value;
+                return value > highest ? highest : value;
+            }
+
+            public static int Clamp(int value, int lowest, int highest)
+            {
+                if (value < lowest)
+                    return lowest;
+
+                return value > highest ? highest : value;
+            }
         }
 
         extension(Array)
@@ -47,25 +60,6 @@ namespace System.Threading
     }
 }
 
-namespace System.Threading.Tasks
-{
-    internal static class TaskShims
-    {
-        public static async Task<T> WaitAsync<T>(this Task<T> task, CancellationToken token)
-        {
-            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            using (token.Register(() => cancelled.TrySetCanceled(token)))
-            {
-                await Task.WhenAny(task, cancelled.Task).ConfigureAwait(false);
-            }
-
-            token.ThrowIfCancellationRequested();
-            return await task.ConfigureAwait(false);
-        }
-    }
-}
-
 // The game's library has its own versions of these under the System namespaces, so these sit in
 // Monitor's namespace, which the compiler looks in first. That also keeps the pages free of the game's DLLs.
 namespace SenX.Monitor
@@ -73,6 +67,16 @@ namespace SenX.Monitor
     internal static class CollectionShims
     {
         public static bool Contains(this string text, string value, StringComparison comparison) => text.IndexOf(value, comparison) >= 0;
+
+        public static bool StartsWith(this string text, char value) => text.Length > 0 && text[0] == value;
+
+        public static bool EndsWith(this string text, char value) => text.Length > 0 && text[text.Length - 1] == value;
+
+        // Replacing always compares ordinally here, the only way the shared services replace.
+        public static string Replace(this string text, string oldValue, string? newValue, StringComparison comparison) =>
+            comparison == StringComparison.Ordinal
+                ? new System.Text.StringBuilder(text).Replace(oldValue, newValue).ToString()
+                : throw new ArgumentOutOfRangeException(nameof(comparison), comparison, "Only ordinal replacement is available here.");
 
         public static TValue? GetValueOrDefault<TKey, TValue>(this Dictionary<TKey, TValue> values, TKey key) where TKey : notnull =>
             values.TryGetValue(key, out TValue? value) ? value : default;
@@ -113,9 +117,9 @@ namespace System.Linq
                 yield return chunk.ToArray();
         }
 
-        public static IEnumerable<T> DistinctBy<T, TKey>(this IEnumerable<T> values, Func<T, TKey> key)
+        public static IEnumerable<T> DistinctBy<T, TKey>(this IEnumerable<T> values, Func<T, TKey> key, IEqualityComparer<TKey>? comparer)
         {
-            var seen = new HashSet<TKey>();
+            var seen = new HashSet<TKey>(comparer);
 
             foreach (T value in values)
             {

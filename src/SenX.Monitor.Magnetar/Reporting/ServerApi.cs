@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -110,7 +111,7 @@ internal sealed class ServerApi : IMonitorServerApi
         public DateTime Time { get; }
     }
 
-    private sealed class Totals
+    internal sealed class Totals
     {
         public long Key;
         public long Representative;
@@ -122,10 +123,12 @@ internal sealed class ServerApi : IMonitorServerApi
         public int Seen;
         public long Blocks;
         public long Grids;
+        public double AllocKb;
+        public int AllocSeen;
     }
 
     /// <summary>How a stretch of seconds went, the way Quasar's history would say it.</summary>
-    private sealed unsafe class Stretch
+    private sealed class Stretch
     {
         private readonly double[] _scopes = new double[Scope.Count];
         private double _sim;
@@ -161,7 +164,7 @@ internal sealed class ServerApi : IMonitorServerApi
         {
             get
             {
-                var parts = new Dictionary<string, double>(FrameSplit.Names.Length);
+                var parts = new Dictionary<string, double>(FrameSplit.Names.Length, StringComparer.Ordinal);
 
                 if (_points == 0)
                     return parts;
@@ -185,13 +188,21 @@ internal sealed class ServerApi : IMonitorServerApi
     /// <summary>Quasar keeps incidents, so this never happens here.</summary>
     public event Action<MonitorIncident>? IncidentChanged
     {
-        add { }
-        remove { }
+        add
+        {
+            // Never raised here, so there is nothing to keep.
+        }
+
+        remove
+        {
+            // Nothing was kept, so there is nothing to take out.
+        }
     }
 
     public string Server => string.Empty;
 
-    public int Version => 3;
+    // 5: other plugins reach this through Monitor's topics on PluginSdk's message channel.
+    public int Version => MonitorTopics.Version;
 
     public MonitorLatest? Latest()
     {
@@ -215,13 +226,13 @@ internal sealed class ServerApi : IMonitorServerApi
         return new MonitorStatus(true, started, last, Capture.Active, null, s_ringReach);
     }
 
-    private static unsafe MonitorWorldPoint? LatestWorld()
+    private static MonitorWorldPoint? LatestWorld()
     {
         CensusRecord census = default;
-        return Census.Rows.TryCopy(Census.Rows.Head - 1L, (byte*)&census) ? ToWorld(census) : null;
+        return Census.Rows.TryCopy(Census.Rows.Head - 1L, out census) ? ToWorld(census) : null;
     }
 
-    private static MonitorWorldPoint ToWorld(in CensusRecord row) =>
+    private static MonitorWorldPoint ToWorld(CensusRecord row) =>
         new(TimeOf(row.UnitsSinceStart), row.OnlinePlayers, row.Grids, row.Blocks, row.Pcu, row.PingMeanTenths / 10d)
         {
             ConcealedGrids = row.ConcealedGrids,
@@ -284,18 +295,12 @@ internal sealed class ServerApi : IMonitorServerApi
             .ToList();
     }
 
-    private static unsafe void CopyDetail(out CensusPlayer[] players, out CensusFaction[] factions)
+    private static void CopyDetail(out CensusPlayer[] players, out CensusFaction[] factions)
     {
         var allPlayers = new CensusPlayer[Census.MaxPlayers];
         var allFactions = new CensusFaction[Census.MaxFactions];
-        int playerCount;
-        int factionCount;
 
-        fixed (CensusPlayer* playerRows = allPlayers)
-        fixed (CensusFaction* factionRows = allFactions)
-        {
-            Census.TryCopyDetail(playerRows, factionRows, out playerCount, out factionCount, out _, out _);
-        }
+        Census.TryCopyDetail(allPlayers, allFactions, out int playerCount, out int factionCount, out _, out _);
 
         players = allPlayers.Take(playerCount).ToArray();
         factions = allFactions.Take(factionCount).ToArray();
@@ -310,12 +315,12 @@ internal sealed class ServerApi : IMonitorServerApi
             return new List<MonitorRow>();
 
         List<GroupRecord> rows = latest.Take(Math.Min(Math.Max(count, 1), MostTop)).ToList();
-        Dictionary<(HistoryDimension, long), string> names = await NamesAsync(rows.Select(row => (dimension, row.Key, row.Representative)).ToList(), cancellationToken).ConfigureAwait(false);
+        Dictionary<(HistoryDimension, long), string> names = await NamesAsync(rows.ConvertAll(row => (dimension, row.Key, row.Representative)), cancellationToken).ConfigureAwait(false);
 
-        return rows.Select(row => ToRow(list, row, names[(dimension, row.Key)])).ToList();
+        return rows.ConvertAll(row => ToRow(list, row, names[(dimension, row.Key)]));
     }
 
-    private static MonitorRow ToRow(MonitorList list, in GroupRecord row, string name) =>
+    private static MonitorRow ToRow(MonitorList list, GroupRecord row, string name) =>
         new(name, ReplyBuilder.StableId(list, row.Key), row.MainUnits / 10000d, row.WorkerUnits / 10000d, row.MaxUnits / 10000d, row.CentiCallsPerFrame / 100d, 1d)
         {
             Thread = MonitorThreads.Of(row.MainUnits, row.WorkerUnits),
@@ -409,9 +414,9 @@ internal sealed class ServerApi : IMonitorServerApi
                 stretches[sweep].Frame,
                 stretches[sweep].Parts,
                 world.LastOrDefault(point => point.Time <= time),
-                chosen[sweep].Select(entry => entry.Dimension is { } dimension
-                    ? new MonitorListReply { List = entry.List, Available = true, Rows = entry.Rows.Select(row => ToRow(entry.List, row, names[(dimension, row.Key)])).ToList() }
-                    : new MonitorListReply { List = entry.List, Available = false, Why = ReplyBuilder.NotInHistory }).ToList())
+                chosen[sweep].ConvertAll(entry => entry.Dimension is { } dimension
+                    ? new MonitorListReply { List = entry.List, Available = true, Rows = entry.Rows.ConvertAll(row => ToRow(entry.List, row, names[(dimension, row.Key)])) }
+                    : new MonitorListReply { List = entry.List, Available = false, Why = ReplyBuilder.NotInHistory }))
             {
                 Seconds = stretches[sweep].Seconds,
                 Frames = stretches[sweep].Frames,
@@ -422,19 +427,19 @@ internal sealed class ServerApi : IMonitorServerApi
     }
 
     // Rows of one total share a time, and only whole totals are read.
-    private static unsafe List<List<GroupRecord>> ReadSweeps(long start, long end, HashSet<long> kept)
+    internal static List<List<GroupRecord>> ReadSweeps(long start, long end, HashSet<long> kept)
     {
         var sweeps = new List<List<GroupRecord>>();
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         long whole = Sweep.WholeRows;
         GroupRecord row = default;
 
         // Once the ring has wrapped, the oldest total has usually lost its first rows, so it isn't whole.
-        long cut = ring.Oldest > 0L && ring.TryCopy(ring.Oldest, (byte*)&row) ? row.UnitsSinceStart : -1L;
+        long cut = ring.Oldest > 0L && ring.TryCopy(ring.Oldest, out row) ? row.UnitsSinceStart : -1L;
 
         for (long sequence = ring.Oldest; sequence < whole; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row) || row.UnitsSinceStart == cut || row.UnitsSinceStart < start || row.UnitsSinceStart > end || !kept.Contains(row.UnitsSinceStart))
+            if (!ring.TryCopy(sequence, out row) || row.IsAllOther || row.UnitsSinceStart == cut || row.UnitsSinceStart < start || row.UnitsSinceStart > end || !kept.Contains(row.UnitsSinceStart))
                 continue;
 
             if (sweeps.Count == 0 || sweeps[sweeps.Count - 1][0].UnitsSinceStart != row.UnitsSinceStart)
@@ -447,20 +452,20 @@ internal sealed class ServerApi : IMonitorServerApi
     }
 
     // What the seconds since the sample before say about each sample.
-    private static unsafe Stretch[] ReadStretches(long[] times, long start)
+    private static Stretch[] ReadStretches(long[] times, long start)
     {
         var stretches = new Stretch[times.Length];
 
         for (int index = 0; index < stretches.Length; index++)
             stretches[index] = new Stretch();
 
-        RecordRing ring = FrameEngine.Rollups;
+        var ring = FrameEngine.Rollups;
         RollupRecord row = default;
         int at = 0;
 
         for (long sequence = ring.Oldest; sequence < ring.Head; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row) || row.UnitsSinceStart <= start)
+            if (!ring.TryCopy(sequence, out row) || row.UnitsSinceStart <= start)
                 continue;
 
             while (at < times.Length && row.UnitsSinceStart > times[at])
@@ -508,32 +513,32 @@ internal sealed class ServerApi : IMonitorServerApi
             cancellationToken);
 
     // Each key with its representative, which is what a name needs.
-    private static unsafe Dictionary<long, long> ReadKeys(HistoryDimension dimension, long start, long end)
+    internal static Dictionary<long, long> ReadKeys(HistoryDimension dimension, long start, long end)
     {
         var keys = new Dictionary<long, long>();
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         long whole = Sweep.WholeRows;
         GroupRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < whole; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && row.Dimension == (GroupDimension)dimension && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
+            if (ring.TryCopy(sequence, out row) && !row.IsAllOther && row.Dimension == (GroupDimension)dimension && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
                 keys[row.Key] = row.Representative;
         }
 
         return keys;
     }
 
-    private static unsafe List<MonitorCostPoint> ReadCostPoints(HistoryDimension dimension, long start, long end, HashSet<long> wanted)
+    internal static List<MonitorCostPoint> ReadCostPoints(HistoryDimension dimension, long start, long end, HashSet<long> wanted)
     {
         var points = new List<MonitorCostPoint>();
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         long whole = Sweep.WholeRows;
         GroupRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < whole; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row) || row.Dimension != (GroupDimension)dimension || row.UnitsSinceStart < start || row.UnitsSinceStart > end || !wanted.Contains(row.Key))
+            if (!ring.TryCopy(sequence, out row) || row.IsAllOther || row.Dimension != (GroupDimension)dimension || row.UnitsSinceStart < start || row.UnitsSinceStart > end || !wanted.Contains(row.Key))
                 continue;
 
             points.Add(new MonitorCostPoint(TimeOf(row.UnitsSinceStart), row.MainUnits / 10000d, row.WorkerUnits / 10000d, row.MaxUnits / 10000d, row.CentiCallsPerFrame / 100d)
@@ -593,7 +598,7 @@ internal sealed class ServerApi : IMonitorServerApi
         try
         {
             List<DrillRoot> found = await OnGameThreadAsync(() => DrillDown.Roots(text), cancellationToken).ConfigureAwait(false);
-            return found.Select(ToolBuilder.ToMethod).ToList();
+            return found.ConvertAll(ToolBuilder.ToMethod);
         }
         catch (Exception exception) when (!(exception is OperationCanceledException))
         {
@@ -607,7 +612,7 @@ internal sealed class ServerApi : IMonitorServerApi
         if (ClaimInspect(requestedBy, seconds, ToolBuilder.MaxInsideSeconds) is { } problem)
             return ToolBuilder.InsideRefused(problem);
 
-        MonitorLog.Info(requestedBy + " asked Monitor to look inside a method for " + seconds + " s.");
+        MonitorLog.Always(requestedBy + " asked Monitor to look inside a method for " + seconds.ToString(CultureInfo.InvariantCulture) + " s.");
 
         try
         {
@@ -645,12 +650,12 @@ internal sealed class ServerApi : IMonitorServerApi
                         methods.AddRange(page.Methods);
 
                         if (page.Methods.Count == 0 || methods.Count >= page.Total)
-                            return methods.Select(ToolBuilder.ToPatched).ToList();
+                            return methods.ConvertAll(ToolBuilder.ToPatched);
                     }
                 }
                 catch (Exception exception)
                 {
-                    MonitorLog.Warning("Monitor could not list patches for a plugin: " + exception.Message);
+                    MonitorLog.Warning("Monitor could not list patches for a plugin: " + exception.Message, exception);
                     return new List<MonitorPatchedMethod>();
                 }
             },
@@ -661,7 +666,7 @@ internal sealed class ServerApi : IMonitorServerApi
         if (ClaimInspect(requestedBy, seconds, ToolBuilder.MaxAuditSeconds) is { } problem)
             return ToolBuilder.AuditRefused(problem);
 
-        MonitorLog.Info(requestedBy + " asked Monitor to audit " + methods.Count + " patched methods for " + seconds + " s.");
+        MonitorLog.Always(requestedBy + " asked Monitor to audit " + methods.Count.ToString(CultureInfo.InvariantCulture) + " patched methods for " + seconds.ToString(CultureInfo.InvariantCulture) + " s.");
 
         try
         {
@@ -730,7 +735,7 @@ internal sealed class ServerApi : IMonitorServerApi
             return ReplyBuilder.Refused(request, "A run needs to say who asked for it.");
 
         if (request.Seconds < 1 || request.Seconds > MaxRunSeconds)
-            return ReplyBuilder.Refused(request, "Seconds must be from 1 to " + MaxRunSeconds + ".");
+            return ReplyBuilder.Refused(request, "Seconds must be from 1 to " + MaxRunSeconds.ToString(CultureInfo.InvariantCulture) + ".");
 
         var wanted = new RunStartRequest
         {
@@ -766,7 +771,7 @@ internal sealed class ServerApi : IMonitorServerApi
             if (active == null)
             {
                 active = mine;
-                MonitorLog.Info("Monitor is measuring for " + request.Seconds + " s, for " + request.RequestedBy + ".");
+                MonitorLog.Always("Monitor is measuring for " + request.Seconds.ToString(CultureInfo.InvariantCulture) + " s, for " + request.RequestedBy + ".");
 
                 // Not waited for, because the game can drop a queued start when a world unloads. The limit below covers that.
                 _ = StartAsync(mine);
@@ -777,17 +782,7 @@ internal sealed class ServerApi : IMonitorServerApi
             return ReplyBuilder.Refused(request, "A run that can't be shared is going.", ToolBuilder.RetryAfter(active.Ends, now));
 
         TimeSpan patience = active.GiveUpAt > now ? active.GiveUpAt - now : TimeSpan.Zero;
-        Task finished = await Task.WhenAny(active.Done.Task, Task.Delay(patience, cancellationToken)).ConfigureAwait(false);
-
-        if (finished != active.Done.Task)
-        {
-            // Stops the wait and nothing else. The run finishes without this caller.
-            cancellationToken.ThrowIfCancellationRequested();
-
-            GiveUpOn(active);
-        }
-
-        RunResultResponse? result = await active.Done.Task.ConfigureAwait(false);
+        RunResultResponse? result = await ResultOfAsync(active, active.Done, patience, cancellationToken).ConfigureAwait(false);
 
         if (result == null)
             return ReplyBuilder.Refused(request, active.Problem ?? "The run didn't start.", active.RetryAfter);
@@ -795,6 +790,33 @@ internal sealed class ServerApi : IMonitorServerApi
         return result.State == RunState.Finished
             ? ReplyBuilder.FromRun(request, result, Volatile.Read(ref active.RunId).ToString(CultureInfo.InvariantCulture), DateTime.UtcNow)
             : ReplyBuilder.Failed(request, result.Problem ?? "The run failed. The details are in the server log.");
+    }
+
+    // Waits for the run, or until it's past its time, when it's given up on. Its result either way, which is null when it never started.
+    private async Task<RunResultResponse?> ResultOfAsync(ActiveRun active, TaskCompletionSource<RunResultResponse?> done, TimeSpan patience, CancellationToken cancellationToken)
+    {
+        Task<RunResultResponse?> result = done.Task;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task finished = await Task.WhenAny(result, Task.Delay(patience, wait.Token)).ConfigureAwait(false);
+
+        if (finished == result)
+        {
+#if NETCOREAPP
+            await wait.CancelAsync().ConfigureAwait(false);
+#else
+            wait.Cancel();
+#endif
+        }
+
+        if (finished != result)
+        {
+            // Stops the wait and nothing else. The run finishes without this caller.
+            cancellationToken.ThrowIfCancellationRequested();
+
+            GiveUpOn(active);
+        }
+
+        return await result.ConfigureAwait(false);
     }
 
     private static bool CanShare(RunStartRequest going, RunStartRequest wanted) =>
@@ -913,14 +935,14 @@ internal sealed class ServerApi : IMonitorServerApi
         };
     }
 
-    private static unsafe void ReadRollups(long start, long end, List<MonitorPoint> timeline, Stretch stretch)
+    private static void ReadRollups(long start, long end, List<MonitorPoint> timeline, Stretch stretch)
     {
-        RecordRing ring = FrameEngine.Rollups;
+        var ring = FrameEngine.Rollups;
         RollupRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < ring.Head; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row) || row.UnitsSinceStart < start || row.UnitsSinceStart > end)
+            if (!ring.TryCopy(sequence, out row) || row.UnitsSinceStart < start || row.UnitsSinceStart > end)
                 continue;
 
             stretch.Add(ref row);
@@ -944,15 +966,15 @@ internal sealed class ServerApi : IMonitorServerApi
         return points.Where((_, index) => index % stride == 0).ToList();
     }
 
-    private static unsafe List<MonitorWorldPoint> ReadWorld(long start, long end)
+    private static List<MonitorWorldPoint> ReadWorld(long start, long end)
     {
         var rows = new List<MonitorWorldPoint>();
-        RecordRing ring = Census.Rows;
+        var ring = Census.Rows;
         CensusRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < ring.Head; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
+            if (ring.TryCopy(sequence, out row) && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
                 rows.Add(ToWorld(row));
         }
 
@@ -974,7 +996,7 @@ internal sealed class ServerApi : IMonitorServerApi
 
     // Named only from names already looked up for other reasons. Jumps cover every object, so asking the game
     // thread for each would be new work there. Until a name is known, the id stands in.
-    internal static MonitorEvent ToEvent(in GroupRecord jump)
+    internal static MonitorEvent ToEvent(GroupRecord jump)
     {
         if (jump.JumpsNotListed > 0U)
             return new MonitorEvent(string.Empty, TimeOf(jump.UnitsSinceStart), MonitorEventKind.ThreadJump, ThreadTags.NotListedText(jump.JumpsNotListed));
@@ -985,31 +1007,31 @@ internal sealed class ServerApi : IMonitorServerApi
         return new MonitorEvent(string.Empty, TimeOf(jump.UnitsSinceStart), MonitorEventKind.ThreadJump, ThreadTags.JumpText(list, name, (MonitorThread)jump.JumpFrom, (MonitorThread)jump.JumpTo));
     }
 
-    internal static unsafe List<GroupRecord> ReadJumps(long start, long end)
+    internal static List<GroupRecord> ReadJumps(long start, long end)
     {
         var rows = new List<GroupRecord>();
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         long whole = Sweep.WholeRows;
         GroupRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < whole; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && row.Dimension == GroupDimension.ThreadJumps && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
+            if (ring.TryCopy(sequence, out row) && row.Dimension == GroupDimension.ThreadJumps && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end)
                 rows.Add(row);
         }
 
         return rows;
     }
 
-    private static unsafe List<MonitorEvent> ReadEvents(long start, long end)
+    private static List<MonitorEvent> ReadEvents(long start, long end)
     {
         var rows = new List<MonitorEvent>();
-        RecordRing ring = Markers.Rows;
+        var ring = Markers.Rows;
         MarkerRecord row = default;
 
         for (long sequence = ring.Oldest; sequence < ring.Head; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end && (MarkerKind)row.Kind != MarkerKind.RunFinished)
+            if (ring.TryCopy(sequence, out row) && row.UnitsSinceStart >= start && row.UnitsSinceStart <= end && (MarkerKind)row.Kind != MarkerKind.RunFinished)
                 rows.Add(ToEvent(row));
         }
 
@@ -1017,7 +1039,7 @@ internal sealed class ServerApi : IMonitorServerApi
         return rows;
     }
 
-    private static MonitorEvent ToEvent(in MarkerRecord row) => new(string.Empty, TimeOf(row.UnitsSinceStart), (MarkerKind)row.Kind switch
+    private static MonitorEvent ToEvent(MarkerRecord row) => new(string.Empty, TimeOf(row.UnitsSinceStart), (MarkerKind)row.Kind switch
     {
         MarkerKind.LagTripped => MonitorEventKind.Lag,
         MarkerKind.RunStarted or MarkerKind.DetailChanged => MonitorEventKind.Measuring,
@@ -1033,16 +1055,16 @@ internal sealed class ServerApi : IMonitorServerApi
         _ => "World saved",
     });
 
-    private static unsafe void ReadGroups(long start, long end, Dictionary<uint, Dictionary<long, Totals>> totals, Dictionary<uint, HashSet<long>> sweeps)
+    internal static void ReadGroups(long start, long end, Dictionary<uint, Dictionary<long, Totals>> totals, Dictionary<uint, HashSet<long>> sweeps)
     {
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         GroupRecord row = default;
 
         long whole = Sweep.WholeRows;
 
         for (long sequence = ring.Oldest; sequence < whole; sequence++)
         {
-            if (!ring.TryCopy(sequence, (byte*)&row) || row.UnitsSinceStart < start || row.UnitsSinceStart > end)
+            if (!ring.TryCopy(sequence, out row) || row.IsAllOther || row.UnitsSinceStart < start || row.UnitsSinceStart > end)
                 continue;
 
             uint list = (uint)row.Dimension;
@@ -1070,6 +1092,12 @@ internal sealed class ServerApi : IMonitorServerApi
             total.Blocks = row.Blocks;
             total.Grids = row.Grids;
             total.Seen++;
+
+            if (row.AllocBytesPerFrame is { } allocated)
+            {
+                total.AllocKb += allocated / 1024d;
+                total.AllocSeen++;
+            }
         }
     }
 
@@ -1108,7 +1136,7 @@ internal sealed class ServerApi : IMonitorServerApi
             {
                 List = list,
                 Available = true,
-                Rows = rows.Select(item => new MonitorRow(
+                Rows = rows.ConvertAll(item => new MonitorRow(
                     names[(dimension, item.Key)],
                     ReplyBuilder.StableId(list, item.Key),
                     item.Main / item.Seen,
@@ -1121,7 +1149,8 @@ internal sealed class ServerApi : IMonitorServerApi
                     BytesPerSecond = item.Bytes / item.Seen,
                     Blocks = item.Blocks,
                     Grids = item.Grids,
-                }).ToList(),
+                    AllocKb = item.AllocSeen > 0 ? item.AllocKb / item.AllocSeen : null,
+                }),
             });
         }
 
@@ -1191,13 +1220,17 @@ internal sealed class ServerApi : IMonitorServerApi
         return names;
     }
 
-    /// <summary>Runs this on the game thread and waits, but not for ever. Work that's given up on can still run later.</summary>
     /// <summary>How many times anything asked the game thread for work, for tests that prove a read never does.</summary>
     internal static int GameThreadCalls => Volatile.Read(ref s_gameThreadCalls);
 
+    /// <summary>Runs this on the game thread and waits, but not for ever. Work that's given up on can still run later.</summary>
     internal static async Task<T> OnGameThreadAsync<T>(Func<T> work, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref s_gameThreadCalls);
+
+        // Before the game exists there is no thread to hop to, and a null here would read as a fault in Monitor.
+        if (MySandboxGame.Static == null)
+            throw new InvalidOperationException("The game isn't running yet.");
 
         // Without this, whoever awaits it would carry on on the game thread.
         var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1216,10 +1249,19 @@ internal sealed class ServerApi : IMonitorServerApi
             },
             "Monitor API");
 
-        Task finished = await Task.WhenAny(answer.Task, Task.Delay(s_gameThreadLimit, cancellationToken)).ConfigureAwait(false);
+        // The wait is cancelled once the work has answered, so its timer doesn't stay for the whole limit.
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task finished = await Task.WhenAny(answer.Task, Task.Delay(s_gameThreadLimit, timer.Token)).ConfigureAwait(false);
 
         if (finished == answer.Task)
+        {
+#if NETCOREAPP
+            await timer.CancelAsync().ConfigureAwait(false);
+#else
+            timer.Cancel();
+#endif
             return await answer.Task.ConfigureAwait(false);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         throw new TimeoutException("The game thread didn't answer.");
@@ -1232,9 +1274,9 @@ internal sealed class ServerApi : IMonitorServerApi
         StepSamples();
     }
 
-    private unsafe void StepMarkers()
+    private void StepMarkers()
     {
-        RecordRing ring = Markers.Rows;
+        var ring = Markers.Rows;
         long head = ring.Head;
 
         if (head == _seenMarkers)
@@ -1250,13 +1292,13 @@ internal sealed class ServerApi : IMonitorServerApi
 
         for (long sequence = first; sequence < head; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && (MarkerKind)row.Kind != MarkerKind.RunFinished)
+            if (ring.TryCopy(sequence, out row) && (MarkerKind)row.Kind != MarkerKind.RunFinished)
                 Raise(EventRecorded, ToEvent(row));
         }
     }
 
     // Once for each total, so it costs nothing in a normal frame, and it doesn't allocate unless someone's listening.
-    private unsafe void StepSamples()
+    private void StepSamples()
     {
         long whole = Sweep.WholeRows;
 
@@ -1268,20 +1310,20 @@ internal sealed class ServerApi : IMonitorServerApi
 
         // A total's thread jumps go to listeners the way markers do, worked out off the game thread.
         if (EventRecorded != null && seen > 0L)
-            Task.Run(() => RaiseJumps(seen, whole));
+            LogIfFails(Task.Run(() => RaiseJumps(seen, whole)));
 
         GroupRecord total = default;
 
-        if (!Sweep.Rows.TryCopy(whole - 1L, (byte*)&total))
+        if (!Sweep.Rows.TryCopy(whole - 1L, out total))
             return;
 
-        RecordRing ring = FrameEngine.Rollups;
+        var ring = FrameEngine.Rollups;
         RollupRecord row = default;
         long head = ring.Head;
 
         for (long sequence = Math.Max(_seenRollups, ring.Oldest); sequence < head; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row))
+            if (ring.TryCopy(sequence, out row))
                 _sampleRate.NoteSimSpeed(TimeOf(row.UnitsSinceStart), row.SimSpeed);
         }
 
@@ -1296,18 +1338,18 @@ internal sealed class ServerApi : IMonitorServerApi
         if (SampleRecorded != null)
         {
             long units = total.UnitsSinceStart;
-            Task.Run(() => OfferSampleAsync(units));
+            LogIfFails(Task.Run(() => OfferSampleAsync(units)));
         }
     }
 
-    private unsafe void RaiseJumps(long from, long upTo)
+    private void RaiseJumps(long from, long upTo)
     {
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         GroupRecord row = default;
 
         for (long sequence = Math.Max(from, ring.Oldest); sequence < upTo; sequence++)
         {
-            if (ring.TryCopy(sequence, (byte*)&row) && row.Dimension == GroupDimension.ThreadJumps)
+            if (ring.TryCopy(sequence, out row) && row.Dimension == GroupDimension.ThreadJumps)
                 Raise(EventRecorded, ToEvent(row));
         }
     }
@@ -1323,7 +1365,7 @@ internal sealed class ServerApi : IMonitorServerApi
         }
         catch (Exception exception)
         {
-            MonitorLog.Warning("Monitor could not build a sample for a plugin: " + exception.Message);
+            MonitorLog.Warning("Monitor could not build a sample for a plugin: " + exception.Message, exception);
         }
     }
 
@@ -1338,11 +1380,21 @@ internal sealed class ServerApi : IMonitorServerApi
         // Someone has fallen far behind, so the oldest go, as they do on Quasar.
         while (_events.Count > MostQueuedEvents && _events.TryDequeue(out _))
         {
+            // The dequeue in the condition is the work: each pass drops the oldest.
         }
 
         if (Interlocked.Exchange(ref _pumping, 1) == 0)
-            Task.Run(Pump);
+            LogIfFails(Task.Run(Pump));
     }
+
+    // Work started without anyone to wait for it still says when it fails.
+    private static void LogIfFails(Task task)
+    {
+        _ = task.ContinueWith(s_logFailure, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private static readonly Action<Task> s_logFailure = task =>
+        MonitorLog.Warning("Monitor's work for other plugins failed.", task.Exception!.GetBaseException());
 
     private void Pump()
     {
@@ -1384,9 +1436,10 @@ internal sealed class ServerApi : IMonitorServerApi
         {
             MonitorLog.Warning("A plugin's Monitor event handler failed: " + exception.Message);
         }
-        catch (Exception)
+        catch (Exception reading)
         {
-            MonitorLog.Warning("A plugin's Monitor event handler failed.");
+            // GetType can't run the plugin's code, unlike Message.
+            MonitorLog.Warning("A plugin's Monitor event handler failed, and its error couldn't be read (" + reading.GetType().Name + ").");
         }
     }
 }

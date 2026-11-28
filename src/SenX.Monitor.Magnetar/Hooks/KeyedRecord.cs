@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -13,24 +14,24 @@ namespace SenX.Monitor.Magnetar.Hooks;
 /// </summary>
 internal static class KeyedRecord
 {
-    public static void AddType(int site, Type type, long rawTicks, int shift)
+    public static void AddType(int site, Type type, long rawTicks, int shift, long allocatedBytes = 0L)
     {
         long value = type.TypeHandle.Value.ToInt64();
-        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift))
+        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift, allocatedBytes))
             KeyNames.Note(value, type);
     }
 
-    public static void AddDelegate(int site, Action callback, long rawTicks, int shift)
+    public static void AddDelegate(int site, Action callback, long rawTicks, int shift, long allocatedBytes = 0L)
     {
         long value = DelegateIdentity.Key(callback);
-        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift))
+        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift, allocatedBytes))
             KeyNames.NoteDelegate(value, callback);
     }
 
-    public static void AddMethod(int site, MethodInfo method, long rawTicks, int shift)
+    public static void AddMethod(int site, MethodInfo method, long rawTicks, int shift, long allocatedBytes = 0L)
     {
         long value = method.MethodHandle.Value.ToInt64();
-        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift))
+        if (Recorder.AddKey(site, SiteKeys.Pack(value, site), rawTicks, shift, allocatedBytes))
             KeyNames.Note(value, method);
     }
 }

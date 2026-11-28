@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,7 +10,7 @@ namespace SenX.Monitor.Torch.Ui;
 
 /// <summary>
 /// Which threads a row ran on: a word, and a bar of game thread time against worker time, as on Quasar's page.
-/// Rows need a <c>Thread</c> word, empty when there's nothing to say, and a <c>MainPercent</c>.
+/// Rows need a <c lang="csharp">Thread</c> word, empty when there's nothing to say, and a <c lang="csharp">MainPercent</c>.
 /// </summary>
 internal static class ThreadColumn
 {

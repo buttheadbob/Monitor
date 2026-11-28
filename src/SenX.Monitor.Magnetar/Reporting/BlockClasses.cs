@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using Sandbox.Definitions;
@@ -8,7 +9,7 @@ using VRage.Game;
 namespace SenX.Monitor.Magnetar.Reporting;
 
 /// <summary>
-/// Finds block classes by part of their name, for <c>--block</c>. Definitions say which classes can
+/// Finds block classes by part of their name, for "--block". Definitions say which classes can
 /// exist, so this never walks the world. Game thread, once per command.
 /// </summary>
 internal static class BlockClasses

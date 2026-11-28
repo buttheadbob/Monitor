@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -23,7 +22,7 @@ public sealed class HardeningTests : IDisposable
             Directory.Delete(_directory, recursive: true);
     }
 
-    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NoLog.Instance);
 
     private string ServerFolder(string id)
     {
@@ -69,10 +68,10 @@ public sealed class HardeningTests : IDisposable
         var settings = new MonitorSettings(_directory);
         HistoryStore store = NewStore();
         var failing = new FailingServers(_servers);
-        var baselines = new MonitorBaselines(store, settings, NullLogger<MonitorBaselines>.Instance);
-        var incidents = new MonitorIncidents(failing, _directory, settings, baselines, NullLogger<MonitorIncidents>.Instance);
-        var runs = new MonitorRuns(failing, _directory, settings, new StoppedLifetime(), NullLogger<MonitorRuns>.Instance);
-        using var collector = new MonitorCollector(failing, store, incidents, runs, settings, NullLogger<MonitorCollector>.Instance);
+        var baselines = new MonitorBaselines(store, settings, NoLog.Instance);
+        var incidents = new MonitorIncidents(failing, _directory, settings, baselines, NoLog.Instance);
+        var runs = new MonitorRuns(failing, _directory, settings, new StoppedLifetime(), NoLog.Instance);
+        using var collector = new MonitorCollector(failing, store, incidents, runs, settings, NoLog.Instance);
 
         await collector.StartAsync(CancellationToken.None);
         await Task.Delay(TimeSpan.FromSeconds(2.5d));
@@ -99,7 +98,7 @@ public sealed class HardeningTests : IDisposable
     [Fact]
     public void A_known_server_file_with_no_id_is_skipped()
     {
-        File.WriteAllText(Path.Combine(ServerFolder("broken"), "server.json"), "{\"LastSeen\":\"2026-01-01T00:00:00Z\"}");
+        StateFiles.Write(Path.Combine(ServerFolder("broken"), "server.json"), "{\"LastSeen\":\"2026-01-01T00:00:00Z\"}");
 
         Assert.Empty(NewStore().KnownServers());
     }
@@ -107,7 +106,7 @@ public sealed class HardeningTests : IDisposable
     [Fact]
     public void A_position_with_times_that_cant_be_is_ignored()
     {
-        File.WriteAllText(Path.Combine(ServerFolder(Server), "position.json"), JsonSerializer.Serialize(new CollectorPosition { LastSample = -5L, LagUntil = long.MaxValue, PendingSample = long.MinValue }));
+        StateFiles.Write(Path.Combine(ServerFolder(Server), "position.json"), JsonSerializer.Serialize(new CollectorPosition { LastSample = -5L, LagUntil = long.MaxValue, PendingSample = long.MinValue }));
 
         Assert.Equal(-5L, NewStore().Position(Server).LastSample);
     }
@@ -118,7 +117,7 @@ public sealed class HardeningTests : IDisposable
     [InlineData("x.y", "x y")]
     public void Ids_that_differ_only_in_punctuation_get_their_own_folders(string first, string second)
     {
-        Assert.NotEqual(StateFiles.FolderFor(first), StateFiles.FolderFor(second));
+        Assert.NotEqual(StateFiles.FolderFor(first), StateFiles.FolderFor(second), StringComparer.Ordinal);
     }
 
     [Theory]
@@ -156,7 +155,7 @@ public sealed class HardeningTests : IDisposable
     [Fact]
     public void Damaged_settings_are_kept_and_nothing_gets_deleted_because_of_them()
     {
-        File.WriteAllText(Path.Combine(_directory, "settings.json"), "{ \"RetentionDays\": 7, \"Webho");
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), "{ \"RetentionDays\": 7, \"Webho");
 
         var settings = new MonitorSettings(_directory);
 
@@ -171,7 +170,7 @@ public sealed class HardeningTests : IDisposable
     [InlineData("{\"RetentionDays\":3,\"Webhooks\":null}", 3)]
     public void Missing_parts_of_settings_get_their_defaults(string json, int days)
     {
-        File.WriteAllText(Path.Combine(_directory, "settings.json"), json);
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), json);
 
         var settings = new MonitorSettings(_directory);
 
@@ -186,7 +185,7 @@ public sealed class HardeningTests : IDisposable
     [InlineData("{\"RetentionDays\":3,\"Web")]
     public void Settings_that_cant_be_right_count_as_damage(string json)
     {
-        File.WriteAllText(Path.Combine(_directory, "settings.json"), json);
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), json);
 
         // Asked first, the way the collector does, so finding out can't depend on something else having read them.
         Assert.NotNull(new MonitorSettings(_directory).TakeProblem());
@@ -197,7 +196,7 @@ public sealed class HardeningTests : IDisposable
     public void Settings_that_cant_be_read_for_now_arent_saved_over()
     {
         string path = Path.Combine(_directory, "settings.json");
-        File.WriteAllText(path, "{\"RetentionDays\":2}");
+        StateFiles.Write(path, "{\"RetentionDays\":2}");
 
         // Something else holding the file open isn't damage, and defaults mustn't replace what's in it.
         var settings = new MonitorSettings(_directory);
@@ -214,7 +213,7 @@ public sealed class HardeningTests : IDisposable
     [Fact]
     public void A_webhook_edited_into_the_file_is_still_checked()
     {
-        File.WriteAllText(Path.Combine(_directory, "settings.json"), "{\"RetentionDays\":3,\"DefaultWebhook\":\"http://evil.example/x\",\"Webhooks\":{\"a\":\"https://evil.example/y\"}}");
+        StateFiles.Write(Path.Combine(_directory, "settings.json"), "{\"RetentionDays\":3,\"DefaultWebhook\":\"http://evil.example/x\",\"Webhooks\":{\"a\":\"https://evil.example/y\"}}");
 
         var settings = new MonitorSettings(_directory);
 
@@ -228,9 +227,9 @@ public sealed class HardeningTests : IDisposable
         string recentFolder = ServerFolder("recent");
         string notOurs = ServerFolder("other");
 
-        File.WriteAllText(Path.Combine(oldFolder, "position.json"), "{}");
-        File.WriteAllText(Path.Combine(recentFolder, "position.json"), "{}");
-        File.WriteAllText(Path.Combine(notOurs, "keep.txt"), "x");
+        StateFiles.Write(Path.Combine(oldFolder, "position.json"), "{}");
+        StateFiles.Write(Path.Combine(recentFolder, "position.json"), "{}");
+        StateFiles.Write(Path.Combine(notOurs, "keep.txt"), "x");
         File.SetLastWriteTimeUtc(Path.Combine(oldFolder, "position.json"), DateTime.UtcNow.AddDays(-30d));
         File.SetLastWriteTimeUtc(Path.Combine(notOurs, "keep.txt"), DateTime.UtcNow.AddDays(-30d));
 
@@ -288,7 +287,10 @@ public sealed class HardeningTests : IDisposable
     [InlineData(-1L)]
     public void A_time_from_a_request_cant_throw(long seconds)
     {
-        _ = BoardRequest.Moment(seconds);
+        DateTime moment = BoardRequest.Moment(seconds);
+
+        Assert.Equal(DateTimeKind.Utc, moment.Kind);
+        Assert.InRange(moment, DateTime.UnixEpoch, DateTime.MaxValue);
     }
 
     [Fact]
@@ -321,14 +323,14 @@ public sealed class HardeningTests : IDisposable
     public void Old_runs_go_without_anyone_opening_the_tab()
     {
         var settings = new MonitorSettings(_directory);
-        var runs = new MonitorRuns(_servers, _directory, settings, new StoppedLifetime(), NullLogger<MonitorRuns>.Instance);
+        var runs = new MonitorRuns(_servers, _directory, settings, new StoppedLifetime(), NoLog.Instance);
         string folder = Path.Combine(ServerFolder(Server), "runs");
         Directory.CreateDirectory(folder);
 
         string oldRun = Path.Combine(folder, DateTime.UtcNow.AddDays(-30d).ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".json");
         string newRun = Path.Combine(folder, DateTime.UtcNow.AddHours(-1d).ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".json");
-        File.WriteAllText(oldRun, "{}");
-        File.WriteAllText(newRun, "{}");
+        StateFiles.Write(oldRun, "{}");
+        StateFiles.Write(newRun, "{}");
 
         runs.Prune(Server);
 
@@ -340,12 +342,12 @@ public sealed class HardeningTests : IDisposable
     public void Half_written_run_files_are_cleared_too()
     {
         var settings = new MonitorSettings(_directory);
-        var runs = new MonitorRuns(_servers, _directory, settings, new StoppedLifetime(), NullLogger<MonitorRuns>.Instance);
+        var runs = new MonitorRuns(_servers, _directory, settings, new StoppedLifetime(), NoLog.Instance);
         string folder = Path.Combine(ServerFolder(Server), "runs");
         Directory.CreateDirectory(folder);
 
         string stale = Path.Combine(folder, "20260101-000000.json" + StateFiles.Unfinished);
-        File.WriteAllText(stale, "{");
+        StateFiles.Write(stale, "{");
         File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddDays(-30d));
 
         runs.Prune(Server);
@@ -372,18 +374,18 @@ public sealed class HardeningTests : IDisposable
     }
 
     [Fact]
-    public void A_chart_with_one_moment_is_nothing_to_draw()
+    public async Task A_chart_with_one_moment_is_nothing_to_draw()
     {
         var chart = new ChartData("c", " ms", false, null, 0d, [5d, 5d], [new ChartLine("A", "monitor-c-0", [1d, 2d])]);
 
-        Assert.Null(ChartImage.Render(chart, "Title", 640, 320, []));
+        Assert.Null(await ChartImage.RenderAsync(chart, "Title", 640, 320, []));
     }
 
     [Fact]
-    public void Times_out_of_order_dont_break_a_chart_image()
+    public async Task Times_out_of_order_dont_break_a_chart_image()
     {
         var chart = new ChartData("c", " ms", false, null, 0d, [5d, 3d, 9d], [new ChartLine("A", "monitor-c-0", [1d, 2d, 3d])]);
 
-        Assert.NotNull(ChartImage.Render(chart, "Title", 640, 320, []));
+        Assert.NotNull(await ChartImage.RenderAsync(chart, "Title", 640, 320, []));
     }
 }

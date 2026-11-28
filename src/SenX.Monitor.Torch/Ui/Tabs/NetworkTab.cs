@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Windows.Controls;
 using SenX.Monitor.Contracts;
@@ -51,11 +52,14 @@ public sealed class NetworkTab : MonitorTab
             .Number("Calls/f", nameof(StoredGroup.CallsPerFrame), "0.#")
             .Button<StoredGroup>("Look inside", row => Page.LookInside(row.Name));
 
-        var tables = new FlowGrid(380d, 14d);
-        tables.Children.Add(Look.Section(
+        var tables = new FlowGrid(FlowGrid.TableColumn, FlowGrid.TableGap);
+        // The players' table has the most columns, so it takes the whole width, as on the page.
+        StackPanel players = Look.Section(
             "Players now",
             Look.Hint("Averages since the last census, about 30 seconds. Steam reports what's queued, and EOS doesn't, so EOS players always show 0 there."),
-            _players));
+            _players);
+        FlowGrid.SetWide(players, true);
+        tables.Children.Add(players);
         tables.Children.Add(Look.Section(
             "RPCs sent",
             Look.Hint("Bytes across everyone who got each one, from the latest total. This is what to look at when events are most of what's being sent. State sync and replication aren't RPCs, so they aren't here."),
@@ -105,7 +109,7 @@ public sealed class NetworkTab : MonitorTab
 
         List<StoredGroup> sent = Services.Store.LatestGroups(ServerId, HistoryDimension.RpcsSent);
         _noSent.Text = sent.Count == 0 ? NoRows : null;
-        _sent.Show(sent.Select(rpc => new SentRow(rpc.Name, rpc.BytesPerSecond / 1024f, rpc.CallsPerFrame)).ToList());
+        _sent.Show(sent.ConvertAll(rpc => new SentRow(rpc.Name, rpc.BytesPerSecond / 1024f, rpc.CallsPerFrame)));
 
         List<StoredGroup> rpcs = Services.Store.LatestGroups(ServerId, HistoryDimension.Rpcs);
         _noRpcs.Text = rpcs.Count == 0 ? NoRows : null;

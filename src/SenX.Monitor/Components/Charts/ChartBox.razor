@@ -1,7 +1,15 @@
 <figure class="monitor-chart @(Wide ? "monitor-chart-wide" : null)">
-    <figcaption>@Title</figcaption>
+    <figcaption>@Title @if (Help != null) { <HelpLink Href="@Help" Subject="@Title" /> }</figcaption>
+    @if (Caption != null)
+    {
+        <p class="monitor-caption">@Caption</p>
+    }
     <div class="monitor-plot" data-chart="@Id"></div>
     <p class="monitor-empty" data-chart-empty="@Id" hidden>No data for this range yet.</p>
+    <details class="monitor-numbers" data-chart-numbers="@Id" hidden>
+        <summary>Numbers</summary>
+        <div class="monitor-numbers-body"></div>
+    </details>
 </figure>
 
 @code {
@@ -10,6 +18,12 @@
 
     [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
 
+    /// <summary>A short line under the title, such as "Top 6 by time" for a chart that leaves rows out.</summary>
+    [Parameter] public string? Caption { get; set; }
+
     /// <summary>Takes the whole row, for the chart that matters most.</summary>
     [Parameter] public bool Wide { get; set; }
+
+    /// <summary>For an Advanced chart: one of <see cref="HelpLinks"/>, shown as a "?" by the title.</summary>
+    [Parameter] public string? Help { get; set; }
 }

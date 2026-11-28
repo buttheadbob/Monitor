@@ -11,7 +11,7 @@
 else
 {
     <table class="monitor-table monitor-tree">
-        <thead><tr><th>Part</th><th>Total ms/f</th><th>Self ms/f</th><th>Share of frame</th><th>Thread</th></tr></thead>
+        <thead><tr><th>Part</th><th>Total ms/f</th><th>Self ms/f</th><th>Share of frame</th><th class="monitor-text">Thread</th></tr></thead>
         <tbody>
             @foreach (TreeRow row in _rows)
             {
@@ -19,15 +19,29 @@ else
                     <td style="padding-left: @(row.Depth * 16)px">
                         @if (row.HasChildren)
                         {
-                            <button type="button" class="monitor-tree-toggle" aria-expanded="@(!_closed.Contains(row.Id))" @onclick="() => Toggle(row.Id)">@(_closed.Contains(row.Id) ? "+" : "-")</button>
+                            bool open = !_closed.Contains(row.Id);
+                            <button type="button" class="monitor-tree-toggle" aria-expanded="@(open ? "true" : "false")" aria-label="@("Parts of " + row.Name)" @onclick="() => Toggle(row.Id)">@(open ? "\u25BE" : "\u25B8")</button>
                         }
 
                         @row.Name
+                        @if (TreeShape.IsAdvanced(row.Id))
+                        {
+                            <HelpLink Href="@HelpLinks.NotRunning" Subject="Not running" />
+                        }
                     </td>
-                    <td>@row.TotalMs.ToString("0.00", CultureInfo.InvariantCulture)</td>
-                    <td>@row.SelfMs.ToString("0.00", CultureInfo.InvariantCulture)</td>
-                    <td>@row.Share.ToString("0.0", CultureInfo.InvariantCulture)%</td>
-                    <td>@TreeShape.ThreadOf(row.Id)</td>
+                    @if (double.IsNaN(row.TotalMs))
+                    {
+                        <td class="monitor-na">n/a <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></td>
+                        <td class="monitor-na">n/a</td>
+                        <td class="monitor-na">n/a</td>
+                    }
+                    else
+                    {
+                        <td>@row.TotalMs.ToString("0.00", CultureInfo.InvariantCulture)</td>
+                        <td>@row.SelfMs.ToString("0.00", CultureInfo.InvariantCulture)</td>
+                        <td>@row.Share.ToString("0.0", CultureInfo.InvariantCulture)%</td>
+                    }
+                    <td class="monitor-text">@TreeShape.ThreadOf(row.Id)</td>
                 </tr>
             }
         </tbody>
@@ -43,6 +57,7 @@ else
     private readonly HashSet<int> _closed = [];
     private List<TreeRow> _rows = [];
     private double[] _totals = [];
+    private double[] _frameOf = [];
 
     private sealed record TreeRow(int Id, int Depth, string Name, double TotalMs, double SelfMs, double Share, bool HasChildren);
 
@@ -56,15 +71,7 @@ else
     protected override void OnParametersSet()
     {
         List<HistoryPoint> points = Store.Points(ServerId, DateTime.UtcNow.AddMinutes(-RangeMinutes), DateTime.UtcNow, MaxPoints);
-
-        _totals = new double[TreeShape.All.Length + 1];
-
-        foreach (HistoryPoint point in points)
-        {
-            for (int id = 1; id < _totals.Length && id < point.Scopes.Length; id++)
-                _totals[id] += point.Scopes[id] / (double)points.Count;
-        }
-
+        (_totals, _frameOf) = TreeAverages.Average(points);
         Rebuild();
     }
 
@@ -91,12 +98,21 @@ else
     {
         double total = _totals[node.Id];
 
-        if (total < SmallestShownMs)
+        // Never measured in this range: the Advanced setting was off. A part under a measured one shows n/a instead.
+        if (double.IsNaN(total))
+        {
+            if (node.Parent != 0 && !double.IsNaN(_totals[node.Parent]))
+                _rows.Add(new TreeRow(node.Id, depth, node.Name, double.NaN, double.NaN, double.NaN, false));
+
+            return;
+        }
+
+        if (total < SmallestShownMs && !TreeShape.IsAdvanced(node.Id))
             return;
 
         List<TreeNode> children = TreeShape.ChildrenOf(node.Id).ToList();
-        double self = Math.Max(0d, total - children.Sum(child => _totals[child.Id]));
-        double share = total / _totals[TreeShape.Frame] * 100d;
+        double self = Math.Max(0d, total - children.Where(child => !double.IsNaN(_totals[child.Id])).Sum(child => _totals[child.Id]));
+        double share = TreeAverages.Share(total, _frameOf[node.Id]);
 
         _rows.Add(new TreeRow(node.Id, depth, node.Name, total, self, share, children.Count > 0));
 

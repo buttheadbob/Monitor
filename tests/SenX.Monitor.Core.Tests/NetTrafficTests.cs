@@ -6,7 +6,7 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class NetTrafficTests
+public class NetTrafficTests
 {
     private const ulong Peer = 1001UL;
     private const ulong Other = 1002UL;
@@ -23,7 +23,7 @@ public unsafe class NetTrafficTests
     private static RollupRecord Roll()
     {
         RollupRecord row = default;
-        NetTraffic.Roll(&row);
+        NetTraffic.Roll(ref row);
         return row;
     }
 
@@ -43,20 +43,20 @@ public unsafe class NetTrafficTests
     {
         public (ulong Peer, int Queued)[] Online;
 
-        public int Snapshot() => 0;
+        public readonly int Snapshot() => 0;
 
-        public void Visit(int index)
+        public readonly void Visit(int index)
         {
         }
 
-        public void Finish()
+        public readonly void Finish()
         {
             for (int i = 0; i < Online.Length; i++)
                 Census.AddPlayer(100L + i, Census.NoFaction, 20, Online[i].Peer, Online[i].Queued);
         }
     }
 
-    private struct Grids : ICensusSource
+    private readonly struct Grids : ICensusSource
     {
         public int Snapshot() => 3;
 
@@ -73,10 +73,8 @@ public unsafe class NetTrafficTests
         var factions = new CensusFaction[Census.MaxFactions];
         int count;
 
-        fixed (CensusPlayer* p = players)
-        fixed (CensusFaction* f = factions)
         {
-            Assert.True(Census.TryCopyDetail(p, f, out count, out int _, out int _, out long _));
+            Assert.True(Census.TryCopyDetail(players, factions, out count, out int _, out int _, out long _));
         }
 
         return players.Take(count).ToArray();
@@ -266,7 +264,7 @@ public unsafe class NetTrafficTests
         Census.Step(ref world, paused: false);
 
         CensusRecord row = default;
-        Assert.True(Census.Rows.TryCopy(Census.Rows.Head - 1L, (byte*)&row));
+        Assert.True(Census.Rows.TryCopy(Census.Rows.Head - 1L, out row));
 
         Assert.Equal(3U, row.Grids);
         Assert.Equal(303U, row.Blocks);
@@ -278,7 +276,7 @@ public unsafe class NetTrafficTests
     public void Network_figures_survive_the_trip_to_quasar()
     {
         // A simulated frame, because a paused server keeps no rows and an earlier test may have left it paused.
-        TreeCounters.Calls[Scope.Components] = 1L;
+        TreeCounters.Calls![Scope.Components] = 1L;
         FrameEngine.OnFrameEnd(Clock.Now());
 
         long rollups = FrameEngine.Rollups.Head;
@@ -297,9 +295,8 @@ public unsafe class NetTrafficTests
 
         Pass((Peer, 700));
 
-        int length;
-        fixed (byte* output = _buffer)
-            length = HistoryWriter.Write(rollups, census, 0L, output, _buffer.Length);
+        // From the rings' ends: rows earlier tests left there would fill the batch and hold the players back for the next pull.
+        int length = HistoryWriter.Write(rollups, census, 0L, _buffer, fromGroups: Sweep.Rows.Head, fromMarkers: Markers.Rows.Head, fromBlockTypes: Census.TypeRows.Head);
 
         HistoryBatch? batch = HistoryReader.Read(_buffer.Take(length).ToArray());
         Assert.NotNull(batch);
@@ -384,7 +381,7 @@ public unsafe class NetTrafficTests
     public void A_total_says_how_long_it_covers()
     {
         NetTraffic.TakeSentRpcs(null);
-        Thread.Sleep(20);
+        Waits.ForMilliseconds(20);
 
         double seconds = NetTraffic.TakeSentRpcs(null);
 

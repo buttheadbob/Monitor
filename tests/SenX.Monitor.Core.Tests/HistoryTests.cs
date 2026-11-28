@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using SenX.Monitor.Contracts;
@@ -8,7 +9,7 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class HistoryTests
+public class HistoryTests
 {
     private readonly byte[] _buffer = new byte[HistoryWriter.MaxBytes];
 
@@ -21,10 +22,9 @@ public unsafe class HistoryTests
 
     private byte[] Write(long fromRollup, long fromCensus, long fromDetail)
     {
-        fixed (byte* output = _buffer)
         {
             // From "now", so rows left in the ring by other tests can't fill the batch.
-            int length = HistoryWriter.Write(fromRollup, fromCensus, fromDetail, output, _buffer.Length, Sweep.Rows.Head);
+            int length = HistoryWriter.Write(fromRollup, fromCensus, fromDetail, _buffer, Sweep.Rows.Head, fromBlockTypes: Census.TypeRows.Head);
             return _buffer.Take(length).ToArray();
         }
     }
@@ -46,7 +46,7 @@ public unsafe class HistoryTests
         {
             for (int frame = 0; frame < simulatedFrames; frame++)
             {
-                TreeCounters.Calls[Scope.Components] = 1L;
+                TreeCounters.Calls![Scope.Components] = 1L;
                 TreeCounters.Add(Scope.Physics, Clock.Frequency / 1000L);
                 FrameEngine.OnFrameEnd(Clock.Now());
             }
@@ -55,7 +55,7 @@ public unsafe class HistoryTests
         }
     }
 
-    private struct World : ICensusSource
+    private readonly struct World : ICensusSource
     {
         public static int Players;
         public static int Factions;
@@ -88,6 +88,7 @@ public unsafe class HistoryTests
     public void The_header_size_matches_the_reader()
     {
         Assert.Equal(HistoryReader.HeaderBytes, HistoryWriter.HeaderBytes);
+        Assert.Equal(HistoryWriter.MeasuredHeaderBytes, HistoryWriter.HeaderBytes);
     }
 
     // The reader names columns by position, so moving a field must fail here and not corrupt charts.
@@ -143,6 +144,8 @@ public unsafe class HistoryTests
     [InlineData("BytesPerSecond", 11)]
     [InlineData("Blocks", 12)]
     [InlineData("Grids", 13)]
+    [InlineData("AllocStored", 14)]
+    [InlineData("Unused", 15)]
     public void Group_fields_are_in_the_columns_the_reader_expects(string field, int column)
     {
         Assert.Equal(column * sizeof(uint), (int)Marshal.OffsetOf<GroupRecord>(field));
@@ -153,12 +156,11 @@ public unsafe class HistoryTests
     {
         long whole = Sweep.WholeRows;
 
-        *(GroupRecord*)Sweep.Rows.Reserve() = default;
+        Sweep.Rows.Reserve() = default;
         Sweep.Rows.Commit();
 
-        fixed (byte* output = _buffer)
         {
-            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, output, _buffer.Length, whole);
+            int length = HistoryWriter.Write(FrameEngine.Rollups.Head, Census.Rows.Head, 0L, _buffer, whole, fromBlockTypes: Census.TypeRows.Head);
             HistoryBatch batch = HistoryReader.Read(_buffer.Take(length).ToArray())!;
 
             Assert.Empty(batch.Groups);
@@ -191,8 +193,8 @@ public unsafe class HistoryTests
     [Fact]
     public void Player_and_faction_rows_are_the_size_the_reader_expects()
     {
-        Assert.Equal(10 * sizeof(uint), sizeof(CensusPlayer));
-        Assert.Equal(6 * sizeof(uint), sizeof(CensusFaction));
+        Assert.Equal(10 * sizeof(uint), Marshal.SizeOf<CensusPlayer>());
+        Assert.Equal(6 * sizeof(uint), Marshal.SizeOf<CensusFaction>());
         Assert.Equal(4 * sizeof(uint), (int)Marshal.OffsetOf<CensusPlayer>("PingMs"));
         Assert.Equal(2 * sizeof(uint), (int)Marshal.OffsetOf<CensusFaction>("Grids"));
         Assert.Equal(5 * sizeof(uint), (int)Marshal.OffsetOf<CensusFaction>("OnlineMembers"));
@@ -205,7 +207,7 @@ public unsafe class HistoryTests
         Seconds(3, simulatedFrames: 2);
 
         RollupRecord expected = default;
-        Assert.True(FrameEngine.Rollups.TryCopy(from + 2L, (byte*)&expected));
+        Assert.True(FrameEngine.Rollups.TryCopy(from + 2L, out expected));
 
         HistoryBatch batch = Pull(from);
         Assert.Equal(3, batch.Rollups.Count);
@@ -244,7 +246,7 @@ public unsafe class HistoryTests
         CensusPass();
 
         CensusRecord expected = default;
-        Assert.True(Census.Rows.TryCopy(from, (byte*)&expected));
+        Assert.True(Census.Rows.TryCopy(from, out expected));
 
         HistoryCensus row = Pull(fromCensus: from).Census.Single();
 
@@ -335,7 +337,7 @@ public unsafe class HistoryTests
             pulls++;
 
             // A pull that stops moving forward should fail here, not hang.
-            Assert.True(pulls < 1000, "Still pulling after " + pulls + " batches.");
+            Assert.True(pulls < 1000, "Still pulling after " + pulls.ToString(CultureInfo.InvariantCulture) + " batches.");
         }
 
         Assert.Equal(Enumerable.Range(0, 1000).Select(i => from + i), seen);
@@ -346,9 +348,9 @@ public unsafe class HistoryTests
     public void A_batch_stays_under_the_large_object_heap_as_base64()
     {
         // JSON layers hold the string as UTF-16, so two bytes a character, plus quotes and escapes.
-        int characters = (HistoryWriter.MaxBytes + 2) / 3 * 4;
+        const int characters = (HistoryWriter.MaxBytes + 2) / 3 * 4;
 
-        Assert.True(characters * 2 < 85_000, characters * 2 + " bytes of string.");
+        Assert.True(characters * 2 < 85_000, (characters * 2).ToString(CultureInfo.InvariantCulture) + " bytes of string.");
     }
 
     [Fact]
@@ -464,7 +466,8 @@ public unsafe class HistoryTests
             for (int hit = 0; hit < 1 + (round % 8); hit++)
                 damaged[random.Next(damaged.Length)] = (byte)random.Next(256);
 
-            HistoryReader.Read(damaged);
+            Exception? thrown = Record.Exception(() => HistoryReader.Read(damaged));
+            Assert.Null(thrown);
         }
     }
 
@@ -473,6 +476,28 @@ public unsafe class HistoryTests
     {
         byte[] whole = Write(0L, 0L, 0L);
         whole[0] ^= 0xFF;
+
+        Assert.Null(HistoryReader.Read(whole));
+    }
+
+    [Fact]
+    public void A_batch_bigger_than_a_batch_can_be_is_refused()
+    {
+        byte[] whole = Write(0L, 0L, 0L);
+        byte[] huge = new byte[HistoryReader.MaxBatchBytes + 1];
+        Array.Copy(whole, huge, whole.Length);
+
+        Assert.NotNull(HistoryReader.Read(whole));
+        Assert.Null(HistoryReader.Read(huge));
+    }
+
+    [Theory]
+    [InlineData(long.MaxValue)]
+    [InlineData(-1L)]
+    public void A_start_time_no_DateTime_can_hold_is_refused(long ticks)
+    {
+        byte[] whole = Write(0L, 0L, 0L);
+        BitConverter.GetBytes(ticks).CopyTo(whole, 16);
 
         Assert.Null(HistoryReader.Read(whole));
     }

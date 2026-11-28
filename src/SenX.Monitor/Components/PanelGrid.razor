@@ -26,6 +26,8 @@
 @code {
     private ElementReference _root;
     private IJSObjectReference? _module;
+    private int _grid;
+    private bool _disposed;
 
     /// <summary>One list. Rows say how tall it is, to balance the stacks. Items with the same group stay together.</summary>
     public sealed record PanelItem(string Title, int Rows, RenderFragment Content, string? Group = null);
@@ -43,7 +45,16 @@
         try
         {
             _module = await JS.InvokeAsync<IJSObjectReference>("import", Navigation.ToAbsoluteUri(Files.Base + "monitor-panels.js").ToString());
-            await _module.InvokeVoidAsync("remember", _root);
+
+            // The grid went while the script was loading, so there is nothing to watch, and nobody else will let the module go.
+            if (_disposed)
+            {
+                await _module.DisposeAsync();
+                _module = null;
+                return;
+            }
+
+            _grid = await _module.InvokeAsync<int>("remember", _root);
         }
         catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {
@@ -53,15 +64,29 @@
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+
         if (_module == null)
             return;
 
         try
         {
+            // The page that showed this grid is gone, so nothing needs to watch it for new panels.
+            if (_grid != 0)
+                await _module.InvokeVoidAsync("forget", _grid);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // The browser has gone, and the watcher with it, or it couldn't answer. The module is still let go below.
+        }
+
+        try
+        {
             await _module.DisposeAsync();
         }
-        catch (JSDisconnectedException)
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {
+            // The browser has gone, and the module went with it.
         }
     }
 }

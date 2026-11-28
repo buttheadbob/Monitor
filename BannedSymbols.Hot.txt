@@ -8,5 +8,10 @@ M:System.String.Format(System.String,System.Object);No string formatting in hot 
 M:System.String.Format(System.String,System.Object,System.Object);No string formatting in hot code.
 M:System.String.Format(System.String,System.Object[]);No string formatting in hot code.
 M:System.String.Concat(System.Object,System.Object);No string building in hot code.
-P:System.DateTime.Now;Use Clock.Now.
-P:System.DateTime.UtcNow;Use Clock.Now.
+T:System.DateTime;No wall-clock time in hot code: use Clock.Now.
+T:System.Threading.SpinLock;No locks in hot code.
+T:System.Threading.Mutex;No locks in hot code.
+T:System.Threading.Semaphore;No locks in hot code.
+T:System.Threading.SemaphoreSlim;No locks in hot code.
+T:System.Threading.ReaderWriterLock;No locks in hot code.
+T:System.Threading.ReaderWriterLockSlim;No locks in hot code.

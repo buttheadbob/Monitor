@@ -1,3 +1,4 @@
+#nullable enable
 using System.Reflection;
 using System.Reflection.Emit;
 using Torch.Managers.PatchManager;
@@ -15,7 +16,7 @@ internal static class TorchIl
     /// <summary>
     /// True when a plain rebuild of this method could change what it does. When Torch writes a method back
     /// out it drops the leave at the end of a try, because the IL generator adds its own, and that one goes
-    /// to the end of the handlers. So in <c>try { A(); return; } catch { } B();</c>, B would run after a success.
+    /// to the end of the handlers. So in <c lang="csharp">try { A(); return; } catch { } B();</c>, B would run after a success.
     /// </summary>
     public static bool LosesALeave(MethodBase method) => LostLeaves(PatchUtilities.ReadInstructions(method).ToList()).Count > 0;
 
@@ -29,7 +30,7 @@ internal static class TorchIl
 
         return body != null && body.ExceptionHandlingClauses
             .GroupBy(clause => (clause.TryOffset, clause.TryLength))
-            .Any(clauses => clauses.Count() > 1);
+            .Any(clauses => clauses.Skip(1).Any());
     }
 
     /// <summary>
@@ -52,7 +53,7 @@ internal static class TorchIl
     }
 
     /// <summary>Where each leave is that Torch would drop and shouldn't.</summary>
-    public static List<int> LostLeaves(IReadOnlyList<MsilInstruction> code)
+    public static List<int> LostLeaves(List<MsilInstruction> code)
     {
         var lost = new List<int>();
 
@@ -63,7 +64,7 @@ internal static class TorchIl
             if (leave.OpCode != OpCodes.Leave && leave.OpCode != OpCodes.Leave_S)
                 continue;
 
-            if (!code[i + 1].TryCatchOperations.Any(EndsATry))
+            if (!code[i + 1].TryCatchOperations.Exists(EndsATry))
                 continue;
 
             int end = EndOfHandlers(code, i + 1);
@@ -81,7 +82,7 @@ internal static class TorchIl
         operation.Type is MsilTryCatchOperationType.BeginClauseBlock or MsilTryCatchOperationType.BeginFaultBlock or MsilTryCatchOperationType.BeginFinallyBlock;
 
     // Where control lands after the last handler of this try. Tries inside the handlers are stepped over.
-    private static int EndOfHandlers(IReadOnlyList<MsilInstruction> code, int from)
+    private static int EndOfHandlers(List<MsilInstruction> code, int from)
     {
         int depth = 0;
 
@@ -94,7 +95,7 @@ internal static class TorchIl
             if (ends > depth)
             {
                 // Torch reads a try with two catches as two tries, so one ending into the next catch hasn't ended.
-                if (!code[i].TryCatchOperations.Any(StartsAHandler))
+                if (!code[i].TryCatchOperations.Exists(StartsAHandler))
                     return i;
 
                 depth = 0;

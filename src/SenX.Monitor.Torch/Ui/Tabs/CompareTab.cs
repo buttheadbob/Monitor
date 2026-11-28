@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Windows.Controls;
 using SenX.Monitor.Contracts;
@@ -54,7 +55,7 @@ public sealed class CompareTab : MonitorTab
     protected override int RefreshSeconds => 0;
 
     private static TextBox TimeBox(double hours) =>
-        Look.Input(120d, DateTime.Now.AddHours(hours).ToString(TimeFormat, CultureInfo.CurrentCulture));
+        Look.Input(120d, DateTime.UtcNow.AddHours(hours).ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture));
 
     public override void Shown()
     {
@@ -71,7 +72,7 @@ public sealed class CompareTab : MonitorTab
         _events.Items.Add("Pick an event");
 
         foreach (StoredMarker marker in _markers)
-            _events.Items.Add(marker.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) + ": " + marker.Text);
+            _events.Items.Add(Look.When(marker.Time) + ": " + marker.Text);
 
         _events.SelectedIndex = 0;
         _filling = false;
@@ -85,15 +86,15 @@ public sealed class CompareTab : MonitorTab
         DateTime time = _markers[_events.SelectedIndex - 1].Time.ToLocalTime();
         double minutes = _minutes.Number;
 
-        _beforeFrom.Text = time.AddMinutes(-minutes).ToString(TimeFormat, CultureInfo.CurrentCulture);
-        _beforeTo.Text = time.ToString(TimeFormat, CultureInfo.CurrentCulture);
+        _beforeFrom.Text = time.AddMinutes(-minutes).ToString(TimeFormat, CultureInfo.InvariantCulture);
+        _beforeTo.Text = time.ToString(TimeFormat, CultureInfo.InvariantCulture);
         _afterFrom.Text = _beforeTo.Text;
-        _afterTo.Text = time.AddMinutes(minutes).ToString(TimeFormat, CultureInfo.CurrentCulture);
+        _afterTo.Text = time.AddMinutes(minutes).ToString(TimeFormat, CultureInfo.InvariantCulture);
         Run();
     }
 
     private static bool TryRead(TextBox box, out DateTime time) =>
-        DateTime.TryParseExact(box.Text.Trim(), TimeFormat, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out time);
+        DateTime.TryParseExact(box.Text.Trim(), TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out time);
 
     private void Run()
     {
@@ -102,7 +103,7 @@ public sealed class CompareTab : MonitorTab
         if (!TryRead(_beforeFrom, out DateTime beforeFrom) || !TryRead(_beforeTo, out DateTime beforeTo)
             || !TryRead(_afterFrom, out DateTime afterFrom) || !TryRead(_afterTo, out DateTime afterTo))
         {
-            _message.Text = "Times need to look like " + DateTime.Now.ToString(TimeFormat, CultureInfo.CurrentCulture) + ".";
+            _message.Text = "Times need to look like " + DateTime.UtcNow.ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture) + ".";
             return;
         }
 
@@ -118,7 +119,7 @@ public sealed class CompareTab : MonitorTab
             async () =>
             {
                 // These read a lot of files, and the page shouldn't stop while they do.
-                Compared compared = await Task.Run(() => Compare(server, beforeFrom.ToUniversalTime(), beforeTo.ToUniversalTime(), afterFrom.ToUniversalTime(), afterTo.ToUniversalTime()));
+                Compared compared = await Task.Run(() => Compare(server, beforeFrom.ToUniversalTime(), beforeTo.ToUniversalTime(), afterFrom.ToUniversalTime(), afterTo.ToUniversalTime()), Page.Closing);
                 Show(compared);
             },
             message => _message.Text = message);
@@ -133,7 +134,7 @@ public sealed class CompareTab : MonitorTab
         if (!before.HasData || !after.HasData)
             return new Compared(before, after, [], []);
 
-        List<ComparedRow> parts = RunComparison.Join(Parts(before), Parts(after));
+        List<ComparedRow> parts = RunComparison.Join(PartsOf(before), PartsOf(after));
 
         List<(string Title, List<ComparedRow> Rows)> lists = s_lists
             .Select(list => (list.Name, HistoryWindows.Compare(windows.List(server, list.List, beforeFrom, beforeTo), windows.List(server, list.List, afterFrom, afterTo)).Take(RowsPerList).ToList()))
@@ -164,7 +165,7 @@ public sealed class CompareTab : MonitorTab
 
         _result.Children.Add(Look.Hint("A list holds each background total's top 20, so a dash means a row wasn't in that stretch's top, not that it cost nothing."));
 
-        var columns = new FlowGrid(380d, 14d);
+        var columns = new FlowGrid(FlowGrid.TableColumn, FlowGrid.TableGap);
         columns.Children.Add(Look.Section("Frame", ComparedTable.Build(compared.Parts)));
 
         foreach ((string title, List<ComparedRow> rows) in compared.Lists)
@@ -176,9 +177,9 @@ public sealed class CompareTab : MonitorTab
     private static Tile Pair(string label, double before, double after, string format, string unit) =>
         new(label) { Value = Look.Num(before, format) + " to " + Look.Num(after, format) + unit };
 
-    private static Dictionary<string, double> Parts(WindowSummary window)
+    private static Dictionary<string, double> PartsOf(WindowSummary window)
     {
-        var parts = new Dictionary<string, double>();
+        var parts = new Dictionary<string, double>(StringComparer.Ordinal);
 
         for (int part = 0; part < window.Parts.Count; part++)
             parts[FrameParts.All[part].Name] = window.Parts[part];

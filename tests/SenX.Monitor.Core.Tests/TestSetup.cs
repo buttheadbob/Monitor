@@ -30,6 +30,9 @@ internal static class TestSetup
                 WorkerBlocks = WorkerBlocks,
             });
 
+            // Tests measure at once when they turn "Who allocates" on, as a server does once its memory exists.
+            ThreadBlocks.AddAllocationTables();
+            Allocations.Enabled = false;
             ThreadBlocks.ClearAll();
 
             // A server sets these together each frame, and some tests set this one by hand. Left behind, it
@@ -40,7 +43,7 @@ internal static class TestSetup
             Sweep.ResetForTests();
             LagWatch.ResetForTests();
             NetTraffic.ResetForTests();
-            DetailController.Configure(new int[0]);
+            DetailController.Configure(Array.Empty<int>());
             Gates.CloseAll();
             ThreadBlocks.ClearAll();
             ThreadBlocks.BeginPeriod();

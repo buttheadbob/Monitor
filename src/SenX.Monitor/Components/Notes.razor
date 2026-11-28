@@ -1,0 +1,12 @@
+@* Short lines after a form is saved, such as "Saved." and any value moved to fit its limits. *@
+@* Always there, and empty when there is nothing to say, because a status that appears with its text is often not read out. *@
+<div class="monitor-hint" role="status">
+    @foreach (string line in Lines)
+    {
+        <div>@line</div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<string> Lines { get; set; } = [];
+}

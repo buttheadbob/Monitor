@@ -14,8 +14,7 @@ coverage/
 # IDE/editor state
 .vs/
 .idea/
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 *.suo
 *.user
 *.userosscache
@@ -61,7 +60,7 @@ BenchmarkDotNet.Artifacts/
 Directory.Build.props.user
 Krafs.Publicizer.*.log
 
-# Links to the local Dedicated Server and Torch, made by the setup script
+# Links to the local Dedicated Server and Torch, made by Setup.ps1
 GameBinaries
 TorchBinaries
 
@@ -81,3 +80,8 @@ docs/chart-benchmark/*.png
 
 # Crash dumps from command line tools
 *.stackdump
+
+# Everything that starts with a dot stays out of the repository, apart from these two files.
+.*
+!.gitignore
+!.gitattributes

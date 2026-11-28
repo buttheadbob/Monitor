@@ -1,3 +1,4 @@
+#nullable enable
 // Hub review expects this in source: a build that compiles the plugin itself would not get
 // the copy the publicizer can inject through MSBuild.
 using System.Runtime.CompilerServices;

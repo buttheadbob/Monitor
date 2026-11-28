@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 
 namespace SenX.Monitor.Contracts;
@@ -35,4 +36,42 @@ public static class FrameSplit
 
         return new[] { physics, entities, session, network, replication, callbacks, gps, plugins, monitor, Math.Max(0d, frame - known), Math.Max(0d, BudgetMs - frame) };
     }
+
+    /// <summary>
+    /// The same split from a point's scopes, written into <paramref name="parts"/> (at least <see cref="Names"/>.Length long), so a
+    /// caller that splits many points allocates nothing for each one. A scope past the end of <paramref name="scopes"/> reads zero.
+    /// </summary>
+    public static void Of(float[] scopes, double[] parts)
+    {
+        if (parts.Length < Names.Length)
+            throw new ArgumentException("There must be a place for every part of a frame.", nameof(parts));
+
+        double physics = At(scopes, HistoryScopes.Physics);
+        double entities = At(scopes, HistoryScopes.EntitiesBefore) + At(scopes, HistoryScopes.EntitiesAfter)
+                          + At(scopes, HistoryScopes.EntitiesSimulate) + At(scopes, HistoryScopes.EntitiesOnce);
+        double session = Math.Max(0d, At(scopes, HistoryScopes.Components) - physics - entities);
+        double network = At(scopes, HistoryScopes.Network);
+        double replication = At(scopes, HistoryScopes.ReplicationBefore) + At(scopes, HistoryScopes.ReplicationSend);
+        double callbacks = At(scopes, HistoryScopes.RunCallbacks);
+        double gps = At(scopes, HistoryScopes.Gps);
+        double plugins = At(scopes, HistoryScopes.Plugins);
+        double monitor = At(scopes, HistoryScopes.Monitor);
+
+        double frame = At(scopes, HistoryScopes.Frame);
+        double known = physics + entities + session + network + replication + callbacks + gps + plugins + monitor;
+
+        parts[0] = physics;
+        parts[1] = entities;
+        parts[2] = session;
+        parts[3] = network;
+        parts[4] = replication;
+        parts[5] = callbacks;
+        parts[6] = gps;
+        parts[7] = plugins;
+        parts[8] = monitor;
+        parts[9] = Math.Max(0d, frame - known);
+        parts[10] = Math.Max(0d, BudgetMs - frame);
+    }
+
+    private static double At(float[] scopes, int id) => id < scopes.Length ? scopes[id] : 0d;
 }

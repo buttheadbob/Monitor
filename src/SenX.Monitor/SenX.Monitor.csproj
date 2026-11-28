@@ -8,7 +8,16 @@
     <AssemblyName>SenX.Monitor</AssemblyName>
     <RootNamespace>SenX.Monitor</RootNamespace>
     <PackageId>SenX.Monitor</PackageId>
+
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="SenX.Monitor.Ui.Tests" />

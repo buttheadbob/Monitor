@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Torch build's offline check: every caller rewritten in memory with Torch's own IL reader, counting the sites
+    that really change. PatchCheck runs it with "PatchCheck host" on a Torch folder, and loads Torch and the game itself, so
+    nothing here loads code from a folder. Its fingerprints come from PatchCheck's "lock" on the same folder.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <TorchDir Condition="'$(TorchDir)' == ''">$(DS64)\..</TorchDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SenX.Monitor.Torch\SenX.Monitor.Torch.csproj" />
+    <Reference Include="Torch" HintPath="$(TorchDir)\Torch.dll" Private="False" />
+    <Reference Include="Torch.API" HintPath="$(TorchDir)\Torch.API.dll" Private="False" />
+  </ItemGroup>
+
+</Project>

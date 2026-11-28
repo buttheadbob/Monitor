@@ -1,3 +1,4 @@
+#nullable enable
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 
@@ -26,11 +27,32 @@ public sealed record ChartLine(string Name, string Color, double?[] Values)
 public sealed record ChartData(string Id, string Unit, bool Stacked, double? Maximum, double MinimumToShow, double[] Times, IReadOnlyList<ChartLine> Lines)
 {
     /// <summary>Makes this a timeline: one row per name, drawn wherever that row has a value.</summary>
-    public IReadOnlyList<string>? Rows { get; init; }
+    public List<string>? Rows { get; init; }
+
+    /// <summary>
+    /// Lines only, with no shading under them. For lines that each stand alone: shading under each one overlaps, which
+    /// looks like a stack of parts adding up when they don't.
+    /// </summary>
+    public bool Plain { get; init; }
+
+    /// <summary>What the values are, written along the left axis.</summary>
+    public string? AxisLabel { get; init; }
+
+    /// <summary>Counts, such as players or blocks, which read as whole numbers on the axis and in the legend.</summary>
+    public bool Whole { get; init; }
+
+    /// <summary>
+    /// For a stacked chart: the first band is drawn at the top and the last at the bottom, so the legend reads down the
+    /// stack. Otherwise the first band is at the bottom.
+    /// </summary>
+    public bool TopFirst { get; init; }
 }
 
-/// <summary>A dashed line across a server's charts. Its words are in the events table.</summary>
-public sealed record ChartMarker(double Time, string Color, string Text);
+/// <summary>A dashed line across a server's charts. <see cref="Kind"/> names it in the chart's key, and <see cref="Text"/> shows on hover.</summary>
+public sealed record ChartMarker(double Time, string Color, string Text)
+{
+    public string Kind { get; init; } = string.Empty;
+}
 
 public sealed record ChartsResponse(IReadOnlyList<ChartData> Charts)
 {
@@ -48,13 +70,13 @@ public static class FrameParts
     public static readonly (string Name, string Color)[] All =
     [
         ("Physics", ChartColors.Physics),
-        ("Entities", "monitor-c-0"),
+        ("Entities", ChartColors.Entities),
         ("Session components", ChartColors.Session),
         ("Network", ChartColors.Network),
-        ("Replication", "monitor-c-1"),
+        ("Replication", ChartColors.Replication),
         ("Callbacks", "monitor-c-2"),
-        ("GPS", "monitor-c-3"),
-        ("Plugins", "monitor-c-4"),
+        ("GPS", "monitor-c-0"),
+        ("Plugins", "monitor-c-7"),
         ("Monitor", "monitor-c-5"),
         ("Other", ChartColors.Other),
         (IdleName, ChartColors.Idle),
@@ -75,7 +97,31 @@ public static class FrameParts
     public static double AvailableAtWorst(HistoryPoint point) => Math.Max(0d, BudgetMs - point.FrameP99);
 
     /// <summary>A frame's time in the order of <see cref="All"/>. Children come out of their parents, so nothing counts twice.</summary>
-    public static double[] Split(HistoryPoint point) => FrameSplit.Of(id => id < point.Scopes.Length ? point.Scopes[id] : 0d);
+    public static double[] Split(HistoryPoint point)
+    {
+        var parts = new double[All.Length];
+        FrameSplit.Of(point.Scopes, parts);
+        return parts;
+    }
+
+    /// <summary>The same, written into an array that is <see cref="All"/>.Length long, for a caller that splits many points.</summary>
+    public static void Split(HistoryPoint point, double[] parts) => FrameSplit.Of(point.Scopes, parts);
+
+    /// <summary>The part that took most of one frame from just before a trip, with its time in ms.</summary>
+    public static (string Name, double Ms) Biggest(IncidentFrame frame)
+    {
+        double[] parts = Split(new HistoryPoint { Scopes = frame.ScopeUnits.Select(units => units / 10000f).ToArray() });
+        int biggest = 0;
+
+        // Idle is last, and it's not something a frame spent time on.
+        for (int part = 1; part < parts.Length - 1; part++)
+        {
+            if (parts[part] > parts[biggest])
+                biggest = part;
+        }
+
+        return (All[biggest].Name, parts[biggest]);
+    }
 }
 
 /// <summary>
@@ -85,10 +131,14 @@ public static class FrameParts
 public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 {
     private const int MaxPoints = 1200;
-    private const int LinesPerList = 6;
+    /// <summary>How many lines a chart of a list shows: its costliest rows.</summary>
+    public const int LinesPerList = 6;
     private const int TimelineRows = 30;
     private const int PlayerLines = 8;
     private const double GapBefore = 0.5d;
+
+    // Chart values are sent to this many decimals, which is as many as anyone can tell apart on a chart.
+    private const int ValueDecimals = 3;
 
     // Half of MaxPoints, so a step always holds a row. The shortest steps fit one-second rows and census passes.
     private const double CompareSteps = 600d;
@@ -114,12 +164,20 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             "mods" => WithMarkers(Costs(serverId, HistoryDimension.Mods, from, to, "mods"), serverId, from, to),
             "modparts" => WithMarkers(ModParts(serverId, mod ?? string.Empty, from, to), serverId, from, to),
             "world" => WithMarkers(World(serverId, from, to), serverId, from, to),
+
+            // Views of their own, because they read more history than the board's views should for every panel.
+            "blocktypes" => WithMarkers([BlockTypesChart(serverId, from, to)], serverId, from, to),
+            "costtypes" => WithMarkers([AllTypesChart(serverId, from, to)], serverId, from, to),
             "network" => WithMarkers(Network(serverId, from, to), serverId, from, to),
             "servers" => new ChartsResponse(Compare(from, to)),
             "all" => new ChartsResponse(AllServers(from, to)),
             _ => new ChartsResponse([]),
         };
     }
+
+    /// <summary>The chart of what one list costs, without the markers the charts around it get. A board that has its own wants only this.</summary>
+    public ChartData CostChartOf(string serverId, HistoryDimension list, DateTime from, DateTime to) =>
+        Costs(serverId, list, from, to)[0];
 
     private ChartsResponse WithMarkers(List<ChartData> charts, string serverId, DateTime from, DateTime to)
     {
@@ -129,17 +187,30 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         {
             Markers = store.Markers(serverId, from, to)
                 .Where(marker => saves || marker.Kind is not (StoredMarkerKind.Save or StoredMarkerKind.Measuring))
-                .Select(marker => new ChartMarker(Seconds(marker.Time), ColorOf(marker.Kind), marker.Text))
+                .Select(marker => new ChartMarker(Seconds(marker.Time), ColorOf(marker.Kind), marker.Text) { Kind = KindName(marker.Kind) })
                 .ToList(),
         };
     }
+
+    /// <summary>The words for a kind of marker in a chart's key.</summary>
+    public static string KindName(StoredMarkerKind kind) => kind switch
+    {
+        StoredMarkerKind.Save => "Save",
+        StoredMarkerKind.Restart => "Restart",
+        StoredMarkerKind.Change => "Plugin or mod change",
+        StoredMarkerKind.Lag => "Lag",
+        StoredMarkerKind.Measuring => "Run or detail change",
+        StoredMarkerKind.JoinHitch => "Join hitch",
+        StoredMarkerKind.ThreadJump => "Thread jump",
+        _ => "Event",
+    };
 
     private static string ColorOf(StoredMarkerKind kind) => kind switch
     {
         StoredMarkerKind.Lag => ChartColors.Bad,
         StoredMarkerKind.Restart => ChartColors.Session,
         StoredMarkerKind.Change => ChartColors.Network,
-        StoredMarkerKind.Measuring => "monitor-c-5",
+        StoredMarkerKind.Measuring => ChartColors.Good,
         StoredMarkerKind.JoinHitch => ChartColors.Join,
         StoredMarkerKind.ThreadJump => ChartColors.ThreadJump,
         _ => ChartColors.Other,
@@ -150,8 +221,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         List<HistoryPoint> points = store.Points(serverId, from, to, MaxPoints);
         double[] times = PointTimes(points);
 
-        // Worked out once per point, because a page asks for this every second.
-        double[][] parts = points.Select(FrameParts.Split).ToArray();
+        // Worked out once per point, because a page asks for this every second. Each is written straight into its band's
+        // values, so nothing is kept per point.
+        double?[]?[] bandValues = FrameBands(points);
 
         var charts = new List<ChartData>
         {
@@ -182,25 +254,31 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             if (FrameParts.All[part].Name == FrameParts.IdleName)
                 continue;
 
-            int index = part;
-            int row = 0;
-            bands.Add(new ChartLine(FrameParts.All[part].Name, FrameParts.All[part].Color, Values(points, point => parts[row++][index])));
+            bands.Add(new ChartLine(FrameParts.All[part].Name, FrameParts.All[part].Color, bandValues[part]!));
         }
 
-        // When the bands reach the budget line, sim speed falls, and the band that grew is the cause.
-        List<ChartLine> lines = Biggest(bands);
+        // When the bands reach the budget line, sim speed falls, and the band that grew is the cause. The bands keep
+        // one order, so the legend matches the stack and stays put as the parts change size.
+        List<ChartLine> lines = bands;
         lines.Add(new ChartLine("Frame budget", ChartColors.Bad, Values(points, _ => FrameParts.BudgetMs)) { Overlay = true, Dashed = true });
         lines.Add(new ChartLine("Sim speed", ChartColors.Good, Values(points, point => point.SimSpeed)) { Overlay = true, SecondScale = true, Unit = string.Empty });
 
         charts.Add(new ChartData("cause", " ms/f", true, null, 0.1d, times, lines));
+
+        // Advanced. It overlaps the parts above, so it has its own chart and is never stacked with them.
+        charts.Add(new ChartData("notRunning", " ms/f", false, null, 0d, times,
+        [
+            new ChartLine("Not running", ChartColors.Bad, Values(points, point => ScopeOrGap(point, HistoryScopes.NotRunning))),
+            new ChartLine("Waiting for a core", ChartColors.Network, Values(points, point => ScopeOrGap(point, HistoryScopes.WaitingForCore))),
+        ]));
         charts.Add(new ChartData("gc", string.Empty, false, null, 0d, times,
         [
-            new ChartLine("Gen 0", "monitor-c-1", Values(points, point => point.Gen0)),
-            new ChartLine("Gen 1", ChartColors.Network, Values(points, point => point.Gen1)),
-            new ChartLine("Gen 2", ChartColors.Bad, Values(points, point => point.Gen2)),
+            new ChartLine("Gen 0", "monitor-c-1", Values(points, point => PerSecond(point, point.Gen0))),
+            new ChartLine("Gen 1", ChartColors.Network, Values(points, point => PerSecond(point, point.Gen1))),
+            new ChartLine("Gen 2", ChartColors.Bad, Values(points, point => PerSecond(point, point.Gen2))),
         ]));
         charts.Add(new ChartData("allocated", " MB", false, null, 0d, times,
-            [new ChartLine("Main thread allocated", ChartColors.Other, Values(points, point => point.AllocatedKb / 1024d))]));
+            [new ChartLine("Main thread allocated", ChartColors.Other, Values(points, point => PerSecond(point, point.AllocatedKb) / 1024d))]));
 
         List<StoredCensus> census = store.Census(serverId, from, to);
         double[] censusTimes = census.Select(row => Seconds(row.Time)).ToArray();
@@ -219,14 +297,14 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         double[] times = PointTimes(points);
         List<StoredPlayer> players = store.Players(serverId, from, to);
 
-        // Other is what's left, so the bands always add up to what was sent.
-        List<ChartLine> kinds = Biggest(
+        // Other is what's left, so the bands always add up to what was sent. One order, matching the stack.
+        List<ChartLine> kinds =
         [
             new ChartLine("State sync", ChartColors.Network, Values(points, point => point.StateSyncKb)),
             new ChartLine("Events", ChartColors.Session, Values(points, point => point.EventsKb)),
-            new ChartLine("Replication", "monitor-c-1", Values(points, point => point.ReplicationKb)),
+            new ChartLine("Replication", ChartColors.Replication, Values(points, point => point.ReplicationKb)),
             new ChartLine("Other", ChartColors.Other, Values(points, point => Math.Max(0f, point.SentKb - point.StateSyncKb - point.EventsKb - point.ReplicationKb))),
-        ]);
+        ];
 
         return
         [
@@ -267,9 +345,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 
         IEnumerable<string> names = latest.Count > 0
             ? latest.Select(row => row.Name)
-            : rows.GroupBy(row => row.Name).OrderByDescending(group => group.Max(value)).Select(group => group.Key);
+            : rows.GroupBy(row => row.Name, StringComparer.Ordinal).OrderByDescending(group => group.Max(value)).Select(group => group.Key);
 
-        return names.Take(LinesPerList).ToHashSet();
+        return names.Take(LinesPerList).ToHashSet(StringComparer.Ordinal);
     }
 
     // The costliest parts of one mod, with their lines named without the mod in front.
@@ -281,7 +359,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             .Where(row => row.Name.StartsWith(prefix, StringComparison.Ordinal))
             .Take(LinesPerList)
             .Select(row => row.Name)
-            .ToHashSet();
+            .ToHashSet(StringComparer.Ordinal);
 
         List<StoredGroup> rows = store.Groups(serverId, HistoryDimension.ModParts, from, to)
             .Where(row => top.Contains(row.Name))
@@ -291,42 +369,105 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         return [CostChart("modParts", rows, " ms/f", row => row.MainMs + row.WorkerMs)];
     }
 
+    /// <summary>The names more than one of these groups has, so those get their ids as well.</summary>
+    internal static HashSet<string> SharedNames(List<List<StoredGroup>> groups)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var shared = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (List<StoredGroup> group in groups)
+        {
+            string name = group[0].Name;
+
+            if (!seen.Add(name))
+                shared.Add(name);
+        }
+
+        return shared;
+    }
+
+    /// <summary>
+    /// The rows with the same <see cref="StoredGroup.Identity"/> together, in the order each first turns up and keeping
+    /// each one's rows in order. It tells them apart without building the identity of every row.
+    /// </summary>
+    internal static List<List<StoredGroup>> ByIdentity(List<StoredGroup> rows)
+    {
+        var groups = new List<List<StoredGroup>>();
+        var found = new Dictionary<GroupIdentity, List<StoredGroup>>();
+
+        foreach (StoredGroup row in rows)
+        {
+            var identity = new GroupIdentity(row);
+
+            if (!found.TryGetValue(identity, out List<StoredGroup>? group))
+            {
+                group = [];
+                found[identity] = group;
+                groups.Add(group);
+            }
+
+            group.Add(row);
+        }
+
+        return groups;
+    }
+
     private static ChartData CostChart(string id, List<StoredGroup> rows, string unit, Func<StoredGroup, double> value)
     {
-        double[] times = rows.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
-        Dictionary<double, int> indexOf = IndexOf(times);
+        double[] times = TimesOf(rows, static row => row.Time);
 
         // Two grids can share a name, so anything with an id gets its own line, and the id tells those lines apart.
-        List<IGrouping<string, StoredGroup>> series = rows.GroupBy(row => row.Identity).ToList();
-        HashSet<string> shared = series.GroupBy(group => group.First().Name).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+        List<List<StoredGroup>> series = ByIdentity(rows);
+        HashSet<string> shared = SharedNames(series);
 
-        List<ChartLine> lines = series
-            .Select(group =>
+        var lines = new List<ChartLine>(series.Count);
+
+        foreach (List<StoredGroup> group in series)
+        {
+            var values = new double?[times.Length];
+
+            foreach (StoredGroup row in group)
             {
-                var values = new double?[times.Length];
+                int at = Array.BinarySearch(times, Seconds(row.Time));
+                values[at] = (values[at] ?? 0d) + value(row);
+            }
 
-                foreach (StoredGroup row in group)
-                {
-                    int at = indexOf[Seconds(row.Time)];
-                    values[at] = (values[at] ?? 0d) + value(row);
-                }
+            for (int at = 0; at < values.Length; at++)
+            {
+                if (values[at] is { } sum)
+                    values[at] = Rounded(sum);
+            }
 
-                string name = group.First().Name;
-                string label = shared.Contains(name) ? name + " " + group.Key : name;
+            string name = group[0].Name;
+            string label = shared.Contains(name) ? name + " " + group[0].Identity : name;
 
-                return new ChartLine(label, ChartColors.For(label), values);
-            })
-            .ToList();
+            lines.Add(new ChartLine(label, ChartColors.For(label), values));
+        }
 
-        return new ChartData(id, unit, false, null, 0.1d, times, Biggest(lines));
+        return new ChartData(id, unit, false, null, 0.1d, times, Biggest(lines)) { Plain = true, AxisLabel = AxisLabelOf(unit) };
     }
+
+    private static string? AxisLabelOf(string unit) => unit.Trim() switch
+    {
+        "ms/f" => "ms per frame",
+        "" => null,
+        string other => other,
+    };
 
     private List<ChartData> World(string serverId, DateTime from, DateTime to)
     {
         List<StoredCensus> rows = store.Census(serverId, from, to);
         double[] times = rows.Select(row => Seconds(row.Time)).ToArray();
 
-        double?[] Column(Func<HistoryCensus, double> value) => rows.Select(row => (double?)value(row.Row)).ToArray();
+        double?[] Column(Func<HistoryCensus, double> value)
+        {
+            var values = new double?[rows.Count];
+
+            for (int at = 0; at < values.Length; at++)
+                values[at] = Rounded(value(rows[at].Row));
+
+            return values;
+        }
 
         List<StoredPlayer> players = store.Players(serverId, from, to);
 
@@ -336,14 +477,14 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             FactionsOnline(players),
             FactionBlocks(store.Factions(serverId, from, to)),
             PlayerChart("playerPing", " ms", players, row => row.PingMs),
-            new ChartData("players", string.Empty, false, null, 0d, times, [new ChartLine("Online", ChartColors.Session, Column(row => row.OnlinePlayers))]),
-            new ChartData("blocks", string.Empty, false, null, 0d, times, [new ChartLine("Blocks", ChartColors.Other, Column(row => row.Blocks))]),
+            new ChartData("players", string.Empty, false, null, 0d, times, [new ChartLine("Online", ChartColors.Session, Column(row => row.OnlinePlayers))]) { Whole = true },
+            new ChartData("blocks", string.Empty, false, null, 0d, times, [new ChartLine("Blocks", ChartColors.Other, Column(row => row.Blocks))]) { Whole = true },
             new ChartData("blocksConceal", string.Empty, false, null, 0d, times,
             [
                 new ChartLine("Active", ChartColors.Good, Column(row => (double)row.Blocks - row.ConcealedBlocks)),
-                new ChartLine("Concealed", ChartColors.Idle, Column(row => row.ConcealedBlocks)),
-            ]),
-            new ChartData("pcu", string.Empty, false, null, 0d, times, [new ChartLine("PCU", "monitor-c-1", Column(row => row.Pcu))]),
+                new ChartLine("Concealed", "monitor-c-5", Column(row => row.ConcealedBlocks)),
+            ]) { Whole = true },
+            new ChartData("pcu", string.Empty, false, null, 0d, times, [new ChartLine("PCU", "monitor-c-1", Column(row => row.Pcu))]) { Whole = true },
             new ChartData("ping", " ms", false, null, 0d, times,
             [
                 new ChartLine("Worst", ChartColors.Network, Column(row => row.PingWorst)),
@@ -354,8 +495,104 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 new ChartLine("Grids", "monitor-c-0", Column(row => row.Grids)),
                 new ChartLine("Characters", "monitor-c-2", Column(row => row.Characters)),
                 new ChartLine("Floating objects", "monitor-c-3", Column(row => row.FloatingObjects)),
-            ]),
+            ]) { Whole = true },
+
+            // Stations can't move, and everything else can. Concealed grids are in both bands too, so they're a line over them.
+            new ChartData("gridKinds", string.Empty, true, null, 0d, times,
+            [
+                new ChartLine("Stations", ChartColors.Session, Column(row => row.StaticGrids)),
+                new ChartLine("Ships and other moving grids", ChartColors.Good, Column(row => (double)row.Grids - row.StaticGrids)),
+                new ChartLine("Concealed", "monitor-c-5", Column(row => row.ConcealedGrids)) { Overlay = true },
+            ]) { Whole = true, AxisLabel = "grids" },
         ];
+    }
+
+    /// <summary>How many lines the blocks by type chart has for types of their own. The rest share one.</summary>
+    public const int BlockTypeLines = 10;
+
+    // The biggest types now and the rest added together. Armor isn't drawn: it's usually many times every other type,
+    // so its line would flatten the rest to the floor. The table under the chart has it.
+    private ChartData BlockTypesChart(string serverId, DateTime from, DateTime to)
+    {
+        List<StoredBlockType> rows = store.BlockTypes(serverId, from, to);
+        double[] times = rows.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
+
+
+        static bool Shared(string name) => name is BlockTypeNames.SimpleBlocks or BlockTypeNames.OtherTypes;
+
+        DateTime latest = rows.Count == 0 ? default : rows.Max(row => row.Time);
+        HashSet<string> top = rows
+            .Where(row => row.Time == latest && !Shared(row.Name))
+            .OrderByDescending(row => row.Blocks)
+            .ThenBy(row => row.Name, StringComparer.Ordinal)
+            .Take(BlockTypeLines)
+            .Select(row => row.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        // Every time is a pass, and a type missing from one had none then.
+        double?[] Zeros()
+        {
+            var values = new double?[times.Length];
+            Array.Fill(values, 0d);
+            return values;
+        }
+
+        var named = top.ToDictionary(name => name, _ => Zeros(), StringComparer.Ordinal);
+        double?[] others = Zeros();
+
+        foreach (StoredBlockType row in rows)
+        {
+            int at = Array.BinarySearch(times, Seconds(row.Time));
+
+            if (named.TryGetValue(row.Name, out double?[]? values))
+                values[at] += row.Blocks;
+            else if (row.Name != BlockTypeNames.SimpleBlocks)
+                others[at] += row.Blocks;
+        }
+
+        List<ChartLine> lines = named.Select(entry => new ChartLine(entry.Key, string.Empty, entry.Value)).ToList();
+        lines.Add(new ChartLine(BlockTypeNames.OtherTypes, string.Empty, others));
+
+        // Colours by rank, so no two lines share one.
+        List<ChartLine> ranked = Biggest(lines).Select((line, rank) => line with { Color = ChartColors.Rank(rank) }).ToList();
+
+        return new ChartData("blockTypes", string.Empty, false, null, 0d, times, rows.Count == 0 ? [] : ranked) { Plain = true, Whole = true, AxisLabel = "blocks" };
+    }
+
+    /// <summary>What the band for the rest of the block types is called.</summary>
+    public const string AllOtherTypes = "All other types";
+
+    // Every block type in history as a band, and the rest of each total as one more, so the top of the stack is all the
+    // time blocks took. Main and worker time together, biggest at the top.
+    private ChartData AllTypesChart(string serverId, DateTime from, DateTime to)
+    {
+        List<StoredGroup> rows = store.Groups(serverId, HistoryDimension.BlockTypes, from, to);
+        List<StoredGroup> rest = store.Remainders(serverId, HistoryDimension.BlockTypes, from, to);
+
+        double[] times = rows.Concat(rest).Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
+
+        double?[] Values(IEnumerable<StoredGroup> group)
+        {
+            var values = new double?[times.Length];
+            Array.Fill(values, 0d);
+
+            foreach (StoredGroup row in group)
+                values[Array.BinarySearch(times, Seconds(row.Time))] += row.MainMs + row.WorkerMs;
+
+            return values;
+        }
+
+        List<ChartLine> lines = ByIdentity(rows)
+            .Select(group => (Name: group[group.Count - 1].Name, Values: Values(group)))
+            .OrderByDescending(type => type.Values.Sum(value => value ?? 0d))
+            .ThenBy(type => type.Name, StringComparer.Ordinal)
+            .Select((type, rank) => new ChartLine(type.Name, ChartColors.Rank(rank), type.Values))
+            .ToList();
+
+        if (rest.Count > 0)
+            lines.Add(new ChartLine(AllOtherTypes, ChartColors.Rank(lines.Count), Values(rest)));
+
+        return new ChartData("costTypes", " ms/f", true, null, 0d, times, lines) { AxisLabel = AxisLabelOf(" ms/f"), TopFirst = true };
     }
 
     // Servers don't tick together, so their rows go in shared steps of time, and a line breaks only where
@@ -365,14 +602,14 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         List<MonitorServer> connected = servers.Connected().OrderBy(server => server.Name, StringComparer.Ordinal).ToList();
         double span = (to - from).TotalSeconds;
 
-        List<List<HistoryPoint>> points = connected.Select(server => store.Points(server.HistoryId, from, to, MaxPoints)).ToList();
+        List<List<HistoryPoint>> points = connected.ConvertAll(server => store.Points(server.HistoryId, from, to, MaxPoints));
         double step = Math.Max(ShortestStep, span / CompareSteps);
         double[] times = StepTimes(points.SelectMany(rows => rows).Select(point => point.Time), step);
 
         List<ChartLine> Lines(Func<HistoryPoint, double> value, Func<double, double, double> keep) =>
             Aligned(connected, points, times, step, point => point.Time, value, keep);
 
-        List<List<StoredCensus>> census = connected.Select(server => store.Census(server.HistoryId, from, to)).ToList();
+        List<List<StoredCensus>> census = connected.ConvertAll(server => store.Census(server.HistoryId, from, to));
         double censusStep = Math.Max(ShortestCensusStep, span / CompareSteps);
         double[] censusTimes = StepTimes(census.SelectMany(rows => rows).Select(row => row.Time), censusStep);
 
@@ -382,7 +619,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             new ChartData("serversAvailable", " ms", false, FrameParts.BudgetMs, 0d, times, Lines(FrameParts.Available, Math.Min)),
             new ChartData("serversFrames", " ms", false, null, 0d, times, Lines(point => point.FrameP99, Math.Max)),
             new ChartData("serversPlayers", string.Empty, false, null, 0d, censusTimes,
-                Aligned(connected, census, censusTimes, censusStep, row => row.Time, row => row.Row.OnlinePlayers, (_, latest) => latest)),
+                Aligned(connected, census, censusTimes, censusStep, row => row.Time, row => row.Row.OnlinePlayers, (_, latest) => latest)) { Whole = true },
         ];
     }
 
@@ -397,14 +634,14 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         List<MonitorServer> connected = servers.Connected().OrderBy(server => server.Name, StringComparer.Ordinal).ToList();
         double span = (to - from).TotalSeconds;
 
-        List<List<HistoryPoint>> points = connected.Select(server => store.Points(server.HistoryId, from, to, MaxPoints)).ToList();
+        List<List<HistoryPoint>> points = connected.ConvertAll(server => store.Points(server.HistoryId, from, to, MaxPoints));
         double step = Math.Max(ShortestStep, span / CompareSteps);
         double[] times = StepTimes(points.SelectMany(rows => rows).Select(point => point.Time), step);
 
         List<ChartLine> Lines(Func<HistoryPoint, double> value, Func<double, double, double> keep) =>
             Styled(Aligned(connected, points, times, step, point => point.Time, value, keep));
 
-        List<List<StoredCensus>> census = connected.Select(server => store.Census(server.HistoryId, from, to)).ToList();
+        List<List<StoredCensus>> census = connected.ConvertAll(server => store.Census(server.HistoryId, from, to));
         double censusStep = Math.Max(ShortestCensusStep, span / CompareSteps);
         double[] censusTimes = StepTimes(census.SelectMany(rows => rows).Select(row => row.Time), censusStep);
 
@@ -413,11 +650,10 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 
         // Background totals keep each total's top grids, so their worker time added up is an estimate of the server's.
         List<List<(DateTime Time, double WorkerMs)>> totals = connected
-            .Select(server => store.Groups(server.HistoryId, HistoryDimension.Grids, from, to)
+            .ConvertAll(server => store.Groups(server.HistoryId, HistoryDimension.Grids, from, to)
                 .GroupBy(row => row.Time)
                 .Select(total => (total.Key, (double)total.Sum(row => row.WorkerMs)))
-                .ToList())
-            .ToList();
+                .ToList());
         double[] totalTimes = StepTimes(totals.SelectMany(rows => rows).Select(row => row.Time), censusStep);
 
         return
@@ -428,13 +664,13 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             new ChartData("allBusy", " ms", false, null, 0d, times, Lines(FrameParts.Busy, Math.Max)),
             new ChartData("allWorker", " ms", false, null, 0d, totalTimes,
                 Styled(Aligned(connected, totals, totalTimes, censusStep, row => row.Time, row => row.WorkerMs, (_, latest) => latest))),
-            new ChartData("allPlayers", string.Empty, false, null, 0d, censusTimes, CensusLines(row => row.OnlinePlayers)),
+            new ChartData("allPlayers", string.Empty, false, null, 0d, censusTimes, CensusLines(row => row.OnlinePlayers)) { Whole = true },
             new ChartData("allPing", " ms", false, null, 0d, censusTimes, CensusLines(row => row.PingMean)),
             new ChartData("allMemory", " MB", false, null, 0d, censusTimes, CensusLines(row => row.WorkingSetMb)),
             new ChartData("allGc", string.Empty, false, null, 0d, times, Lines(point => point.Gen2, (held, current) => held + current)),
             new ChartData("allSent", " KB/s", false, null, 0d, times, Lines(point => point.SentKb, Math.Max)),
             new ChartData("allRpcs", " /s", false, null, 0d, times, Lines(point => point.RpcsIn, Math.Max)),
-            new ChartData("allPcu", string.Empty, false, null, 0d, censusTimes, CensusLines(row => row.Pcu)),
+            new ChartData("allPcu", string.Empty, false, null, 0d, censusTimes, CensusLines(row => row.Pcu)) { Whole = true },
         ];
     }
 
@@ -462,7 +698,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         Func<T, double> value,
         Func<double, double, double> keep)
     {
-        Dictionary<double, int> indexOf = IndexOf(times);
+
         var lines = new List<ChartLine>(connected.Count);
 
         for (int server = 0; server < connected.Count; server++)
@@ -471,7 +707,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 
             foreach (T row in rows[server])
             {
-                int index = indexOf[StepOf(timeOf(row), step)];
+                int index = Array.BinarySearch(times, StepOf(timeOf(row), step));
                 double current = value(row);
                 values[index] = values[index] is { } held ? keep(held, current) : current;
             }
@@ -486,11 +722,11 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
     private static ChartData Timeline(List<StoredPlayer> players)
     {
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
-        Dictionary<double, int> indexOf = IndexOf(times);
+
 
         List<IGrouping<string, StoredPlayer>> named = players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Name)
+            .GroupBy(row => row.Name, StringComparer.Ordinal)
             .OrderByDescending(group => group.Count())
             .Take(TimelineRows)
             .ToList();
@@ -502,45 +738,46 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
             var values = new double?[times.Length];
 
             foreach (StoredPlayer row in player)
-                values[indexOf[Seconds(row.Time)]] = lines.Count;
+                values[Array.BinarySearch(times, Seconds(row.Time))] = lines.Count;
 
             lines.Add(new ChartLine(player.Key, ChartColors.For(player.Last().Faction), values));
         }
 
-        return new ChartData("online", string.Empty, false, null, 0d, times, lines) { Rows = named.Select(group => group.Key).ToList() };
+        return new ChartData("online", string.Empty, false, null, 0d, times, lines) { Rows = named.ConvertAll(group => group.Key) };
     }
 
     private static ChartData FactionsOnline(List<StoredPlayer> players)
     {
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
-        Dictionary<double, int> indexOf = IndexOf(times);
+
 
         List<ChartLine> lines = players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Faction)
+            .GroupBy(row => row.Faction, StringComparer.Ordinal)
             .Select(faction =>
             {
                 var values = new double?[times.Length];
                 Array.Fill(values, 0d);
 
                 foreach (StoredPlayer row in faction)
-                    values[indexOf[Seconds(row.Time)]] += 1d;
+                    values[Array.BinarySearch(times, Seconds(row.Time))] += 1d;
 
                 return new ChartLine(faction.Key, ChartColors.For(faction.Key), values);
             })
             .ToList();
 
-        return new ChartData("factionsOnline", string.Empty, true, null, 0d, times, Biggest(lines));
+        // Stacked, so one order, by name, keeps the legend matching the stack.
+        return new ChartData("factionsOnline", string.Empty, true, null, 0d, times, lines.OrderBy(line => line.Name, StringComparer.Ordinal).ToList()) { Whole = true };
     }
 
     // The biggest factions now, as a chart of everyone would be a tangle.
     private static ChartData FactionBlocks(List<StoredFaction> factions)
     {
         double[] times = factions.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
-        Dictionary<double, int> indexOf = IndexOf(times);
+
 
         List<ChartLine> lines = factions
-            .GroupBy(row => row.Name)
+            .GroupBy(row => row.Name, StringComparer.Ordinal)
             .OrderByDescending(faction => faction.Last().Blocks)
             .Take(LinesPerList)
             .Select(faction =>
@@ -548,24 +785,24 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 var values = new double?[times.Length];
 
                 foreach (StoredFaction row in faction)
-                    values[indexOf[Seconds(row.Time)]] = row.Blocks;
+                    values[Array.BinarySearch(times, Seconds(row.Time))] = row.Blocks;
 
                 return new ChartLine(faction.Key, ChartColors.For(faction.Key), values);
             })
             .ToList();
 
-        return new ChartData("blocksByFaction", string.Empty, false, null, 0d, times, Biggest(lines));
+        return new ChartData("blocksByFaction", string.Empty, false, null, 0d, times, Biggest(lines)) { Whole = true };
     }
 
     // The worst players are the ones worth a line, and this keeps a full server's chart readable.
     private static ChartData PlayerChart(string id, string unit, List<StoredPlayer> players, Func<StoredPlayer, double> value)
     {
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
-        Dictionary<double, int> indexOf = IndexOf(times);
+
 
         List<ChartLine> lines = players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Name)
+            .GroupBy(row => row.Name, StringComparer.Ordinal)
             .OrderByDescending(player => player.Average(value))
             .Take(PlayerLines)
             .Select(player =>
@@ -573,7 +810,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 var values = new double?[times.Length];
 
                 foreach (StoredPlayer row in player)
-                    values[indexOf[Seconds(row.Time)]] = value(row);
+                    values[Array.BinarySearch(times, Seconds(row.Time))] = value(row);
 
                 return new ChartLine(player.Key, ChartColors.For(player.Key), values);
             })
@@ -582,47 +819,138 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         return new ChartData(id, unit, false, null, 0d, times, Biggest(lines));
     }
 
-    private static Dictionary<double, int> IndexOf(double[] times)
-    {
-        var index = new Dictionary<double, int>(times.Length);
-
-        for (int i = 0; i < times.Length; i++)
-            index[times[i]] = i;
-
-        return index;
-    }
-
     private static double Seconds(DateTime time) => new DateTimeOffset(time).ToUnixTimeMilliseconds() / 1000d;
+
+    // The times rows have, each once and in order. Rows come in time order, so a run of rows at one time costs one step,
+    // and rows out of order are sorted, so none is ever missed.
+    private static double[] TimesOf<T>(List<T> rows, Func<T, DateTime> timeOf)
+    {
+        var times = new List<double>();
+        bool ordered = true;
+        long lastTicks = long.MinValue;
+
+        foreach (T row in rows)
+        {
+            DateTime time = timeOf(row);
+
+            if (time.Ticks == lastTicks)
+                continue;
+
+            double seconds = Seconds(time);
+
+            if (times.Count > 0 && seconds <= times[times.Count - 1])
+                ordered = false;
+
+            times.Add(seconds);
+            lastTicks = time.Ticks;
+        }
+
+        if (ordered)
+            return times.ToArray();
+
+        times.Sort();
+        int kept = 0;
+
+        for (int at = 0; at < times.Count; at++)
+        {
+            if (at == 0 || BitConverter.DoubleToInt64Bits(times[at]) != BitConverter.DoubleToInt64Bits(times[at - 1]))
+                times[kept++] = times[at];
+        }
+
+        times.RemoveRange(kept, times.Count - kept);
+        return times.ToArray();
+    }
 
     // A paused server has no data. An extra empty moment before the row after it breaks the line there.
     private static double[] PointTimes(List<HistoryPoint> points)
     {
-        var times = new List<double>(points.Count + 4);
+        var times = new double[ValueCount(points)];
+        int at = 0;
 
         foreach (HistoryPoint point in points)
         {
             if (point.AfterGap)
-                times.Add(Seconds(point.Time) - GapBefore);
+                times[at++] = Seconds(point.Time) - GapBefore;
 
-            times.Add(Seconds(point.Time));
+            times[at++] = Seconds(point.Time);
         }
 
-        return [.. times];
+        return times;
     }
+
+    // A point has a place of its own on a chart, and one that follows a gap has an empty place before it.
+    private static int ValueCount(List<HistoryPoint> points)
+    {
+        int count = points.Count;
+
+        foreach (HistoryPoint point in points)
+        {
+            if (point.AfterGap)
+                count++;
+        }
+
+        return count;
+    }
+
+    private static double ScopeOrGap(HistoryPoint point, int scope) => scope < point.Scopes.Length ? point.Scopes[scope] : double.NaN;
+
+    // What a chart sends is cut to the 3 decimals a reader can tell apart, because a float widened to a double would
+    // otherwise go out as 0.9879999756813049. NaN is a value that wasn't measured, drawn as a gap. JSON can't carry it either.
+    private static double? Rounded(double value) => double.IsNaN(value) ? null : Math.Round(value, ValueDecimals, MidpointRounding.ToEven);
+
+    // Minutes add up each second's collections and allocation, so a point that covers more than a second is a rate again here.
+    private static double PerSecond(HistoryPoint point, double total) => point.Seconds > 1f ? total / point.Seconds : total;
 
     private static double?[] Values(List<HistoryPoint> points, Func<HistoryPoint, double> value)
     {
-        var values = new List<double?>(points.Count + 4);
+        var values = new double?[ValueCount(points)];
+        int at = 0;
+
+        foreach (HistoryPoint point in points)
+        {
+            // A gap is left empty, so the line breaks there.
+            if (point.AfterGap)
+                at++;
+
+            values[at++] = Rounded(value(point));
+        }
+
+        return values;
+    }
+
+    // Every part of the frame but idle, a line each, from one split per point written into all of them at once.
+    private static double?[]?[] FrameBands(List<HistoryPoint> points)
+    {
+        int length = ValueCount(points);
+        var bands = new double?[]?[FrameParts.All.Length];
+
+        for (int part = 0; part < bands.Length; part++)
+        {
+            // Idle is what's left, not something using the frame, and it would hide the budget line.
+            if (FrameParts.All[part].Name != FrameParts.IdleName)
+                bands[part] = new double?[length];
+        }
+
+        var split = new double[FrameParts.All.Length];
+        int at = 0;
 
         foreach (HistoryPoint point in points)
         {
             if (point.AfterGap)
-                values.Add(null);
+                at++;
 
-            values.Add(value(point));
+            FrameParts.Split(point, split);
+
+            for (int part = 0; part < bands.Length; part++)
+            {
+                if (bands[part] is { } band)
+                    band[at] = Rounded(split[part]);
+            }
+
+            at++;
         }
 
-        return [.. values];
+        return bands;
     }
 
     // Biggest first, because legends sort by current value.

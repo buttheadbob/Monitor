@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -46,16 +47,16 @@ internal static partial class PatchList
         if (rows.Count == 0)
             return "No other plugin has patched anything.";
 
-        var report = new ChatReport().Title(rows.Count + " methods patched by other plugins");
+        var report = new ChatReport().Title(rows.Count.ToString(CultureInfo.InvariantCulture) + " methods patched by other plugins");
         ChatTable table = report.Table("Plugin", "Methods", "Patches");
 
         var plugins = rows
             .SelectMany(row => row.Patches.Select(patch => (row.Method, patch.Plugin)))
-            .GroupBy(entry => entry.Plugin)
+            .GroupBy(entry => entry.Plugin, StringComparer.Ordinal)
             .OrderByDescending(plugin => plugin.Count());
 
         foreach (var plugin in plugins)
-            table.Row(plugin.Key, plugin.Select(entry => entry.Method).Distinct().Count().ToString(CultureInfo.InvariantCulture), plugin.Count().ToString(CultureInfo.InvariantCulture));
+            table.Row(plugin.Key, plugin.Select(entry => entry.Method).Distinct(StringComparer.Ordinal).Count().ToString(CultureInfo.InvariantCulture), plugin.Count().ToString(CultureInfo.InvariantCulture));
 
         return report;
     }
@@ -129,9 +130,9 @@ internal static partial class PatchAudit
             return new AuditStartResponse { Message = "An audit is already going." };
 
         if (request.Seconds < 1 || request.Seconds > MaxSeconds)
-            return new AuditStartResponse { Message = "An audit lasts from 1 to " + MaxSeconds + " seconds." };
+            return new AuditStartResponse { Message = "An audit lasts from 1 to " + MaxSeconds.ToString(CultureInfo.InvariantCulture) + " seconds." };
 
-        var wanted = new HashSet<string>(request.Methods);
+        var wanted = new HashSet<string>(request.Methods, StringComparer.Ordinal);
         List<MethodBase> found = PatchList.PatchedByOthers().Where(method => wanted.Contains(PatchList.Describe(method))).Take(MaxMethods).ToList();
 
         if (found.Count == 0)
@@ -208,7 +209,7 @@ internal static partial class PatchAudit
         catch (Exception exception)
         {
             s_problems[index] = exception.Message;
-            MonitorLog.Warning("Monitor could not audit " + PatchList.Describe(s_methods[index]!) + ": " + exception.Message);
+            MonitorLog.Warning("Monitor could not audit " + PatchList.Describe(s_methods[index]!) + ": " + exception.Message, exception);
         }
     }
 
@@ -237,7 +238,7 @@ internal static partial class PatchAudit
         }
         catch (Exception exception)
         {
-            MonitorLog.Warning("Monitor could not remove an audit shim: " + exception.Message);
+            MonitorLog.Warning("Monitor could not remove an audit shim: " + exception.Message, exception);
         }
     }
 
@@ -271,15 +272,18 @@ internal static partial class PatchAudit
 
         double Ms(int column) => Calibration.WithoutOverhead(Clock.ToUnits(s_totals[at + column]), calls) / frames / 10000d;
 
+        List<string> plugins = patches.Select(patch => patch.Plugin).Distinct(StringComparer.Ordinal).ToList();
+        plugins.Sort(StringComparer.Ordinal);
+
         return new AuditRow
         {
             Method = PatchList.Describe(method),
-            Plugins = patches.Select(patch => patch.Plugin).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList(),
+            Plugins = plugins,
             CallsPerFrame = calls / frames,
             PrefixMs = Ms(PrefixColumn),
             OriginalMs = Ms(OriginalColumn),
             PostfixMs = Ms(PostfixColumn),
-            Transpiled = patches.Any(patch => patch.Kind == PatchKinds.Transpiler),
+            Transpiled = patches.Exists(patch => patch.Kind == PatchKinds.Transpiler),
             Problem = s_problems[index],
         };
     }

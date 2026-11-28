@@ -144,7 +144,7 @@ public struct TreeCall : ITickCall
     public readonly void Invoke(Entity entity) => entity.Tick();
 }
 
-public static unsafe class Hooks
+public static class Hooks
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Run<T>(Entity entity) where T : struct, ITickCall
@@ -171,7 +171,7 @@ public static unsafe class Hooks
 
         long started = Clock.Now();
         default(T).Invoke(entity);
-        Recorder.AddEntity(default(T).Site, Phase.Before, id, Clock.Now() - started, shift);
+        Recorder.AddEntity(default(T).Site, Phase.Before, id, Clock.Now() - started, shift, out _);
     }
 
     /// <summary>An always-on tree scope: two clock reads and an indexed add, nothing else.</summary>
@@ -184,7 +184,10 @@ public static unsafe class Hooks
     }
 
     /// <summary>The chained idea: the end of one call starts the next, which halves clock reads.</summary>
-    public static long ChainLast;
+    public static long ChainLast { get; private set; }
+
+    /// <summary>Starts a chain, so the first call's time runs from now.</summary>
+    public static void StartChain() => ChainLast = Clock.Now();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void RunChained<T>(Entity entity) where T : struct, ITickCall
@@ -193,7 +196,7 @@ public static unsafe class Hooks
         default(T).Invoke(entity);
 
         long now = Clock.Now();
-        Recorder.AddEntity(default(T).Site, Phase.Before, id, now - ChainLast, 0);
+        Recorder.AddEntity(default(T).Site, Phase.Before, id, now - ChainLast, 0, out _);
         ChainLast = now;
     }
 }
@@ -201,7 +204,10 @@ public static unsafe class Hooks
 /// <summary>Method-entry patches: the Profiler's style, and the same with Quasar's per-call lookup.</summary>
 public static class EntryPatches
 {
-    public static readonly ConcurrentDictionary<MethodBase, int> Ids = new();
+    private static readonly ConcurrentDictionary<MethodBase, int> Ids = new();
+
+    /// <summary>Gives a patched method the id its lookup finds.</summary>
+    public static void Register(MethodBase method, int id) => Ids[method] = id;
 
     public static void StaticPrefix(out long __state) => __state = Clock.Now();
 
@@ -221,7 +227,7 @@ public static class Rewriter
 {
     private static readonly MethodInfo Tick = AccessTools.Method(typeof(Entity), nameof(Entity.Tick));
 
-    public static MethodInfo? Replacement;
+    public static MethodInfo? Replacement { get; set; }
 
     public static IEnumerable<CodeInstruction> NoChange(IEnumerable<CodeInstruction> instructions) => instructions;
 
@@ -276,7 +282,7 @@ public class PatchStyleBenchmarks
     }
 
     [GlobalSetup]
-    public unsafe void Setup()
+    public void Setup()
     {
         MonitorCore.Initialize();
         ThreadBlocks.Initialize(DetailLayout.Default(32));
@@ -300,7 +306,7 @@ public class PatchStyleBenchmarks
             postfix: new HarmonyMethod(typeof(EntryPatches), nameof(EntryPatches.StaticPostfix)));
 
         MethodInfo lookupTick = AccessTools.Method(typeof(LookupPatchedEntity), nameof(Entity.Tick));
-        EntryPatches.Ids[lookupTick] = 41;
+        EntryPatches.Register(lookupTick, 41);
         harmony.Patch(
             lookupTick,
             prefix: new HarmonyMethod(typeof(EntryPatches), nameof(EntryPatches.LookupPrefix)),
@@ -321,7 +327,7 @@ public class PatchStyleBenchmarks
         // A rewrite that silently failed would just measure the baseline, so prove it took.
         Loops.Tree(_plain);
         Loops.Full(_plain);
-        if (TreeCounters.Calls[default(TreeCall).Site] != Count || ThreadBlocks.Current()->SiteSamples[default(FullCall).Site] != Count)
+        if (TreeCounters.Calls![default(TreeCall).Site] != Count || ThreadBlocks.Current()!.SiteSamples[default(FullCall).Site] != Count)
             throw new InvalidOperationException("Call-site substitution did not take effect.");
     }
 
@@ -401,7 +407,7 @@ public class PatchStyleBenchmarks
     public void CallSiteChained()
     {
         Sampler.NextFrame();
-        Hooks.ChainLast = Clock.Now();
+        Hooks.StartChain();
         Loops.FullChained(_plain);
     }
 }

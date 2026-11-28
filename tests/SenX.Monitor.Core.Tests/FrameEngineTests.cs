@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class FrameEngineTests
+public class FrameEngineTests
 {
     public FrameEngineTests()
     {
@@ -24,7 +25,7 @@ public unsafe class FrameEngineTests
     private static FrameRecord LastFrame()
     {
         FrameRecord record = default;
-        Assert.True(FrameEngine.Flight.TryCopy(FrameEngine.Flight.Head - 1, (byte*)&record));
+        Assert.True(FrameEngine.Flight.TryCopy(FrameEngine.Flight.Head - 1, out record));
         return record;
     }
 
@@ -45,17 +46,17 @@ public unsafe class FrameEngineTests
 
         FrameRecord record = LastFrame();
         Assert.InRange(record.ScopeUnits[Scope.Physics], 499u, 501u);
-        Assert.True((record.Flags & FrameFlags.Simulated) != 0);
-        Assert.Equal(0L, TreeCounters.RawTicks[Scope.Physics]);
-        Assert.Equal(0L, TreeCounters.Calls[Scope.Physics]);
+        Assert.True(record.Flags.Has(FrameFlags.Simulated));
+        Assert.Equal(0L, TreeCounters.RawTicks![Scope.Physics]);
+        Assert.Equal(0L, TreeCounters.Calls![Scope.Physics]);
     }
 
     [Fact]
     public void Frame_records_its_own_scope()
     {
-        Thread.Sleep(2);
+        Waits.ForMilliseconds(2);
         long start = Clock.Now();
-        Thread.Sleep(1);
+        Waits.ForMilliseconds(1);
         TreeCounters.Add(Scope.Components, 1L);
         FrameEngine.OnFrameEnd(start);
 
@@ -68,18 +69,18 @@ public unsafe class FrameEngineTests
     public void Monitor_cost_shows_up_in_the_next_frame()
     {
         SimulatedFrame();
-        long afterFirst = TreeCounters.Calls[Scope.Monitor];
+        long afterFirst = TreeCounters.Calls![Scope.Monitor];
         Assert.Equal(1L, afterFirst);
 
         SimulatedFrame();
-        Assert.Equal(1L, TreeCounters.Calls[Scope.Monitor]);
+        Assert.Equal(1L, TreeCounters.Calls![Scope.Monitor]);
     }
 
     [Fact]
     public void Frames_without_simulation_are_not_counted_as_simulated()
     {
         PausedFrame();
-        Assert.True((LastFrame().Flags & FrameFlags.Simulated) == 0);
+        Assert.False(LastFrame().Flags.Has(FrameFlags.Simulated));
     }
 
     [Fact]
@@ -196,7 +197,7 @@ public unsafe class FrameEngineTests
         var ids = new HashSet<int>();
         foreach (ScopeDefinition scope in ScopeTable.All)
         {
-            Assert.True(ids.Add(scope.Id), $"Scope {scope.Id} appears twice.");
+            Assert.True(ids.Add(scope.Id), $"Scope {scope.Id.ToString(CultureInfo.InvariantCulture)} appears twice.");
             Assert.InRange(scope.Id, 1, Scope.Count - 1);
         }
 
@@ -223,7 +224,7 @@ public unsafe class FrameEngineTests
         {
             // This runs inside the game's own frame, so anything that escapes would end the server.
             FrameEngine.OnFrameEnd(Clock.Now());
-            Thread.Sleep(1100);
+            Waits.ForMilliseconds(1100);
             FrameEngine.OnFrameEnd(Clock.Now());
 
             Assert.IsType<InvalidOperationException>(FrameEngine.TakeFault());

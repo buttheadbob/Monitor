@@ -1,3 +1,6 @@
+#nullable enable
+using System.Globalization;
+
 namespace SenX.Monitor.Core;
 
 /// <summary>Detail sites that are measured together.</summary>
@@ -61,7 +64,7 @@ public static class SiteGroups
             case Site.GridCallback: return "Grid callbacks";
             case Site.InvokeLater: return "Invoke later";
             case Site.Script: return "Scripts";
-            default: return "Site " + site;
+            default: return "Site " + site.ToString(CultureInfo.InvariantCulture);
         }
     }
 }

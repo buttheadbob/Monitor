@@ -1,4 +1,6 @@
+#nullable enable
 using System.Windows.Media;
+using SenX.Monitor.Components.Charts;
 
 namespace SenX.Monitor.Torch.Ui;
 
@@ -17,7 +19,7 @@ internal static class ChartPaints
     private static readonly Color s_info = Rgb(0x56, 0xC8, 0xDC);
     private static readonly Color s_grey = Rgb(0x9A, 0xA4, 0xB2);
 
-    private static readonly Dictionary<string, Brush> s_brushes = new()
+    private static readonly Dictionary<string, Brush> s_brushes = new(StringComparer.Ordinal)
     {
         ["monitor-c-physics"] = Solid(s_physics),
         ["monitor-c-network"] = Solid(s_network),
@@ -34,7 +36,54 @@ internal static class ChartPaints
         ["monitor-c-7"] = Solid(Mix(s_physics, s_session, 0.5d)),
     };
 
-    public static Brush Of(string name) => s_brushes.TryGetValue(name, out Brush? brush) ? brush : s_brushes["monitor-c-5"];
+    // The dashed pen for a board's markers, one per colour, so drawing a chart makes none.
+    private static readonly Dictionary<string, Pen> s_markerPens = MarkerPens();
+
+    // Rank colours are worked out from their number, as the page does, and kept once made, so drawing makes none after
+    // the first time. The most a chart ranks is a few dozen, and a rank past what's kept is made each time instead.
+    private const int MostRanksKept = 256;
+    private static readonly SolidColorBrush?[] s_ranks = new SolidColorBrush?[MostRanksKept];
+
+    public static Brush Of(string name)
+    {
+        if (s_brushes.TryGetValue(name, out Brush? brush))
+            return brush;
+
+        return ChartColors.TryRank(name, out int rank) ? Rank(rank) : s_brushes["monitor-c-5"];
+    }
+
+    private static SolidColorBrush Rank(int rank)
+    {
+        if (rank >= MostRanksKept)
+            return RankBrush(rank);
+
+        // A frozen brush can be shared by any thread, so two threads making the same one at once only waste one.
+        return s_ranks[rank] ??= RankBrush(rank);
+    }
+
+    private static SolidColorBrush RankBrush(int rank)
+    {
+        int rgb = ChartColors.RankRgb(rank);
+        return Solid(Rgb((byte)((rgb >> 16) & 0xFF), (byte)((rgb >> 8) & 0xFF), (byte)(rgb & 0xFF)));
+    }
+
+    public static Pen MarkerPen(string name) => s_markerPens.TryGetValue(name, out Pen? pen) ? pen : s_markerPens["monitor-c-5"];
+
+    private static Dictionary<string, Pen> MarkerPens()
+    {
+        var dash = new DashStyle([3d, 3d], 0d);
+        dash.Freeze();
+        var pens = new Dictionary<string, Pen>(StringComparer.Ordinal);
+
+        foreach (KeyValuePair<string, Brush> brush in s_brushes)
+        {
+            var pen = new Pen(brush.Value, 1d) { DashStyle = dash };
+            pen.Freeze();
+            pens[brush.Key] = pen;
+        }
+
+        return pens;
+    }
 
     private static Color Rgb(byte red, byte green, byte blue) => Color.FromRgb(red, green, blue);
 
@@ -43,7 +92,7 @@ internal static class ChartPaints
         (byte)((first.G * share) + (second.G * (1d - share))),
         (byte)((first.B * share) + (second.B * (1d - share))));
 
-    private static Brush Solid(Color color)
+    private static SolidColorBrush Solid(Color color)
     {
         var brush = new SolidColorBrush(color);
         brush.Freeze();

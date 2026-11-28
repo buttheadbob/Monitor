@@ -1,33 +1,55 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 using SenX.Monitor.Core;
 using VRage.Plugins;
 
 namespace SenX.Monitor.Magnetar.Hooks;
 
+/// <summary>What a plugin's Update started with: the clock, and the thread's allocated bytes for "Who allocates".</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct PluginUpdateStart
+{
+    /// <summary>The raw clock when it started, or zero when this call isn't timed.</summary>
+    public long Started;
+
+    /// <summary>The thread's allocated bytes when it started, or a negative number when they aren't being measured.</summary>
+    public long Allocated;
+}
+
 /// <summary>Called by Harmony around a plugin's Update. Public, because generated code calls these.</summary>
 public static class PluginUpdateShims
 {
-    public static void Prefix(object __instance, out long __state)
+    public static void Prefix(object __instance, out PluginUpdateStart __state)
     {
         byte gate = Gates.Read(Site.PluginUpdate);
 
-        __state = gate == Gates.Closed || !Sampler.Hit(RuntimeHelpers.GetHashCode(__instance), Site.PluginUpdate, gate) ? 0L : Clock.Now();
+        if (gate == Gates.Closed || !Sampler.Hit(RuntimeHelpers.GetHashCode(__instance), Site.PluginUpdate, gate))
+        {
+            __state = default;
+            return;
+        }
+
+        // A plugin's Update runs outside every other timed call, so what it allocates is counted here or nowhere.
+        __state.Allocated = Allocations.Before();
+        __state.Started = Clock.Now();
     }
 
-    public static void Postfix(long __state, object __instance)
+    public static void Postfix(PluginUpdateStart __state, object __instance)
     {
-        if (__state == 0L)
+        if (__state.Started == 0L)
             return;
 
-        long ticks = Clock.Now() - __state;
+        long ticks = Clock.Now() - __state.Started;
+        long allocated = Allocations.Since(__state.Allocated);
         byte gate = Gates.Read(Site.PluginUpdate);
 
         if (gate != Gates.Closed)
-            KeyedRecord.AddType(Site.PluginUpdate, __instance.GetType(), ticks, gate);
+            KeyedRecord.AddType(Site.PluginUpdate, __instance.GetType(), ticks, gate, allocated);
     }
 }
 
@@ -61,7 +83,8 @@ internal static class PluginHooks
             }
             catch (Exception exception)
             {
-                MonitorLog.Warning("Monitor can't time " + plugin.Name + "'s Update: " + exception.Message);
+                // Written whatever Debug logs says: part of the game not being measured is something an admin must know.
+                MonitorLog.Error("Monitor can't time " + plugin.Name + "'s Update, so that plugin isn't measured: " + exception.Message, exception);
             }
         }
 

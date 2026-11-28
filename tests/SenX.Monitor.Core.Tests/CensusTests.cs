@@ -1,21 +1,22 @@
 using System.Collections.Generic;
+using System.Globalization;
 using SenX.Monitor.Core;
 using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class CensusTests
+public class CensusTests
 {
     public CensusTests() => TestSetup.Reset();
 
     // A pretend world. Each entity is a grid of 10 blocks and 5 PCU unless Kinds says otherwise.
-    private struct FakeWorld : ICensusSource
+    private readonly struct FakeWorld : ICensusSource
     {
         public static int Size = 8;
         public static int Visited;
         public static int Snapshots;
         public static long SpinTicksPerVisit;
-        public static List<(long Identity, long Faction, int Ping)> Players = new();
+        public static readonly List<(long Identity, long Faction, int Ping)> Players = new();
         public static int FactionCount;
 
         public int Snapshot()
@@ -33,6 +34,7 @@ public unsafe class CensusTests
                 long until = Clock.Now() + SpinTicksPerVisit;
                 while (Clock.Now() < until)
                 {
+                    // Busy on purpose: this stands in for a visit that takes this long.
                 }
             }
 
@@ -68,13 +70,13 @@ public unsafe class CensusTests
             Visited = 0;
             Snapshots = 0;
             SpinTicksPerVisit = 0L;
-            Players = new List<(long, long, int)>();
+            Players.Clear();
             FactionCount = 0;
         }
     }
 
     // Two grids of one owner in one faction, one of them static, with an asteroid and a planet.
-    private struct SizedWorld : ICensusSource
+    private readonly struct SizedWorld : ICensusSource
     {
         public static long CpuUnits;
 
@@ -103,7 +105,7 @@ public unsafe class CensusTests
     }
 
     // Whose grid is whose, by the kinds of owner a row can have.
-    private struct OwnedWorld : ICensusSource
+    private readonly struct OwnedWorld : ICensusSource
     {
         public static bool WithSecondGrid;
 
@@ -160,7 +162,7 @@ public unsafe class CensusTests
     private static CensusRecord Latest()
     {
         CensusRecord row = default;
-        Assert.True(Census.Rows.TryCopy(Census.Rows.Head - 1L, (byte*)&row));
+        Assert.True(Census.Rows.TryCopy(Census.Rows.Head - 1L, out row));
         return row;
     }
 
@@ -169,10 +171,8 @@ public unsafe class CensusTests
         var players = new CensusPlayer[Census.MaxPlayers];
         var factions = new CensusFaction[Census.MaxFactions];
 
-        fixed (CensusPlayer* p = players)
-        fixed (CensusFaction* f = factions)
         {
-            Assert.True(Census.TryCopyDetail(p, f, out int playerCount, out int factionCount, out int dropped, out _));
+            Assert.True(Census.TryCopyDetail(players, factions, out int playerCount, out int factionCount, out int dropped, out _));
             System.Array.Resize(ref players, playerCount);
             System.Array.Resize(ref factions, factionCount);
             return (players, factions, dropped);
@@ -292,7 +292,7 @@ public unsafe class CensusTests
     {
         // The old gauge showed 21.33 for three pings, so this can't be a whole number.
         FakeWorld.Reset();
-        FakeWorld.Players = new List<(long, long, int)> { (1L, 100L, 20), (2L, 100L, 21), (3L, 200L, 23) };
+        FakeWorld.Players.AddRange(new (long, long, int)[] { (1L, 100L, 20), (2L, 100L, 21), (3L, 200L, 23) });
 
         CensusRecord row = RunPass();
 
@@ -305,7 +305,7 @@ public unsafe class CensusTests
     public void A_player_with_no_ping_yet_doesnt_pull_the_mean_down()
     {
         FakeWorld.Reset();
-        FakeWorld.Players = new List<(long, long, int)> { (1L, 100L, 40), (2L, 100L, -1) };
+        FakeWorld.Players.AddRange(new (long, long, int)[] { (1L, 100L, 40), (2L, 100L, -1) });
 
         CensusRecord row = RunPass();
 
@@ -325,7 +325,7 @@ public unsafe class CensusTests
     public void Players_are_listed_with_their_factions()
     {
         FakeWorld.Reset();
-        FakeWorld.Players = new List<(long, long, int)> { (1L, 100L, 20), (2L, 100L, 30), (3L, 200L, 40) };
+        FakeWorld.Players.AddRange(new (long, long, int)[] { (1L, 100L, 20), (2L, 100L, 30), (3L, 200L, 40) });
 
         RunPass();
         (CensusPlayer[] players, CensusFaction[] factions, _) = Detail();
@@ -383,7 +383,7 @@ public unsafe class CensusTests
             frames++;
         }
 
-        Assert.True(frames > 10, "A 2 ms pass took " + frames + " frames.");
+        Assert.True(frames > 10, "A 2 ms pass took " + frames.ToString(CultureInfo.InvariantCulture) + " frames.");
         Assert.Equal(2000, FakeWorld.Visited);
         Assert.Equal(1, FakeWorld.Snapshots);
     }
@@ -419,10 +419,10 @@ public unsafe class CensusTests
     public void Each_pass_starts_from_nothing()
     {
         FakeWorld.Reset();
-        FakeWorld.Players = new List<(long, long, int)> { (1L, 100L, 20) };
+        FakeWorld.Players.Add((1L, 100L, 20));
         RunPass();
 
-        FakeWorld.Players = new List<(long, long, int)>();
+        FakeWorld.Players.Clear();
         CensusRecord row = RunPass();
 
         Assert.Equal(4U, row.Grids);

@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -19,11 +19,11 @@ public sealed class MarkerTests : IDisposable
             Directory.Delete(_directory, recursive: true);
     }
 
-    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+    private HistoryStore NewStore() => new(_directory, new MonitorSettings(_directory), NoLog.Instance);
 
     private static RuntimeItem Item(string id, string name) => new() { Id = id, Name = name };
 
-    private static string Name(HistoryDimension kind, long key) => key.ToString();
+    private static string Name(HistoryDimension kind, long key) => key.ToString(CultureInfo.InvariantCulture);
 
     private static List<StoredMarker> All(HistoryStore store) =>
         store.Markers(Server, DateTime.UtcNow.AddDays(-40), DateTime.UtcNow.AddMinutes(1));
@@ -108,9 +108,9 @@ public sealed class MarkerTests : IDisposable
         List<string> changes = All(store).Where(marker => marker.Kind == StoredMarkerKind.Change).Select(marker => marker.Text).ToList();
 
         Assert.Equal(3, changes.Count);
-        Assert.Contains("Plugin added: Plugin B", changes);
-        Assert.Contains("Plugin removed: Plugin A", changes);
-        Assert.Contains("Mod added: Mod Two", changes);
+        Assert.Contains("Plugin added: Plugin B", changes, StringComparer.Ordinal);
+        Assert.Contains("Plugin removed: Plugin A", changes, StringComparer.Ordinal);
+        Assert.Contains("Mod added: Mod Two", changes, StringComparer.Ordinal);
     }
 
     [Fact]

@@ -1,25 +1,34 @@
 @page "/monitor"
+@using Microsoft.Extensions.Logging
 @attribute [Authorize(Policy = MonitorPolicies.View)]
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using SenX.Monitor.Components
+@using Microsoft.JSInterop
+@using System.Globalization
+@using System.Text
 @implements IDisposable
 @inject IMonitorServers Servers
 @inject MonitorCollector Collector
 @inject MonitorIncidents Incidents
 @inject MonitorSettings Settings
 @inject HistoryStore Store
+@inject NavigationManager Navigation
 @inject IAuthorizationService Authorization
 @inject AuthenticationStateProvider Authentication
+@inject ReaderClock Zone
+@inject IJSRuntime JS
+@inject MonitorAssets Files
+@inject ILogger<MonitorPage> Log
 
-<PageTitle>Monitor</PageTitle>
-<div class="monitor-surface">
-    <header class="monitor-row">
+<PageTitle>@PageTitleText</PageTitle>
+<div class="monitor-surface" lang="en">
+    <header class="monitor-row monitor-header">
         <h1>Monitor</h1>
         <div class="monitor-row">
             <label>
                 Server
-                <select @bind="_serverId">
+                <select value="@_serverId" @onchange="ServerChanged">
                     @if (_servers.Count > 0)
                     {
                         <option value="@AllServers">All servers</option>
@@ -37,75 +46,101 @@
                             }
                         </optgroup>
                     }
-                </select>
-            </label>
-            <label>
-                Range
-                <select @bind="RangeMinutes">
-                    @foreach ((string name, int minutes) in s_ranges.Where(range => range.Minutes <= Settings.RetentionDays * 1440))
+                    @if (_offline.Count > 0)
                     {
-                        <option value="@minutes">@name</option>
+                        <optgroup label="Offline">
+                            @foreach (KnownServer server in _offline)
+                            {
+                                <option value="@server.Id">@server.Name</option>
+                            }
+                        </optgroup>
                     }
                 </select>
             </label>
-            <label title="Turn off to hold the charts still while you study them."><input type="checkbox" @bind="_live" /> Live</label>
-            @if (_servers.Count > 0)
+            @if (UsesRange)
             {
-                <a class="monitor-link" href="@BoardLink(ShowingAll ? string.Empty : _serverId)" target="@("monitor-" + _serverId)" onclick="@PopOut" title="Every chart for this server, with heatmaps and treemaps, in a window of its own.">Full charts</a>
-            }
-            @if (_servers.Count > 1)
-            {
-                <a class="monitor-link" href="@BoardLink(string.Empty)" target="monitor-all" onclick="@PopOut" title="Every server together, in a window of its own.">All servers</a>
-            }
-            @if (_canChangeSettings)
-            {
-                <label title="History older than this is deleted.">
-                    Keep history for
-                    <select value="@Settings.RetentionDays" @onchange="RetentionChangedAsync">
-                        @for (int days = 1; days <= MonitorSettings.MaxRetentionDays; days++)
+                <label>
+                    Range
+                    <select value="@_rangeMinutes" @onchange="RangeChanged">
+                        @foreach ((string name, int minutes) in s_ranges.Where(range => Offered(range.Minutes)))
                         {
-                            <option value="@days">@days @(days == 1 ? "day" : "days")</option>
+                            <option value="@minutes">@name</option>
                         }
                     </select>
                 </label>
+                <label title="Turn off to hold the charts still while you study them."><input type="checkbox" @bind="_live" /> Live</label>
+            }
+            @if (_servers.Count > 0 || Offline != null)
+            {
+                <a class="monitor-link" href="@BoardLink(ShowingAll ? string.Empty : _serverId)" target="@("monitor-" + _serverId)" onclick="@PopOut" title="Every chart for this server, with heatmaps and treemaps, in a window of its own.">Full charts</a>
+            }
+            @if (_servers.Count > 1 && !ShowingAll)
+            {
+                <a class="monitor-link" href="@BoardLink(string.Empty)" target="monitor-all" onclick="@PopOut" title="Every server together, in a window of its own.">All servers</a>
             }
         </div>
     </header>
 
-    @if (!ShowingAll)
+    @if (!ShowingAll && (_servers.Count > 0 || Offline != null))
     {
         <nav class="monitor-tabs" aria-label="Monitor views">
             @foreach (string tab in s_tabs)
             {
-                <button type="button" aria-current="@(_tab == tab ? "page" : null)" @onclick="() => _tab = tab">@tab</button>
+                <button type="button" aria-current="@(_tab == tab ? "page" : null)" @onclick="() => PickTab(tab)">@tab</button>
             }
         </nav>
     }
 
-    @if (_servers.Count == 0)
+    <div role="status">
+        @if (Zone.Unread)
+        {
+            <p class="monitor-hint">Times on this page are in UTC, because the browser didn't say its time zone in time. The charts use your own clock. Reload the page to try again.</p>
+        }
+    </div>
+
+    @if (_servers.Count == 0 && Offline == null)
     {
         <p class="monitor-notice">No servers are connected.</p>
+    }
+    else if (!Zone.Known)
+    {
+        @* Times are written in the browser's zone, which the page reads as it first draws. *@
+        <p class="monitor-notice" role="status">Loading...</p>
     }
     else if (ShowingAll)
     {
         <AllServersView RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" OnPick="PickServer" />
     }
-    else if (Selected is { } selected)
+    else
     {
-        @if (_tab != ServersTabName && Collector.Problem(_serverId) is { } problem)
-        {
-            <p class="monitor-notice">This server isn't answering: @problem Monitor needs its worker running on the server.</p>
-        }
+        RenderFragment notices = @<text>
+            @if (Offline is { } offline)
+            {
+                <p class="monitor-notice">Offline since @Zone.When(OfflineSince(offline)), showing history. Runs, audits and Inside need it back online.</p>
+            }
+            else if (Collector.Problem(_serverId) is { } problem)
+            {
+                <p class="monitor-notice">This server isn't answering. Monitor needs its worker running on the server. (@problem)</p>
+            }
 
-        @if (_tab != IncidentsTabName && Incidents.OpenSince(_serverId) is { } since)
+            @if (_tab != IncidentsTabName && Incidents.OpenSince(_serverId) is { } since)
+            {
+                <div class="monitor-notice monitor-row monitor-banner">
+                    <span>Monitor noticed lag at @Zone.ClockSeconds(since), and it hasn't recovered yet.</span>
+                    <button type="button" @onclick="OpenIncident">Open incident</button>
+                </div>
+            }
+        </text>;
+
+        @if (_tab is not ("Overview" or NetworkTabName))
         {
-            <p class="monitor-notice">Monitor noticed lag at @since.ToLocalTime().ToString("T") and it hasn't recovered yet. The Incidents tab has what's known so far.</p>
+            <div class="monitor-notices" aria-live="polite">@notices</div>
         }
 
         @switch (_tab)
         {
             case "Overview":
-                <OverviewTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" />
+                <OverviewTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Notices="@notices" />
                 break;
             case TreeTabName:
                 <TreeTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Tick="@_tick" />
@@ -114,31 +149,42 @@
                 <CostsTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" />
                 break;
             case ModsTabName:
-                <ModsTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" OnLookInside="LookInside" />
+                <ModsTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" CanLookInside="@CanControl" OnLookInside="LookInside" />
                 break;
             case NetworkTabName:
-                <NetworkTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" OnLookInside="LookInside" />
+                <NetworkTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" CanLookInside="@CanControl" OnLookInside="LookInside" Notices="@notices" />
                 break;
             case "World":
                 <WorldTab ServerId="@_serverId" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" />
                 break;
             case IncidentsTabName:
-                <IncidentsTab ServerId="@_serverId" Tick="@_tick" />
+                <IncidentsTab ServerId="@_serverId" Tick="@_tick" Show="@_showIncident" ShowVersion="@_showVersion" OnRetentionChanged="RetentionChanged" />
                 break;
             case CompareTabName:
                 <CompareTab ServerId="@_serverId" />
                 break;
             case PatchesTabName:
-                <PatchesTab Server="@selected" />
+                @if (Selected is { } patched)
+                {
+                    <PatchesTab Server="@patched" />
+                }
+                else
+                {
+                    <p class="monitor-notice">The server is offline. Patches are read from the running server.</p>
+                }
                 break;
             case InsideTabName:
-                <InsideTab Server="@selected" StartWith="@_drillSearch" />
-                break;
-            case ServersTabName:
-                <ServersTab RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" />
+                @if (Selected is { } inside)
+                {
+                    <InsideTab Server="@inside" StartWith="@_drillSearch" />
+                }
+                else
+                {
+                    <p class="monitor-notice">The server is offline. Looking inside needs it running.</p>
+                }
                 break;
             default:
-                <RunsTab Server="@selected" />
+                <RunsTab Server="@(Selected ?? OfflineServer)" Offline="@(Selected == null)" />
                 break;
         }
     }
@@ -146,10 +192,10 @@
 
 @code {
     private const int TilesRefreshSeconds = 2;
+    private const int ZoneWaitSeconds = 3;
 
     // Not a history id, which is never empty and never starts with this.
     private const string AllServers = "*all";
-    private const string ServersTabName = "Servers";
 
     // In the link itself, because a browser only allows a new window straight from the click.
     private const string PopOut = "window.open(this.href, this.target, 'popup,width=1680,height=1000'); return false;";
@@ -160,8 +206,12 @@
     private const string InsideTabName = "Inside";
     private const string ModsTabName = "Mods";
     private const string NetworkTabName = "Network";
+    private const string RunsTabName = "Runs";
 
-    private static readonly string[] s_tabs = ["Overview", TreeTabName, "Costs", ModsTabName, NetworkTabName, "World", IncidentsTabName, CompareTabName, PatchesTabName, InsideTabName, ServersTabName, "Runs"];
+    private static readonly string[] s_tabs = ["Overview", TreeTabName, "Costs", ModsTabName, NetworkTabName, "World", IncidentsTabName, CompareTabName, PatchesTabName, InsideTabName, RunsTabName];
+
+    // These read history over the range on show. The rest ignore it, so they don't offer it.
+    private static readonly HashSet<string> s_rangeTabs = ["Overview", TreeTabName, "Costs", ModsTabName, NetworkTabName, "World"];
 
     private static readonly (string Name, int Minutes)[] s_ranges =
     [
@@ -175,79 +225,240 @@
 
     private readonly CancellationTokenSource _closing = new();
     private IReadOnlyList<MonitorServer> _servers = [];
+    private List<KnownServer> _offline = [];
     private string _serverId = string.Empty;
     private string _tab = s_tabs[0];
     private int _rangeMinutes = 5;
     private bool _live = true;
     private int _tick;
     private string? _drillSearch;
-    private bool _canChangeSettings;
+    private string? _showIncident;
+    private int _showVersion;
+    private bool _canControl;
+    private string _shown = string.Empty;
+
+    /// <summary>The tab, server and range are in the address, so a reload or a bookmark keeps them.</summary>
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "server")] public string? ServerQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "minutes")] public int? MinutesQuery { get; set; }
+
+    /// <summary>An incident to open, as a Discord alert links to.</summary>
+    [SupplyParameterFromQuery(Name = "incident")] public string? IncidentQuery { get; set; }
 
     private MonitorServer? Selected => _servers.FirstOrDefault(server => server.HistoryId == _serverId);
 
+    /// <summary>The picked server when it isn't connected, which keeps showing its history.</summary>
+    private KnownServer? Offline => Selected == null && !ShowingAll ? _offline.Find(server => server.Id == _serverId) : null;
+
+    private MonitorServer OfflineServer => new(string.Empty, Offline?.Name ?? _serverId, _serverId, Offline?.Cluster ?? string.Empty);
+
     private bool ShowingAll => _serverId == AllServers;
+
+    private bool UsesRange => ShowingAll || s_rangeTabs.Contains(_tab);
+
+    private bool CanControl => _canControl && Selected != null;
+
+    private string PageTitleText => ShowingAll
+        ? "Monitor: All servers"
+        : "Monitor: " + (Selected?.Name ?? Offline?.Name ?? string.Empty) + " " + _tab;
+
+    private DateTime OfflineSince(KnownServer server) => Store.Latest(server.Id)?.Time ?? server.LastSeen;
 
     private void PickServer(string historyId)
     {
         _serverId = historyId;
         _tab = s_tabs[0];
         Refresh();
+        Remember();
+    }
+
+    // Only a server that's connected or has history can be picked, so an id that's neither never reaches anything.
+    private void ServerChanged(ChangeEventArgs change)
+    {
+        string? wanted = change.Value?.ToString();
+
+        if (wanted == AllServers)
+            _serverId = AllServers;
+        else if (ServerChoice.Known(wanted, Servers.Connected(), Store.KnownServers()) is { } picked)
+            _serverId = picked;
+        else
+            return;
+
+        Refresh();
+        Remember();
+    }
+
+    // Only a range the select offers is taken, whatever the browser sends.
+    private void RangeChanged(ChangeEventArgs change)
+    {
+        if (int.TryParse(change.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int minutes) && Offered(minutes))
+            _rangeMinutes = minutes;
+
+        Remember();
+    }
+
+    private bool Offered(int minutes) => Offered(minutes, Settings.RetentionDays);
+
+    /// <summary>A range the select offers: one of the fixed ones, and no longer than history is kept.</summary>
+    internal static bool Offered(int minutes, int retentionDays) => s_ranges.Any(range => range.Minutes == minutes) && minutes <= retentionDays * 1440;
+
+    private void PickTab(string tab)
+    {
+        _tab = tab;
+        Remember();
     }
 
     private string BoardLink(string server) =>
         FormattableString.Invariant($"{BoardPage.PageRoute}?server={Uri.EscapeDataString(server)}&minutes={_rangeMinutes}");
 
-    private int RangeMinutes
-    {
-        get => _rangeMinutes;
-        set => _rangeMinutes = value;
-    }
-
     protected override async Task OnInitializedAsync()
     {
+        if (s_tabs.Contains(TabQuery ?? string.Empty))
+            _tab = TabQuery!;
+
+        if (MinutesQuery is { } minutes && Offered(minutes))
+            _rangeMinutes = minutes;
+
+        // A server in the address that's neither connected nor known is ignored, and the page picks one itself.
+        if (!string.IsNullOrEmpty(ServerQuery))
+            _serverId = ServerQuery == "all" ? AllServers : ServerChoice.Known(ServerQuery, Servers.Connected(), Store.KnownServers()) ?? string.Empty;
+
+        if (!string.IsNullOrEmpty(IncidentQuery))
+        {
+            _tab = IncidentsTabName;
+            _showIncident = IncidentQuery;
+            _showVersion++;
+        }
+
         Refresh();
         _ = TickAsync();
-        _canChangeSettings = await MayChangeSettingsAsync();
+        _canControl = await MayControlAsync();
     }
 
-    private async Task<bool> MayChangeSettingsAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        AuthenticationState state = await Authentication.GetAuthenticationStateAsync();
-        return (await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Settings)).Succeeded;
-    }
-
-    private async Task RetentionChangedAsync(ChangeEventArgs change)
-    {
-        // A hidden control isn't access control, and shortening this deletes history.
-        if (!await MayChangeSettingsAsync() || !int.TryParse(change.Value?.ToString(), out int days))
+        if (!firstRender || Zone.Known)
             return;
 
-        Settings.RetentionDays = days;
-        Store.PruneSoon();
+        BrowserZone? zone = null;
 
-        // The largest range that's still offered, because the page can't show one that isn't.
+        // The page waits on this, so a browser that doesn't answer soon gets UTC rather than a minute of "Loading...".
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        wait.CancelAfter(TimeSpan.FromSeconds(ZoneWaitSeconds));
+
+        try
+        {
+            await using IJSObjectReference module = await JS.InvokeAsync<IJSObjectReference>("import", wait.Token, Navigation.ToAbsoluteUri(Files.Base + "monitor-clock.js").ToString());
+            zone = await module.InvokeAsync<BrowserZone>("zone", wait.Token);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or InvalidOperationException or OperationCanceledException)
+        {
+            // Without the browser's zone, times are written in UTC, and the page says so.
+        }
+
+        if (_closing.IsCancellationRequested)
+            return;
+
+        if (zone == null)
+            Zone.UseUtc();
+        else
+            Zone.Set(zone.Name, zone.Offset);
+
+        StateHasChanged();
+    }
+
+    private sealed record BrowserZone(string? Name, int Offset);
+
+    private async Task<bool> MayControlAsync()
+    {
+        AuthenticationState state = await Authentication.GetAuthenticationStateAsync();
+        return (await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Control)).Succeeded;
+    }
+
+    // Writes what's on show into the address, without adding a step to the browser's history.
+    private void Remember()
+    {
+        string server = ShowingAll ? "all" : _serverId;
+        string url = Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["server"] = server.Length > 0 ? server : null,
+            ["tab"] = ShowingAll ? null : _tab,
+            ["minutes"] = _rangeMinutes,
+            ["incident"] = null,
+        });
+
+        Navigation.NavigateTo(url, new NavigationOptions { ReplaceHistoryEntry = true });
+    }
+
+    // The largest range that's still offered, because the page can't show one that isn't. The shortest is always offered.
+    private void RetentionChanged()
+    {
         int limit = Settings.RetentionDays * 1440;
-        _rangeMinutes = s_ranges.Where(range => range.Minutes <= limit && range.Minutes <= _rangeMinutes).Max(range => range.Minutes);
+        _rangeMinutes = s_ranges
+            .Where(range => range.Minutes <= limit && range.Minutes <= _rangeMinutes)
+            .Select(range => range.Minutes)
+            .DefaultIfEmpty(s_ranges[0].Minutes)
+            .Max();
     }
 
     private void LookInside(string part)
     {
         _drillSearch = part;
         _tab = InsideTabName;
+        Remember();
+    }
+
+    private void OpenIncident()
+    {
+        _tab = IncidentsTabName;
+        _showIncident = Incidents.List(_serverId).FirstOrDefault(incident => incident.Closed == null)?.Id;
+        _showVersion++;
+        Remember();
     }
 
     private void Refresh()
     {
         _servers = Servers.Connected();
 
+        // A server that's gone keeps its place in the list, so the page stays on it and shows its history.
+        HashSet<string> online = _servers.Select(server => server.HistoryId).ToHashSet();
+        _offline = Store.KnownServers().Where(server => !online.Contains(server.Id)).ToList();
+
         if (ShowingAll && _servers.Count > 0)
             return;
 
-        if (_serverId.Length == 0 || _servers.All(server => server.HistoryId != _serverId))
-            _serverId = _servers.Count > 0 ? _servers[0].HistoryId : string.Empty;
+        bool known = online.Contains(_serverId) || _offline.Any(server => server.Id == _serverId);
 
-        if (_serverId.Length > 0)
+        if (_serverId.Length == 0 || (!known && !ShowingAll) || (ShowingAll && _servers.Count == 0))
+            _serverId = _servers.Count > 0 ? _servers[0].HistoryId : _offline.Count > 0 ? _offline[0].Id : string.Empty;
+
+        if (Selected != null)
             Collector.Watch(_serverId);
+    }
+
+    // What the page itself shows outside the tab: the servers, the one picked and its notices. A server's request id is in
+    // it too, because a cluster node that's replaced keeps its history id, and the tabs must send to the new node.
+    private string Shown()
+    {
+        var shown = new StringBuilder(_serverId);
+
+        foreach (MonitorServer server in _servers)
+            shown.Append('|').Append(server.HistoryId).Append('/').Append(server.Id).Append('/').Append(server.Name).Append('/').Append(server.Cluster);
+
+        foreach (KnownServer server in _offline)
+            shown.Append("|o").Append(server.Id).Append('/').Append(server.Name).Append('/').Append(server.Cluster);
+
+        if (!ShowingAll)
+        {
+            shown.Append("|p").Append(Collector.Problem(_serverId)).Append("|i").Append(Incidents.OpenSince(_serverId)?.Ticks);
+
+            if (Offline is { } offline)
+                shown.Append("|s").Append(OfflineSince(offline).Ticks);
+        }
+
+        return shown.ToString();
     }
 
     private async Task TickAsync()
@@ -257,31 +468,57 @@
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             int tick = 0;
 
-            while (await timer.WaitForNextTickAsync(_closing.Token))
+            // Taken once: Dispose disposes the source, and reading its token after that throws.
+            CancellationToken closing = _closing.Token;
+
+            while (await timer.WaitForNextTickAsync(closing))
             {
                 tick++;
 
-                // Runs have their own rhythm, and redrawing under an admin typing in a box helps nobody.
-                if (!ShowingAll && (_tab == "Runs" || _tab == CompareTabName || _tab == PatchesTabName || _tab == InsideTabName))
+                if (tick % TilesRefreshSeconds != 0)
                     continue;
 
-                // Charts refresh themselves in the browser. This is only the tiles, tables and donuts.
-                if (!_live || tick % TilesRefreshSeconds != 0)
-                    continue;
+                bool redraw = Redraws(_live, ShowingAll, _tab);
 
-                await InvokeAsync(() =>
+                try
                 {
-                    _tick = tick;
-                    Refresh();
-                    StateHasChanged();
-                });
+                    await InvokeAsync(() =>
+                    {
+                        if (redraw)
+                            _tick = tick;
+
+                        Refresh();
+                        string shown = Shown();
+
+                        if (redraw || shown != _shown)
+                        {
+                            _shown = shown;
+                            StateHasChanged();
+                        }
+                    });
+                }
+                catch (Exception exception) when (exception is not (OperationCanceledException or ObjectDisposedException or OutOfMemoryException))
+                {
+                    // One tick that fails leaves the next one to try. Without this the loop ends with nothing said, and the
+                    // list of servers and the lag banner stop moving until the page is loaded again.
+                    Log.LogWarning(exception, "Monitor's page could not refresh itself this time, and tries again.");
+                }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
         {
             // The page closed.
         }
     }
+
+    /// <summary>
+    /// Whether the 2 s tick moves the tab on show. The server list and the lag banner stay current on every tab whatever
+    /// this says. Tables and tiles only move while Live is on, and tabs with their own rhythm, or a form being filled in,
+    /// aren't moved by it; the page draws again only when something it shows changed, so a tab that's holding still isn't
+    /// redrawn every 2 s. Incidents has no Live box and no charts to hold still, so it always keeps up.
+    /// </summary>
+    internal static bool Redraws(bool live, bool showingAll, string tab) =>
+        (live && (showingAll || s_rangeTabs.Contains(tab))) || tab == IncidentsTabName;
 
     public void Dispose()
     {

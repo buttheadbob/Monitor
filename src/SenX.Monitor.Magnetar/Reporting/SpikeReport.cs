@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -14,18 +15,27 @@ namespace SenX.Monitor.Magnetar.Reporting;
 /// Readouts that need no run, through chat commands and the log. They run on demand or once a
 /// minute, off every hot path, so ordinary strings are fine here.
 /// </summary>
-internal static unsafe class SpikeReport
+internal static class SpikeReport
 {
     private const int PlayersInNet = 10;
     private const int EventsInNet = 5;
     private const int TrendBars = 24;
     private const int TrendSeconds = 3600;
 
-    private static string Ms(double units) => (units / 10000d).ToString("0.000", CultureInfo.InvariantCulture);
+    // Game chat has no room for a long list, and the Patches tab has them all.
+    private const int HealthItemsShown = 10;
+
+    private const string ChatMs = "0.00";
+
+    // The periodic status in the log keeps the three decimals other tools already read.
+    private const string LogMs = "0.000";
+
+    private static string Ms(double units, string format = ChatMs) => (units / 10000d).ToString(format, CultureInfo.InvariantCulture);
 
     private static string N(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 
-    public static ChatReport Status()
+    /// <summary>The status readout. <paramref name="forLog"/> keeps the log's own number format, which other tools read.</summary>
+    public static ChatReport Status(bool forLog = false)
     {
         if (!FrameEngine.Started)
             return "Monitor is waiting for the game to be ready.";
@@ -34,16 +44,17 @@ internal static unsafe class SpikeReport
             return "Monitor has no data yet, try again in a second.";
 
         double frames = row.Frames > 0U ? row.Frames : 1d;
+        string ms = forLog ? LogMs : ChatMs;
         var report = new ChatReport().Title(FrameEngine.Paused ? "Status, paused" : "Status");
 
         report.Facts(
             Fig("Sim speed", N(row.SimSpeed, "0.00")),
             Fig("Frames/s", N(row.Frames, "0")),
             Fig("Simulated", N(row.SimulatedFrames, "0")),
-            Fig("Frame p50", Ms(row.FrameP50), "ms"),
-            Fig("Frame p95", Ms(row.FrameP95), "ms"),
-            Fig("Frame p99", Ms(row.FrameP99), "ms"),
-            Fig("Frame max", Ms(row.FrameMax), "ms"));
+            Fig("Frame p50", Ms(row.FrameP50, ms), "ms"),
+            Fig("Frame p95", Ms(row.FrameP95, ms), "ms"),
+            Fig("Frame p99", Ms(row.FrameP99, ms), "ms"),
+            Fig("Frame max", Ms(row.FrameMax, ms), "ms"));
 
         AddHistory(report);
 
@@ -54,7 +65,7 @@ internal static unsafe class SpikeReport
         {
             double perFrame = row.ScopeUnits[scope.Id] / frames;
             if (perFrame >= 100d)
-                AddScope(parts, scope, perFrame);
+                AddScope(parts, scope, perFrame, ms);
         }
 
         report.Section("Memory");
@@ -67,8 +78,8 @@ internal static unsafe class SpikeReport
 
         report.Section("Monitor");
         report.Facts(
-            Fig("Own cost", Ms(row.ScopeUnits[Scope.Monitor] / frames), "ms/f"),
-            Fig("Detail timing", N(DetailController.TimedNanosPerFrame / 1000000d, "0.000"), "ms/f"),
+            Fig("Own cost", Ms(row.ScopeUnits[Scope.Monitor] / frames, ms), "ms/f"),
+            Fig("Detail timing", N(DetailController.TimedNanosPerFrame / 1000000d, ms), "ms/f"),
             Fig("Detail mode", DetailController.Mode.ToString()),
             Fig("Clock pair", N(Calibration.ClockPairNanos, "0"), "ns"),
             Fig("Overhead taken out", N(Calibration.ReadBiasNanos, "0"), "ns/call"),
@@ -78,7 +89,7 @@ internal static unsafe class SpikeReport
             report.Note(measuring);
 
         if (Capture.Active)
-            report.Note(FormattableString.Invariant($"Measuring everything, {Capture.SecondsLeft} s left."));
+            report.Note(string.Create(CultureInfo.InvariantCulture, $"Measuring everything, {Capture.SecondsLeft} s left."));
 
         if (Calibration.SlowClock)
             report.Warning("This machine's clock is slow.");
@@ -89,7 +100,7 @@ internal static unsafe class SpikeReport
     // The same idea as a status card: sim speed and what's using the frame, over the last hour.
     private static void AddHistory(ChatReport report)
     {
-        RecordRing rollups = FrameEngine.Rollups;
+        var rollups = FrameEngine.Rollups;
         long head = rollups.Head;
         long first = Math.Max(rollups.Oldest, head - TrendSeconds);
         long seconds = head - first;
@@ -112,7 +123,7 @@ internal static unsafe class SpikeReport
         for (long sequence = first; sequence < head; sequence++)
         {
             RollupRecord row = default;
-            if (!rollups.TryCopy(sequence, (byte*)&row))
+            if (!rollups.TryCopy(sequence, out row))
                 continue;
 
             int bar = (int)((sequence - first) * TrendBars / seconds);
@@ -155,14 +166,41 @@ internal static unsafe class SpikeReport
         report.Trends("Last hour", trends.ToArray());
     }
 
-    // In tree order, because a part includes the ones under it, and a flat list reads as more than the frame.
-    private static IEnumerable<ScopeDefinition> ShownScopes() =>
-        ScopeTable.All.Where(s => s.Parent == Scope.Update || s.Parent == Scope.Session || s.Parent == Scope.Components);
+    /// <summary>
+    /// The parts of Update down to the children of Components, in tree order: each part straight after the one it's
+    /// inside, because a part includes the ones under it and an indented row reads as part of the row above. The table
+    /// declares Components' children after Session's last ones, so walking it in order would put them under Block limits.
+    /// </summary>
+    internal static IEnumerable<ScopeDefinition> ShownScopes() => ChildrenOf(Scope.Update);
 
-    private static void AddScope(ChatTable table, ScopeDefinition scope, double perFrame)
+    private static IEnumerable<ScopeDefinition> ChildrenOf(int parent)
     {
-        int depth = scope.Parent == Scope.Update ? 0 : scope.Parent == Scope.Session ? 1 : 2;
-        table.Nested(depth, scope.Name, Ms(perFrame));
+        foreach (ScopeDefinition scope in ScopeTable.All)
+        {
+            if (scope.Parent != parent)
+                continue;
+
+            yield return scope;
+
+            if (scope.Id == Scope.Session || scope.Id == Scope.Components)
+            {
+                foreach (ScopeDefinition child in ChildrenOf(scope.Id))
+                    yield return child;
+            }
+        }
+    }
+
+    private static void AddScope(ChatTable table, ScopeDefinition scope, double perFrame, string format = ChatMs)
+    {
+        table.Nested(DepthOf(scope), scope.Name, Ms(perFrame, format));
+    }
+
+    private static int DepthOf(ScopeDefinition scope)
+    {
+        if (scope.Parent == Scope.Update)
+            return 0;
+
+        return scope.Parent == Scope.Session ? 1 : 2;
     }
 
     private static void AppendCensus(ChatReport report)
@@ -170,7 +208,7 @@ internal static unsafe class SpikeReport
         CensusRecord census = default;
         long latest = Census.Rows.Head - 1L;
 
-        if (!Census.Rows.TryCopy(latest, (byte*)&census))
+        if (!Census.Rows.TryCopy(latest, out census))
             return;
 
         report.Section("World");
@@ -256,20 +294,20 @@ internal static unsafe class SpikeReport
         }
 
         if (NetTraffic.FailedSends > 0L)
-            report.Warning(FormattableString.Invariant($"The network has refused {NetTraffic.FailedSends} packets since the server started."));
+            report.Warning(string.Create(CultureInfo.InvariantCulture, $"The network has refused {NetTraffic.FailedSends} packets since the server started."));
 
         AppendPlayers(report);
         LagReport.AddBackground(report, GroupDimension.RpcsSent, "Biggest events sent", EventsInNet);
         return report;
     }
 
-    private static string Share(long part, Window window) => FormattableString.Invariant($"{part * 100d / window.SentKb:0}%");
+    private static string Share(long part, Window window) => string.Create(CultureInfo.InvariantCulture, $"{part * 100d / window.SentKb:0}%");
 
     // From the last census pass, so these are averages over about 30 seconds. Names are for admins only.
     private static void AppendPlayers(ChatReport report)
     {
-        CensusPlayer* players = stackalloc CensusPlayer[Census.MaxPlayers];
-        CensusFaction* factions = stackalloc CensusFaction[Census.MaxFactions];
+        Span<CensusPlayer> players = stackalloc CensusPlayer[Census.MaxPlayers];
+        Span<CensusFaction> factions = stackalloc CensusFaction[Census.MaxFactions];
 
         if (!Census.TryCopyDetail(players, factions, out int count, out int _, out int _, out long _) || count == 0)
             return;
@@ -280,7 +318,7 @@ internal static unsafe class SpikeReport
             rows.Add(players[i]);
 
         report.Section("Players");
-        ChatTable table = report.Table("Player", "Down", "Up", "RPC/s", "Ping", "Queue");
+        ChatTable table = report.Table("Player", "To them", "From them", "RPC/s", "Ping", "Queue");
 
         foreach (CensusPlayer player in rows.OrderByDescending(row => row.SentBytesPerSecond).Take(PlayersInNet))
         {
@@ -293,7 +331,7 @@ internal static unsafe class SpikeReport
                 N(player.QueuedBytes / 1024d, "0.0"));
         }
 
-        report.Note("Down and Up are KB/s, Ping is ms, Queue is KB.");
+        report.Note("To them and From them are KB/s, Ping is ms, Queue is KB.");
     }
 
     private static bool TryReadWindow(string[] options, out Window window, out string? problem)
@@ -314,13 +352,13 @@ internal static unsafe class SpikeReport
             return false;
         }
 
-        RecordRing rollups = FrameEngine.Rollups;
+        var rollups = FrameEngine.Rollups;
         long head = rollups.Head;
 
         for (long sequence = Math.Max(rollups.Oldest, head - args.Seconds); sequence < head; sequence++)
         {
             RollupRecord row = default;
-            if (rollups.TryCopy(sequence, (byte*)&row))
+            if (rollups.TryCopy(sequence, out row))
                 window.Add(row);
         }
 
@@ -366,7 +404,7 @@ internal static unsafe class SpikeReport
 
         public double PerFrame(int scope) => _scopes[scope] / (double)Math.Max(_frames, 1L);
 
-        public void Add(in RollupRecord row)
+        public void Add(RollupRecord row)
         {
             SentKb += row.SentKb;
             ReceivedKb += row.ReceivedKb;
@@ -396,7 +434,8 @@ internal static unsafe class SpikeReport
         if (DetailController.Mode != DetailMode.Grouped || groups.Length == 0)
             return string.Empty;
 
-        return FormattableString.Invariant(
+        return string.Create(
+            CultureInfo.InvariantCulture,
             $"Measuring {groups[DetailController.ActiveGroup].Name}, {DetailController.FramesIntoTurn} of {DetailController.TurnFrames} frames in.");
     }
 
@@ -412,7 +451,7 @@ internal static unsafe class SpikeReport
         {
             bool active = DetailController.Mode == DetailMode.Grouped && g == DetailController.ActiveGroup;
             int shift = DetailController.ShiftOf(g);
-            string sampling = shift == 0 ? "every call" : "1 call in " + (1 << shift);
+            string sampling = shift == 0 ? "every call" : "1 call in " + (1 << shift).ToString(CultureInfo.InvariantCulture);
 
             report.Section(groups[g].Name + (active ? ", measuring now" : string.Empty) + ", " + sampling);
             ChatTable table = report.Table("Site", "Calls/f", "Main", "Frame", "Work", ThreadTags.Header);
@@ -442,7 +481,8 @@ internal static unsafe class SpikeReport
             Fig("Slot faults", N(Hooks.SlotMeta.Faults, "0")));
     }
 
-    public static ChatReport Patches()
+    /// <summary>What Monitor patched. Chat lists the first few problems, and the log passes more to list them all.</summary>
+    public static ChatReport Patches(int shown = HealthItemsShown)
     {
         // Read once, so the figures can't disagree if something patches partway through.
         IReadOnlyList<SiteResult> results = PatchEngine.Results;
@@ -454,7 +494,7 @@ internal static unsafe class SpikeReport
         int refused = results.Count(r => r.State == SiteState.Refused);
 
         var report = new ChatReport()
-            .Title("Monitor's patches")
+            .Title("Monitor health")
             .Facts(
                 Fig("Methods patched", N(PatchEngine.PatchedMethods, "0")),
                 Fig("Took", N(PatchEngine.LoadMilliseconds, "0"), "ms"),
@@ -467,13 +507,28 @@ internal static unsafe class SpikeReport
         if (PatchEngine.TakenOverNote(results) is { } note)
             report.Warning(note + ".");
 
-        foreach (SiteResult result in results.Where(r => r.State != SiteState.Ok))
+        List<SiteResult> problems = results.Where(r => r.State != SiteState.Ok).ToList();
+
+        foreach (SiteResult result in problems.Take(shown))
         {
             string who = result.State == SiteState.TakenOver ? "in a method rewritten by " + string.Join(", ", result.TakenBy) : result.Note;
 
-            report.Item(FormattableString.Invariant($"{result.State}: {result.Target.Name} in {result.Caller} ({result.Patched}/{result.Target.Expected}) {who}").TrimEnd());
+            report.Item(string.Create(CultureInfo.InvariantCulture, $"{StateName(result.State)}: {result.Target.Name} in {result.Caller}, {result.Patched} of {result.Target.Expected} call sites {who}").TrimEnd());
         }
+
+        if (problems.Count > shown)
+            report.Text("And " + N(problems.Count - shown, "0") + " more. The server log lists them all.");
 
         return report;
     }
+
+    // The same words as the counts above.
+    private static string StateName(SiteState state) => state switch
+    {
+        SiteState.Drifted => "Drifted",
+        SiteState.Unavailable => "Unavailable",
+        SiteState.TakenOver => "Taken over",
+        SiteState.Refused => "Left alone",
+        _ => "Ok",
+    };
 }

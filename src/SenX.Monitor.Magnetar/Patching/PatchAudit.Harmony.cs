@@ -1,6 +1,8 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using HarmonyLib;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
@@ -62,6 +64,7 @@ internal static partial class PatchList
 }
 
 /// <summary>What a call has timed so far. Harmony keeps one for each call, for the shims to share.</summary>
+[StructLayout(LayoutKind.Auto)]
 public struct AuditTiming
 {
     public long Mark;

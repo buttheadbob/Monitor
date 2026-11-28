@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using SenX.Monitor.Contracts;
@@ -10,6 +11,10 @@ namespace SenX.Monitor.Core.Tests;
 
 public class ChatReportTests
 {
+    private static readonly double[] TrendLowMidHigh = { 0d, 0.5d, 1d };
+    private static readonly double[] TrendOne = { 1d };
+    private static readonly double[] TrendFlat = { 1d, 1d };
+
     private const string ZeroWidthSpace = "​";
     private const string EmSpace = " ";
 
@@ -29,17 +34,20 @@ public class ChatReportTests
         return report;
     }
 
+    // The pages as one text, a newline between each, as string.Join("\n", pages) would give.
+    private static string Joined(IEnumerable<string> pages) => string.Concat(pages.Select((page, index) => index == 0 ? page : "\n" + page));
+
     private static ChatReport ManyRows(int rows, string name = "Big Ship")
     {
         var report = new ChatReport().Title("Diagnosis");
 
         for (int section = 0; section < 8; section++)
         {
-            report.Section("Section " + section);
+            report.Section("Section " + section.ToString(CultureInfo.InvariantCulture));
             ChatTable table = report.Table("Grid", "Main", "Frame", "Work", "Peak");
 
             for (int row = 0; row < rows; row++)
-                table.Row(name + " " + section + "." + row, "3.20", "4.1%", "1.10", "9.00");
+                table.Row(name + " " + section.ToString(CultureInfo.InvariantCulture) + "." + row.ToString(CultureInfo.InvariantCulture), "3.20", "4.1%", "1.10", "9.00");
         }
 
         return report;
@@ -53,7 +61,7 @@ public class ChatReportTests
         var chunks = new List<string>();
         var current = new StringBuilder();
 
-        foreach (string line in string.Join("\n", replies).Split('\n'))
+        foreach (string line in Joined(replies).Split('\n'))
         {
             if (current.Length + line.Length + 1 > MaxLength && current.Length > 0)
             {
@@ -80,10 +88,52 @@ public class ChatReportTests
             "Warning: The server paused.\n" +
             "-- Top grids --\n" +
             "Big Ship\n" +
-            "   Main 3.20  Frame 22.5%  Work 1.10  Peak 9.04\n" +
+            "   Main 3.20 Frame 23% Work 1.10 Peak 9.04\n" +
             "Small\n" +
-            "   Main 10.75  Frame 2.3%  Work 0.40  Peak 14.80",
+            "   Main 10.75 Frame 2% Work 0.40 Peak 14.80",
             Assert.Single(Sample().Render(ChatStyle.InGame)));
+    }
+
+    // A run's real columns, with the widest figures they hold.
+    private static ChatReport RunTable()
+    {
+        var report = new ChatReport().Note("Main and Work are ms/f, Peak is ms. " + ThreadTags.Note);
+
+        report.Table("Grid", "Main", "Frame", "Work", "Peak", ThreadTags.Header)
+            .Row("Iron Hauler #144115188075855873 (Player One [HLR])", "10.00", "100.0%", "10.00", "10.00", "M+W")
+            .Row("Small", "1.00", "9.5%", "0.40", "2.00", "M")
+            .Nested(1, "A part with a rather long name inside the mod", "10.00", "100.0%", "10.00", "100.00", "W");
+
+        return report;
+    }
+
+    [Fact]
+    public void In_game_every_line_of_a_table_fits_the_width()
+    {
+        string[] lines = Assert.Single(RunTable().Render(ChatStyle.InGame)).Split('\n');
+
+        Assert.All(lines, line => Assert.True(line.Length <= ChatReport.InGameLineWidth, line.Length.ToString(CultureInfo.InvariantCulture) + ": " + line));
+    }
+
+    [Fact]
+    public void In_game_the_thread_column_and_its_note_are_left_out()
+    {
+        string page = Assert.Single(RunTable().Render(ChatStyle.InGame));
+
+        Assert.DoesNotContain(ThreadTags.Header + " ", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("M+W", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(ThreadTags.Note, page, StringComparison.Ordinal);
+        Assert.Contains("   Main 10.00 Frame 100% Work 10.00 Peak 10.00", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void For_discord_the_thread_column_and_exact_shares_stay()
+    {
+        string page = Assert.Single(RunTable().Render(ChatStyle.Discord));
+
+        Assert.Contains("100.0%", page, StringComparison.Ordinal);
+        Assert.Contains("M+W", page, StringComparison.Ordinal);
+        Assert.Contains(ThreadTags.Note, page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -105,10 +155,9 @@ public class ChatReportTests
     [Fact]
     public void No_line_of_a_table_is_long()
     {
-        // The figures are short whatever the name is, which is what keeps a row readable.
         string[] rows = Assert.Single(Sample().Render(ChatStyle.InGame)).Split('\n');
 
-        Assert.All(rows, line => Assert.True(line.Length <= ChatReport.InGameLineWidth + 4, line));
+        Assert.All(rows, line => Assert.True(line.Length <= ChatReport.InGameLineWidth, line));
     }
 
     [Fact]
@@ -150,7 +199,7 @@ public class ChatReportTests
     {
         // A bot can join what arrives together and cut it on newlines, so a code block could be split.
         foreach (string page in ManyRows(40).Render(ChatStyle.Discord))
-            Assert.DoesNotContain("```", page);
+            Assert.DoesNotContain("```", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -185,7 +234,7 @@ public class ChatReportTests
     [Fact]
     public void A_trend_draws_its_values_as_bars()
     {
-        ChatReport report = new ChatReport().Trends("Last hour", new ChatTrend("Sim", new[] { 0d, 0.5d, 1d }, 0d, 1d, "1.00"));
+        ChatReport report = new ChatReport().Trends("Last hour", new ChatTrend("Sim", TrendLowMidHigh, 0d, 1d, "1.00"));
 
         Assert.Equal("**Last hour**\n`Sim` `▁▅█` 1.00", Assert.Single(report.Render(ChatStyle.Discord)));
     }
@@ -194,7 +243,7 @@ public class ChatReportTests
     public void A_trend_is_left_out_in_game()
     {
         // The game's chat font has no bar characters.
-        ChatReport report = new ChatReport().Text("Before.").Trends("Last hour", new ChatTrend("Sim", new[] { 1d }, 0d, 1d, "1.00"));
+        ChatReport report = new ChatReport().Text("Before.").Trends("Last hour", new ChatTrend("Sim", TrendOne, 0d, 1d, "1.00"));
 
         Assert.Equal("Before.", Assert.Single(report.Render(ChatStyle.InGame)));
     }
@@ -213,9 +262,9 @@ public class ChatReportTests
     [Fact]
     public void A_trend_with_no_range_stays_flat()
     {
-        ChatReport report = new ChatReport().Trends("Last hour", new ChatTrend("Sim", new[] { 1d, 1d }, 1d, 1d, "1.00"));
+        ChatReport report = new ChatReport().Trends("Last hour", new ChatTrend("Sim", TrendFlat, 1d, 1d, "1.00"));
 
-        Assert.Contains("▁▁", Assert.Single(report.Render(ChatStyle.Discord)));
+        Assert.Contains("▁▁", Assert.Single(report.Render(ChatStyle.Discord)), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -226,7 +275,23 @@ public class ChatReportTests
         List<string> pages = ManyRows(40).Render(style);
 
         Assert.True(pages.Count > 1);
-        Assert.All(pages, page => Assert.True(page.Length <= limit, page.Length.ToString()));
+        Assert.All(pages, page => Assert.True(page.Length <= limit, page.Length.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    [Fact]
+    public void A_table_that_goes_on_to_a_new_page_repeats_its_header_there()
+    {
+        var report = new ChatReport().Title("Grids");
+        ChatTable table = report.Table("Grid", "Main", "Work");
+
+        for (int row = 0; row < 120; row++)
+            table.Row("Big Ship " + row.ToString(CultureInfo.InvariantCulture), "1.00", "0.50");
+
+        List<string> pages = report.Render(ChatStyle.Discord);
+
+        Assert.True(pages.Count > 1);
+        Assert.All(pages.Skip(1), page => Assert.StartsWith("> `Main  Work` Grid", page, StringComparison.Ordinal));
+        Assert.All(pages, page => Assert.True(page.Length <= ChatReport.DiscordLimit));
     }
 
     [Theory]
@@ -234,10 +299,10 @@ public class ChatReportTests
     [InlineData(ChatStyle.Discord)]
     public void Nothing_is_lost_or_moved_between_pages(ChatStyle style)
     {
-        string whole = string.Join("\n", ManyRows(40).Render(style));
+        string whole = Joined(ManyRows(40).Render(style));
         int previous = -1;
 
-        foreach (string name in Enumerable.Range(0, 8).SelectMany(section => Enumerable.Range(0, 40).Select(row => "Big Ship " + section + "." + row + "\n")))
+        foreach (string name in Enumerable.Range(0, 8).SelectMany(section => Enumerable.Range(0, 40).Select(row => "Big Ship " + section.ToString(CultureInfo.InvariantCulture) + "." + row.ToString(CultureInfo.InvariantCulture) + "\n")))
         {
             // The last row of all has no line after it in the Discord layout.
             int at = whole.IndexOf(name, StringComparison.Ordinal);
@@ -257,7 +322,7 @@ public class ChatReportTests
     {
         foreach (string page in ManyRows(40).Render(style))
         {
-            string last = page.Split('\n').Last();
+            string last = LastLine(page);
 
             Assert.False(last.StartsWith(heading, StringComparison.Ordinal), last);
         }
@@ -267,7 +332,7 @@ public class ChatReportTests
     public void A_tables_headings_stay_with_its_first_row()
     {
         foreach (string page in ManyRows(40).Render(ChatStyle.Discord))
-            Assert.DoesNotContain("Frame  Work  Peak` Grid", page.Split('\n').Last());
+            Assert.DoesNotContain("Frame  Work  Peak` Grid", LastLine(page), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -278,7 +343,7 @@ public class ChatReportTests
         List<string> pages = new ChatReport().Item(new string('x', limit * 3)).Text("After it.").Render(style);
 
         Assert.All(pages, page => Assert.True(page.Length <= limit));
-        Assert.Contains("After it.", string.Join("\n", pages));
+        Assert.Contains("After it.", Joined(pages), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -306,7 +371,7 @@ public class ChatReportTests
     [Fact]
     public void A_name_cant_pose_as_a_link()
     {
-        Assert.DoesNotContain("](", Assert.Single(new ChatReport().Item("[free nitro](http://example.com)").Render(ChatStyle.Discord)));
+        Assert.DoesNotContain("](", Assert.Single(new ChatReport().Item("[free nitro](http://example.com)").Render(ChatStyle.Discord)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -315,7 +380,7 @@ public class ChatReportTests
         var report = new ChatReport();
         report.Table("Grid", "Main").Row("Ship`", "1`00");
 
-        string row = Assert.Single(report.Render(ChatStyle.Discord)).Split('\n').Last();
+        string row = LastLine(Assert.Single(report.Render(ChatStyle.Discord)));
 
         Assert.Equal("> `1'00` Ship'", row);
     }
@@ -337,8 +402,8 @@ public class ChatReportTests
         var report = new ChatReport();
         report.Table("Grid", "Main", "Work").Row("Ship", "1.00");
 
-        Assert.Equal("Ship\n   Main 1.00  Work ", Assert.Single(report.Render(ChatStyle.InGame)));
-        Assert.Contains("> `1.00      ` Ship", Assert.Single(report.Render(ChatStyle.Discord)));
+        Assert.Equal("Ship\n   Main 1.00 Work ", Assert.Single(report.Render(ChatStyle.InGame)));
+        Assert.Contains("> `1.00      ` Ship", Assert.Single(report.Render(ChatStyle.Discord)), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -363,7 +428,29 @@ public class ChatReportTests
         string text = ManyRows(40).ToString();
 
         Assert.True(text.Length > ChatReport.DiscordLimit);
-        Assert.Contains("Big Ship 7.39", text);
-        Assert.DoesNotContain("`", text);
+        Assert.Contains("Big Ship 7.39", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", text, StringComparison.Ordinal);
+    }
+
+    // Names are typed by players, and the text goes to a Discord channel.
+    [Theory]
+    [InlineData("@everyone", "@\u200Beveryone")]
+    [InlineData("see https://evil.example/x", "see https:\u200B//evil.example/x")]
+    [InlineData("**bold** __under__ ~~strike~~ ||spoiler||", "\\*\\*bold\\*\\* \\_\\_under\\_\\_ \\~\\~strike\\~\\~ \\|\\|spoiler\\|\\|")]
+    [InlineData("<#123> <https://x> </cmd:1>", "\\<#123\\> \\<https:\u200B//x\\> \\</cmd:1\\>")]
+    [InlineData("# heading", "\\# heading")]
+    [InlineData("line one\nline two", "line one line two")]
+    [InlineData("a\\b", "a\\\\b")]
+    [InlineData("pb_light", "pb\\_light")]
+    [InlineData("[click](https://x)", "[click] (https:\u200B//x)")]
+    public void A_name_posted_to_Discord_cannot_ping_link_or_format(string name, string expected)
+    {
+        Assert.Equal(expected, ChatReport.SafeForDiscord(name));
+    }
+
+    private static string LastLine(string text)
+    {
+        string[] lines = text.Split('\n');
+        return lines[lines.Length - 1];
     }
 }

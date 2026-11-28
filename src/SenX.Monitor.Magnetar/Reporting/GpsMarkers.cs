@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using System.Globalization;
 using Sandbox.Game.Entities;
@@ -14,30 +15,34 @@ internal static class GpsMarkers
 {
     private static readonly Dictionary<long, List<IMyGps>> s_sent = new();
 
-    public static void SendTopGrids(long identity, CaptureResult result, int top)
+    /// <summary>Marks the grids of a grids list, and says how many. With --alloc they're the ones that allocated most, as the list shows.</summary>
+    public static int SendTopGrids(long identity, CaptureResult result, int top, bool byAlloc = false)
     {
         var places = new List<(string Name, Vector3D Position)>();
+        RollupRow[] rows = byAlloc ? result.Grids.Top(top, row => row.AllocBytes) : result.Grids.Top(top);
 
-        foreach (RollupRow row in result.Grids.Top(top))
+        foreach (RollupRow row in rows)
         {
             if (!MyEntities.TryGetEntityById(row.Key, out MyEntity entity) || !(entity is MyCubeGrid grid))
                 continue;
 
-            string perFrame = (result.PerFrame(row.TotalUnits) / 10000d).ToString("0.00", CultureInfo.InvariantCulture);
-            places.Add((grid.DisplayName + " (" + perFrame + " ms/f)", grid.PositionComp.WorldAABB.Center));
+            string figure = byAlloc
+                ? (result.PerFrame(row.AllocBytes) / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " Alloc KB/f"
+                : (result.PerFrame(row.TotalUnits) / 10000d).ToString("0.00", CultureInfo.InvariantCulture) + " ms/f";
+            places.Add((grid.DisplayName + " (" + figure + ")", grid.PositionComp.WorldAABB.Center));
         }
 
-        Send(identity, places);
+        return Send(identity, places);
     }
 
-    /// <summary>Marks a list of places for one identity, replacing any markers Monitor sent them before.</summary>
-    public static void Send(long identity, IEnumerable<(string Name, Vector3D Position)> places)
+    /// <summary>Marks a list of places for one identity, replacing any markers Monitor sent them before. Says how many went.</summary>
+    public static int Send(long identity, IEnumerable<(string Name, Vector3D Position)> places)
     {
         Clean(identity);
 
         IMyGpsCollection? collection = MyAPIGateway.Session?.GPS;
         if (collection == null)
-            return;
+            return 0;
 
         var sent = new List<IMyGps>();
 
@@ -49,6 +54,7 @@ internal static class GpsMarkers
         }
 
         s_sent[identity] = sent;
+        return sent.Count;
     }
 
     /// <summary>Removes the markers Monitor sent this identity. Leaves their own GPS entries alone.</summary>

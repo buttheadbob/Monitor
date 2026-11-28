@@ -1,3 +1,4 @@
+#nullable enable
 using System.Reflection;
 using System.Reflection.Emit;
 using SenX.Monitor.Core;
@@ -23,6 +24,7 @@ internal static class MsilRewriter
     private static readonly MethodInfo s_clockNow = typeof(Clock).GetMethod(nameof(Clock.Now))!;
     private static readonly MethodInfo s_treeStop = typeof(TreeHooks).GetMethod(nameof(TreeHooks.Stop))!;
     private static readonly MethodInfo s_frameEnd = typeof(FrameEngine).GetMethod(nameof(FrameEngine.OnFrameEnd))!;
+    private static readonly MethodInfo s_frameStart = typeof(FrameEngine).GetMethod(nameof(FrameEngine.OnFrameStart))!;
 
     public static List<MsilInstruction> Rewrite(
         IEnumerable<MsilInstruction> source,
@@ -107,7 +109,13 @@ internal static class MsilRewriter
         MsilInstruction displaced = insertAt < output.Count ? output[insertAt] : call;
 
         MsilInstruction read = Call(s_clockNow);
-        MoveMarks(displaced, read);
+
+        // A frame's start also reads the game thread's CPU time, when the Advanced "Not running" setting is on.
+        MsilInstruction first = target.Kind == CallSiteKind.FrameEnd ? Call(s_frameStart) : read;
+        MoveMarks(displaced, first);
+
+        if (first != read)
+            output.Insert(insertAt++, first);
 
         output.Insert(insertAt, read);
         output.Insert(insertAt + 1, started.AsValueStore());

@@ -8,11 +8,16 @@ public class DelegateIdentityTests
 {
     private sealed class Target
     {
-        public int Calls;
+        // Only which method a delegate points at matters to these tests, so the bodies do nothing.
+        public void First()
+        {
+            // Nothing to do: see above.
+        }
 
-        public void First() => Calls++;
-
-        public void Second() => Calls += 2;
+        public void Second()
+        {
+            // Nothing to do: see above.
+        }
     }
 
     private class Base
@@ -31,10 +36,12 @@ public class DelegateIdentityTests
 
     private static void StaticMethod()
     {
+        // Nothing to do: only the delegate's identity is tested.
     }
 
     private static void OtherStaticMethod()
     {
+        // Nothing to do: only the delegate's identity is tested.
     }
 
     public DelegateIdentityTests() => TestSetup.Reset();
@@ -97,7 +104,7 @@ public class DelegateIdentityTests
             for (int i = 0; i < 100_000; i++)
                 callback();
 
-            System.Threading.Thread.Sleep(5);
+            Waits.ForMilliseconds(5);
         }
 
         Assert.Equal(before, DelegateIdentity.Key(callback));

@@ -1,6 +1,7 @@
+#nullable enable
+using System.Globalization;
 using System.Reflection;
 using System.Windows.Controls;
-using Microsoft.Extensions.Logging;
 using NLog;
 using Sandbox;
 using SenX.Monitor.Magnetar;
@@ -40,12 +41,15 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
     private bool _started;
     private int _harmonyReported;
 
+    /// <summary>Everything behind the pages, or null when Monitor didn't start. The chat commands save settings through it.</summary>
+    internal MonitorServices? Services => _services;
+
     public override void Init(ITorchBase torch)
     {
         base.Init(torch);
 
         _torch = torch;
-        MonitorLogSink.Write = (text, exception) => s_log.Warn(exception, text);
+        MonitorLogSink.Write = TorchLog.Write;
 
         // Other plugins' assemblies are all loaded by now, and this catches any that load later.
         AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
@@ -60,6 +64,8 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
 
             string name = string.IsNullOrEmpty(torch.Config.InstanceName) ? "This server" : torch.Config.InstanceName;
 
+            // Torch calls Init once, but a second call must not leave the first services' files and timers open.
+            _services?.Dispose();
             _services = new MonitorServices(new LocalServers(name), Path.Combine(StoragePath, DataFolder));
 
             // Torch has the whole history right here, so other plugins get all of it, and the worker's rings for what's newest.
@@ -78,7 +84,7 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
         catch (Exception exception)
         {
             // Nothing here may stop Torch starting.
-            s_log.Error(exception, "Monitor failed to start and has shut itself down.");
+            s_log.Error(exception, CultureInfo.InvariantCulture, "Monitor failed to start and has shut itself down.");
             _problem = WorkerFailed;
             _services?.Dispose();
             _services = null;
@@ -101,11 +107,11 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
 
         try
         {
-            s_log.Error("A plugin has loaded Harmony" + WhoBroughtHarmony() + ". It will break Torch's patching, including Monitor's. Remove that plugin, because Torch plugins must patch through Torch.");
+            s_log.Error(CultureInfo.InvariantCulture, "A plugin has loaded Harmony" + WhoBroughtHarmony() + ". It will break Torch's patching, including Monitor's. Remove that plugin, because Torch plugins must patch through Torch.");
         }
         catch (Exception exception)
         {
-            s_log.Error(exception, "A plugin has loaded Harmony, and Monitor could not work out which.");
+            s_log.Error(exception, CultureInfo.InvariantCulture, "A plugin has loaded Harmony, and Monitor could not work out which.");
         }
     }
 
@@ -143,13 +149,14 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
 
             if (_torch!.Managers.GetManager<IPluginManager>().Plugins.Values.Any(plugin => plugin.Name.IndexOf("Profiler", StringComparison.OrdinalIgnoreCase) >= 0))
             {
-                s_log.Warn(ProfilerInstalled);
+                // Two profilers patching the same methods can break measuring, so an admin has to see this.
+                MonitorLog.AlwaysWarning(ProfilerInstalled);
                 _problem = ProfilerInstalled;
             }
         }
         catch (Exception exception)
         {
-            s_log.Error(exception, "Monitor could not start measuring and has shut itself down.");
+            s_log.Error(exception, CultureInfo.InvariantCulture, "Monitor could not start measuring and has shut itself down.");
             _problem = WorkerFailed;
             _worker.GiveUp();
         }
@@ -165,16 +172,25 @@ public sealed class MonitorTorchPlugin : TorchPluginBase, IWpfPlugin
             _torch.GameStateChanged -= OnGameStateChanged;
 
         (_control as MonitorView)?.Stop();
-        _services?.Dispose();
+        try
+        {
+            _services?.Dispose();
+        }
+        catch (Exception exception)
+        {
+            // The patches and hooks come out below whatever this does.
+            s_log.Error(exception, CultureInfo.InvariantCulture, "Monitor could not stop its services cleanly.");
+        }
+
         _services = null;
 
         try
         {
-            _worker.Shutdown();
+            _worker.Unload();
         }
         catch (Exception exception)
         {
-            s_log.Error(exception, "Monitor could not shut down cleanly.");
+            s_log.Error(exception, CultureInfo.InvariantCulture, "Monitor could not shut down cleanly.");
         }
 
         MonitorLogSink.Write = null;

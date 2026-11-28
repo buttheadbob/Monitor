@@ -1,0 +1,12 @@
+@* The "?" beside an Advanced measurement. It opens that measurement's wiki section in a new tab. *@
+<a class="monitor-help" href="@Href" target="_blank" rel="noopener noreferrer" title="@Name" aria-label="@Name">?</a>
+
+@code {
+    /// <summary>One of <see cref="HelpLinks"/>.</summary>
+    [Parameter, EditorRequired] public string Href { get; set; } = string.Empty;
+
+    /// <summary>What the help is about, so each link has a name of its own.</summary>
+    [Parameter] public string? Subject { get; set; }
+
+    private string Name => (string.IsNullOrWhiteSpace(Subject) ? "Help" : "Help on " + Subject) + ", opens the wiki in a new tab";
+}

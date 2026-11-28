@@ -1,6 +1,6 @@
+#nullable enable
 using System.Collections.Concurrent;
 using System.Globalization;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Contracts;
 
 namespace SenX.Monitor.Services;
@@ -30,7 +30,7 @@ public sealed record NewCost(string List, string Name, double NowMs, double? Nor
 /// drag "normal" up with it, and a server that's often slow still gets a fair answer. Worked out in
 /// the background and reused for an hour, so asking never waits for files.
 /// </summary>
-public sealed class MonitorBaselines(HistoryStore store, MonitorSettings settings, ILogger<MonitorBaselines> logger)
+public sealed class MonitorBaselines(HistoryStore store, MonitorSettings settings, IMonitorLogger logger)
 {
     private const int HoursInDay = 24;
     private const double NormalAt = 0.5d;
@@ -62,9 +62,9 @@ public sealed class MonitorBaselines(HistoryStore store, MonitorSettings setting
         ("RPC", HistoryDimension.Rpcs),
     ];
 
-    private readonly ConcurrentDictionary<string, Profile> _profiles = new();
-    private readonly ConcurrentDictionary<string, byte> _building = new();
-    private readonly ConcurrentDictionary<string, (DateTime Time, List<NewCost> Rows)> _newCosts = new();
+    private readonly ConcurrentDictionary<string, Profile> _profiles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _building = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (DateTime Time, List<NewCost> Rows)> _newCosts = new(StringComparer.Ordinal);
 
     private sealed record Profile(DateTime Built, HourProfile?[] Hours, Dictionary<(HistoryDimension, string), double> Usual, bool ListsLearned);
 
@@ -145,10 +145,11 @@ public sealed class MonitorBaselines(HistoryStore store, MonitorSettings setting
             return BaselineReport.NotYet;
 
         double[] totals = new double[FrameParts.All.Length];
+        var parts = new double[FrameParts.All.Length];
 
         foreach (HistoryPoint point in recent)
         {
-            double[] parts = FrameParts.Split(point);
+            FrameParts.Split(point, parts);
 
             for (int part = 0; part < totals.Length; part++)
                 totals[part] += parts[part];
@@ -206,22 +207,93 @@ public sealed class MonitorBaselines(HistoryStore store, MonitorSettings setting
         {
             List<HistoryPoint> rows = byHour[hour];
 
-            if (rows.Count >= LeastMinutes && rows.Select(row => row.Time.Date).Distinct().Count() >= LeastDays)
+            if (rows.Count >= LeastMinutes && Days(rows, row => row.Time) >= LeastDays)
                 hours[hour] = Learn(rows);
         }
 
-        List<StoredGroup> groups = store.AllGroups(serverId, now - settings.Retention, now - s_notRecent);
-        var usual = new Dictionary<(HistoryDimension, string), double>();
+        // A week of rows is hundreds of thousands, so they're read from the files twice, one row at a time, and none is kept.
+        DateTime from = now - settings.Retention;
+        DateTime to = now - s_notRecent;
+
+        // First, when the totals were taken, which says how much time each one stands for.
+        var totalTimes = new List<DateTime>();
+
+        store.ForEachGroup(serverId, from, to, (time, _, _, _, _, _) =>
+        {
+            if (totalTimes.Count == 0 || time != totalTimes[totalTimes.Count - 1])
+                totalTimes.Add(time);
+        });
 
         // Lag keeps samples twice as often, and counting those twice would make lag look normal.
-        Dictionary<DateTime, double> weights = SampleRate.Weights(groups.Select(row => row.Time));
+        Dictionary<DateTime, double> weights = SampleRate.Weights(totalTimes);
 
-        foreach (IGrouping<(HistoryDimension Dimension, string Identity), StoredGroup> rows in groups.GroupBy(row => (row.Dimension, row.Identity)))
-            usual[rows.Key] = rows.Sum(row => (row.MainMs + row.WorkerMs) * weights[row.Time]) / rows.Sum(row => weights[row.Time]);
+        // Then each row's cost, counted for the time its total stands for. A row with an id is told apart by it, and any other by its name.
+        var sums = new Dictionary<(HistoryDimension, GroupIdentity), WeightedCost>();
+        DateTime weighedAt = default;
+        double weight = 0d;
 
-        bool learned = groups.Select(row => row.Time.Date).Distinct().Count() >= LeastDays;
+        store.ForEachGroup(serverId, from, to, (time, dimension, key, name, mainMs, workerMs) =>
+        {
+            // The time of one total is the same for all its rows, so it's only looked up when it changes.
+            if (time != weighedAt)
+            {
+                weighedAt = time;
+
+                // A total written since the first pass has no time to stand for yet. It is far newer than anything read here.
+                weight = weights.TryGetValue(time, out double known) ? known : 0d;
+            }
+
+            if (weight == 0d)
+                return;
+
+            var identity = (dimension, new GroupIdentity(key, key != 0L ? null : name));
+
+            if (!sums.TryGetValue(identity, out WeightedCost? cost))
+            {
+                cost = new WeightedCost();
+                sums[identity] = cost;
+            }
+
+            cost.Add((mainMs + workerMs) * weight, weight);
+        });
+
+        var usual = new Dictionary<(HistoryDimension, string), double>(sums.Count);
+
+        foreach (KeyValuePair<(HistoryDimension Dimension, GroupIdentity Identity), WeightedCost> entry in sums)
+        {
+            GroupIdentity identity = entry.Key.Identity;
+            usual[(entry.Key.Dimension, identity.Key != 0L ? "#" + identity.Key.ToString(CultureInfo.InvariantCulture) : identity.Name ?? string.Empty)] = entry.Value.Mean;
+        }
+
+        bool learned = Days(totalTimes, time => time) >= LeastDays;
 
         _profiles[serverId] = new Profile(now, hours, usual, learned);
+    }
+
+    // What one row has cost across the totals it was in, each counted for the time its total stands for.
+    private sealed class WeightedCost
+    {
+        private double _cost;
+        private double _weight;
+
+        public double Mean => _cost / _weight;
+
+        public void Add(double cost, double weight)
+        {
+            _cost += cost;
+            _weight += weight;
+        }
+    }
+
+    // How many different days these rows fall on.
+    private static int Days<T>(List<T> rows, Func<T, DateTime> timeOf)
+    {
+        var days = new HashSet<DateTime>();
+
+        foreach (T row in rows)
+            days.Add(timeOf(row).Date);
+
+        return days.Count;
     }
 
     private static HourProfile Learn(List<HistoryPoint> rows)
@@ -230,13 +302,22 @@ public sealed class MonitorBaselines(HistoryStore store, MonitorSettings setting
         var normal = new double[parts];
         var high = new double[parts];
 
-        double[][] split = rows.Select(FrameParts.Split).ToArray();
+        // Each point split once, into one array a row at a time.
+        var split = new double[rows.Count * parts];
+        var one = new double[parts];
+
+        for (int row = 0; row < rows.Count; row++)
+        {
+            FrameParts.Split(rows[row], one);
+            Array.Copy(one, 0, split, row * parts, parts);
+        }
+
         var values = new double[rows.Count];
 
         for (int part = 0; part < parts; part++)
         {
             for (int row = 0; row < values.Length; row++)
-                values[row] = split[row][part];
+                values[row] = split[(row * parts) + part];
 
             Array.Sort(values);
             normal[part] = values[(int)(NormalAt * (values.Length - 1))];

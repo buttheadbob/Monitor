@@ -1,6 +1,7 @@
+#nullable enable
 namespace SenX.Monitor.Core;
 
-/// <summary>Which threads something's time went on. Numbers match the public API's <c>MonitorThread</c>.</summary>
+/// <summary>Which threads something's time went on. Numbers match the public API's MonitorThread enum.</summary>
 public enum ThreadUse : uint
 {
     /// <summary>No time to go by.</summary>

@@ -22,7 +22,7 @@ public interface IDrillThing
 
 public struct DrillThing : IDrillThing
 {
-    public int Number() => 7;
+    public readonly int Number() => 7;
 }
 
 public abstract class DrillAbstract
@@ -37,11 +37,11 @@ public sealed class DrillWidget
 }
 
 // A generic class, so its call on T carries a constrained. prefix.
-public static class DrillHolder<T>
+public sealed class DrillHolder<T>
     where T : struct, IDrillThing
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static int Read()
+    public int Read()
     {
         T thing = default;
         return thing.Number();
@@ -54,7 +54,7 @@ public static class DrillTarget
     public static int Fasts;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Slow() => Thread.Sleep(2);
+    public static void Slow() => Waits.ForMilliseconds(2);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Fast() => Fasts++;
@@ -155,6 +155,7 @@ public static class DrillTarget
 
     public static void PluginPrefix()
     {
+        // Does nothing on purpose: it only has to be another plugin's patch on the method.
     }
 }
 
@@ -235,7 +236,7 @@ public sealed class DrillDownTests : IDisposable
 
         DrillResultResponse result = Finish(() => DrillTarget.Doubled(1));
 
-        Assert.Equal([SlowName, FastName], result.Rows.Select(row => row.Name));
+        Assert.Equal([SlowName, FastName], result.Rows.Select(row => row.Name), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -246,7 +247,7 @@ public sealed class DrillDownTests : IDisposable
         DrillResultResponse result = Finish(() => DrillTarget.Doubled(1));
 
         Assert.Equal("DrillTarget.Doubled", result.Method);
-        Assert.Contains("SenX.Monitor.Magnetar.Tests", result.Owner);
+        Assert.Contains("SenX.Monitor.Magnetar.Tests", result.Owner, StringComparison.Ordinal);
         Assert.Equal(1, result.Seconds);
         Assert.True(result.CallsPerFrame > 0d);
         Assert.True(result.MainMs > 0d);
@@ -259,7 +260,7 @@ public sealed class DrillDownTests : IDisposable
 
         DrillResultResponse result = Finish(() => DrillTarget.Doubled(1));
 
-        Assert.True(result.Rows.Single(row => row.Name == SlowName).PeakMs >= 1d, "It sleeps for 2 ms.");
+        Assert.True(result.Rows.Single(row => row.Name == SlowName).PeakMs >= 1d, "It takes 2 ms.");
     }
 
     [Fact]
@@ -358,7 +359,7 @@ public sealed class DrillDownTests : IDisposable
     {
         Start(AccessTools.Method(typeof(DrillHolder<DrillThing>), nameof(DrillHolder<DrillThing>.Read)));
 
-        Assert.Equal(7, DrillHolder<DrillThing>.Read());
+        Assert.Equal(7, new DrillHolder<DrillThing>().Read());
 
         DrillRow row = Assert.Single(Finish().Rows);
         Assert.Equal("IDrillThing.Number", row.Name);
@@ -478,7 +479,7 @@ public sealed class DrillDownTests : IDisposable
         Finish();
 
         Assert.False(Patched(s_doubled));
-        Assert.Contains(PluginId, Harmony.GetPatchInfo(s_doubled)!.Owners);
+        Assert.Contains(PluginId, Harmony.GetPatchInfo(s_doubled)!.Owners, StringComparer.Ordinal);
     }
 
     [Fact]

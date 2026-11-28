@@ -9,7 +9,7 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class ThreadJumpTests
+public class ThreadJumpTests
 {
     private const long Grid = 7001L;
 
@@ -175,7 +175,7 @@ public unsafe class ThreadJumpTests
     [Fact]
     public void The_costliest_jumps_are_kept()
     {
-        int grids = ThreadJumps.MostPerSweep + 5;
+        const int grids = ThreadJumps.MostPerSweep + 5;
         (long, long, long)[] onMain = Enumerable.Range(1, grids).Select(i => ((long)i, (long)i * 100L, 0L)).ToArray();
         (long, long, long)[] onWorkers = Enumerable.Range(1, grids).Select(i => ((long)i, 0L, (long)i * 100L)).ToArray();
 
@@ -240,7 +240,7 @@ public unsafe class ThreadJumpTests
 
         for (long sequence = from; sequence < Sweep.WholeRows; sequence++)
         {
-            Assert.True(Sweep.Rows.TryCopy(sequence, (byte*)&row));
+            Assert.True(Sweep.Rows.TryCopy(sequence, out row));
             if (row.Dimension == GroupDimension.ThreadJumps)
                 jumps.Add(row);
         }
@@ -323,12 +323,12 @@ public unsafe class ThreadJumpTests
     private static void AddBlock(int site, long units, int index = 0)
     {
         long raw = (long)Math.Ceiling(units * (double)Clock.Frequency / Clock.UnitsPerSecond);
-        EntitySlot* created = Recorder.AddEntity(site, Phase.Before, 1L + index, raw, 0);
-        if (created == null)
+        ref EntitySlot created = ref Recorder.AddEntity(site, Phase.Before, 1L + index, raw, 0, out bool isCreated);
+        if (!isCreated)
             return;
 
-        created->GridId = Grid + index;
-        created->OwnerId = 501L;
-        created->DefinitionKey = 0x11110000L;
+        created.GridId = Grid + index;
+        created.OwnerId = 501L;
+        created.DefinitionKey = 0x11110000L;
     }
 }

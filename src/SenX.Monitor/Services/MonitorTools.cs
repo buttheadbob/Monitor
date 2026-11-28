@@ -1,4 +1,6 @@
+#nullable enable
 using System.Collections.Concurrent;
+using System.Globalization;
 using SenX.Monitor.Api;
 using SenX.Monitor.Contracts;
 
@@ -114,7 +116,7 @@ public sealed class MonitorTools : IMonitorServerApi
     public MonitorStatus Status()
     {
         MonitorStatus? live = Live?.Status();
-        long started = live?.Started?.Ticks ?? _store.StartedUtcTicks(Server);
+        long started = live?.Started?.Ticks ?? _store.StartedUtc(Server).Ticks;
 
         return new MonitorStatus(
             _servers.Connected().Any(server => server.HistoryId == Server),
@@ -203,9 +205,14 @@ public sealed class MonitorTools : IMonitorServerApi
         if (totals.Count == 0)
             return samples;
 
-        DateTime before = since != default
-            ? since
-            : found.Count > totals.Count ? found[found.Count - totals.Count - 1].Key : totals[0].Key - SampleRate.Normal;
+        DateTime before;
+
+        if (since != default)
+            before = since;
+        else if (found.Count > totals.Count)
+            before = found[found.Count - totals.Count - 1].Key;
+        else
+            before = totals[0].Key - SampleRate.Normal;
 
         List<HistoryPoint> points = _store.Points(Server, before, to, int.MaxValue);
         List<StoredCensus> census = _store.Census(Server, before, to);
@@ -303,7 +310,7 @@ public sealed class MonitorTools : IMonitorServerApi
 
         try
         {
-            return await Task.Run(() => ChartImages.Draw(_charts, Server, chart, start, to, width, height), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => ChartImages.RenderAsync(_charts, Server, chart, start, to, width, height, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -312,7 +319,7 @@ public sealed class MonitorTools : IMonitorServerApi
     }
 
     public Task<IReadOnlyList<MonitorEvent>> EventsAsync(DateTime from, DateTime to, CancellationToken cancellationToken) =>
-        Task.Run<IReadOnlyList<MonitorEvent>>(() => _store.Markers(Server, from, to).Select(marker => MonitorApi.ToEvent(Server, marker)).ToList(), cancellationToken);
+        Task.Run<IReadOnlyList<MonitorEvent>>(() => _store.Markers(Server, from, to).ConvertAll(marker => MonitorApi.ToEvent(Server, marker)), cancellationToken);
 
     public async Task<MonitorComparison> CompareAsync(MonitorRange before, MonitorRange after, IReadOnlyCollection<MonitorList> lists, CancellationToken cancellationToken)
     {
@@ -352,8 +359,7 @@ public sealed class MonitorTools : IMonitorServerApi
     public Task<IReadOnlyList<MonitorIncident>> IncidentsAsync(CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<MonitorIncident>>(
             () => _incidents.List(Server)
-                .Select(incident => new MonitorIncident(Server, incident.Id, incident.Opened, incident.Closed, incident.Reason, incident.LowestSim))
-                .ToList(),
+                .ConvertAll(incident => new MonitorIncident(Server, incident.Id, incident.Opened, incident.Closed, incident.Reason, incident.LowestSim)),
             cancellationToken);
 
     public async Task<IReadOnlyList<MonitorMethod>> FindMethodsAsync(string text, CancellationToken cancellationToken)
@@ -366,7 +372,7 @@ public sealed class MonitorTools : IMonitorServerApi
         try
         {
             DrillRootsResponse found = await _servers.DrillRootsAsync(target.Id, new DrillRootsRequest { Text = text }, cancellationToken).ConfigureAwait(false);
-            return found.Roots.Select(ToolBuilder.ToMethod).ToList();
+            return found.Roots.ConvertAll(ToolBuilder.ToMethod);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -382,7 +388,7 @@ public sealed class MonitorTools : IMonitorServerApi
         if (ClaimInspect(requestedBy, seconds, ToolBuilder.MaxInsideSeconds) is { } problem)
             return ToolBuilder.InsideRefused(problem);
 
-        _api.NoteRequest(requestedBy, "look inside a method for " + seconds + " s");
+        _api.NoteRequest(requestedBy, "look inside a method for " + seconds.ToString(CultureInfo.InvariantCulture) + " s");
 
         try
         {
@@ -422,7 +428,7 @@ public sealed class MonitorTools : IMonitorServerApi
                         methods.AddRange(page.Methods);
 
                         if (page.Methods.Count == 0 || methods.Count >= page.Total)
-                            return methods.Select(ToolBuilder.ToPatched).ToList();
+                            return methods.ConvertAll(ToolBuilder.ToPatched);
                     }
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
@@ -440,7 +446,7 @@ public sealed class MonitorTools : IMonitorServerApi
         if (ClaimInspect(requestedBy, seconds, ToolBuilder.MaxAuditSeconds) is { } problem)
             return ToolBuilder.AuditRefused(problem);
 
-        _api.NoteRequest(requestedBy, "audit " + methods.Count + " patched methods for " + seconds + " s");
+        _api.NoteRequest(requestedBy, "audit " + methods.Count.ToString(CultureInfo.InvariantCulture) + " patched methods for " + seconds.ToString(CultureInfo.InvariantCulture) + " s");
 
         try
         {

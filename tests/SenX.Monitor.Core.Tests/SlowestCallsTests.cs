@@ -3,12 +3,12 @@ using Xunit;
 
 namespace SenX.Monitor.Core.Tests;
 
-public unsafe class SlowestCallsTests
+public class SlowestCallsTests
 {
     public SlowestCallsTests() => TestSetup.Reset();
 
     private static void Slow(long id, int milliseconds) =>
-        Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Clock.Frequency * milliseconds / 1000L, 0);
+        Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Clock.Frequency * milliseconds / 1000L, 0, out _);
 
     [Fact]
     public void The_slowest_comes_first()
@@ -41,7 +41,7 @@ public unsafe class SlowestCallsTests
     [Fact]
     public void A_fast_call_isnt_kept()
     {
-        Recorder.AddEntity(Site.EntityBefore, Phase.Before, 1L, 1L, 0);
+        Recorder.AddEntity(Site.EntityBefore, Phase.Before, 1L, 1L, 0, out _);
 
         var calls = new SlowestCalls();
         calls.Collect(0UL);

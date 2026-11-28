@@ -25,8 +25,9 @@ public class Derived : Base
     public override int Value() => base.Value() + 1;
 }
 
-public struct PlainStruct
+public enum PlainEnum
 {
+    First,
 }
 
 public static class Sample
@@ -75,13 +76,16 @@ public static class Sample
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Unprotected() => Throw();
 
-    // A struct that doesn't override ToString compiles to constrained. callvirt, with no generics.
+    // ToString on an enum value compiles to constrained. callvirt, with no generics: an enum can't override it itself.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static string ConstrainedCall()
     {
-        var value = default(PlainStruct);
-        return value.ToString()!;
+        PlainEnum value = Next;
+        return value.ToString();
     }
+
+    // Read from a property, so the compiler can't fold the call into a constant.
+    public static PlainEnum Next { get; set; } = PlainEnum.First;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Virtual(Base value) => value.Value();
@@ -134,7 +138,7 @@ public static class SampleHooks
     public static int WrongArguments(int a) => a;
 }
 
-public unsafe class RewriterTests : IDisposable
+public sealed class RewriterTests : IDisposable
 {
     private const int TestScope = 500;
     private const string SampleType = "SenX.Monitor.Magnetar.Tests.Sample";
@@ -152,13 +156,16 @@ public unsafe class RewriterTests : IDisposable
         SampleHooks.Runs = 0;
         SampleHooks.Tallies = 0;
         SampleHooks.LastTallied = 0;
-        TreeCounters.Calls[TestScope] = 0L;
-        TreeCounters.RawTicks[TestScope] = 0L;
+        TreeCounters.Calls![TestScope] = 0L;
+        TreeCounters.RawTicks![TestScope] = 0L;
     }
 
-    public void Dispose() => SenX.Monitor.Magnetar.Patching.OwnPatches.Remove(_harmony);
+    public void Dispose()
+    {
+        SenX.Monitor.Magnetar.Patching.OwnPatches.Remove(_harmony);
+    }
 
-    private static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions, ILGenerator generator) =>
+    private static List<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions, ILGenerator generator) =>
         CallSiteRewriter.Rewrite(instructions, s_targets, generator, s_rewritten);
 
     private static CallTarget Bracket(string method, int parameters) =>
@@ -178,7 +185,7 @@ public unsafe class RewriterTests : IDisposable
             transpiler: new HarmonyMethod(AccessTools.Method(typeof(RewriterTests), nameof(Transpile)), Priority.Last));
     }
 
-    private static long Calls => TreeCounters.Calls[TestScope];
+    private static long Calls => TreeCounters.Calls![TestScope];
 
     [Theory]
     [InlineData(true)]
@@ -302,7 +309,7 @@ public unsafe class RewriterTests : IDisposable
 
         Patch(nameof(Sample.ConstrainedCall), new CallTarget("System.Object", nameof(ToString), 0, 1, CallSiteKind.Bracket, TestScope, null));
 
-        Assert.Equal(typeof(PlainStruct).FullName, Sample.ConstrainedCall());
+        Assert.Equal(nameof(PlainEnum.First), Sample.ConstrainedCall());
         Assert.Equal(1L, Calls);
     }
 
@@ -374,7 +381,7 @@ public unsafe class RewriterTests : IDisposable
     {
         Patch(nameof(Sample.ConstrainedCall), Tally("System.Object", nameof(ToString), 0, OpCodes.Ldc_I4_3));
 
-        Assert.Equal(typeof(PlainStruct).FullName, Sample.ConstrainedCall());
+        Assert.Equal(nameof(PlainEnum.First), Sample.ConstrainedCall());
         Assert.Equal(1, SampleHooks.Tallies);
     }
 
@@ -393,7 +400,7 @@ public unsafe class RewriterTests : IDisposable
         CallTarget target = new("System.Object", nameof(ToString), 0, 1, CallSiteKind.Substitute, Site.First, AccessTools.Method(typeof(SampleHooks), nameof(SampleHooks.Describe)));
         Patch(nameof(Sample.ConstrainedCall), target);
 
-        Assert.Equal(typeof(PlainStruct).FullName, Sample.ConstrainedCall());
+        Assert.Equal(nameof(PlainEnum.First), Sample.ConstrainedCall());
         Assert.False(s_rewritten.ContainsKey(target));
     }
 
@@ -439,7 +446,7 @@ public unsafe class RewriterTests : IDisposable
             new(OpCodes.Ret),
         };
 
-        Assert.NotEqual(IlFingerprint.Compute(original), IlFingerprint.Compute(swapped));
+        Assert.NotEqual(IlFingerprint.Compute(original), IlFingerprint.Compute(swapped), StringComparer.Ordinal);
     }
 
     [Fact]

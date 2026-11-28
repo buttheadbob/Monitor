@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -13,8 +14,8 @@ using CallSite = VRage.Network.CallSite;
 namespace SenX.Monitor.Magnetar.Hooks;
 
 /// <summary>
-/// Stands in for the two calls every packet goes through, in <c>MyNetworkWriter.SendAll</c> and
-/// <c>MyReceiveQueue.ReceiveOne</c>. These are the last and first places the game has a packet, one
+/// Stands in for the two calls every packet goes through, in <c lang="csharp">MyNetworkWriter.SendAll</c> and
+/// <c lang="csharp">MyReceiveQueue.ReceiveOne</c>. These are the last and first places the game has a packet, one
 /// recipient at a time. They run on the network thread, and they aren't gated, because a packet costs
 /// a table lookup and can't slow a frame.
 /// </summary>
@@ -75,7 +76,7 @@ public static class NetHooks
 }
 
 /// <summary>
-/// Stands in for <c>MyReplicationLayer.Invoke</c> inside the server's <c>OnEvent</c>. That is where a
+/// Stands in for <c lang="csharp">MyReplicationLayer.Invoke</c> inside the server's <c lang="csharp">OnEvent</c>. That is where a
 /// client's RPC runs, one call for every RPC, on the game thread. The call site says which method it
 /// runs, so one name covers an RPC on every grid and block.
 /// </summary>
@@ -94,7 +95,7 @@ public static class RpcHook
     }
 
     /// <summary>
-    /// Runs just before an event goes out, inside <c>MyReplicationServer.DispatchEvent</c>, which is the
+    /// Runs just before an event goes out, inside <c lang="csharp">MyReplicationServer.DispatchEvent</c>, which is the
     /// last place that knows both which RPC it is and who it's for. <paramref name="recipients"/> is null
     /// when it's going to one client. It can run on any thread, because the game can raise events from any.
     /// </summary>
@@ -114,9 +115,10 @@ public static class RpcHook
         if (!Sampler.Hit((long)(source.Value ^ site.Id), Site.Rpc, shift))
             return layer.Invoke(site, stream, obj, source, client, validate);
 
+        long allocated = Allocations.Before();
         long started = Clock.Now();
         bool passed = layer.Invoke(site, stream, obj, source, client, validate);
-        KeyedRecord.AddMethod(Site.Rpc, site.MethodInfo, Clock.Now() - started, shift);
+        KeyedRecord.AddMethod(Site.Rpc, site.MethodInfo, Clock.Now() - started, shift, Allocations.Since(allocated));
         return passed;
     }
 }

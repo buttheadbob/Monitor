@@ -81,6 +81,18 @@ public sealed class ToolBuilderTests
         Assert.False(next.IsCompleted);
 
         await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => next);
+
+        OperationCanceledException? stopped = null;
+
+        try
+        {
+            await next;
+        }
+        catch (OperationCanceledException exception)
+        {
+            stopped = exception;
+        }
+
+        Assert.NotNull(stopped);
     }
 }

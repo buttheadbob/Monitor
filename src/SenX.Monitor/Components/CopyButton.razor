@@ -1,0 +1,78 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+@* Copies text, and says so. A browser that won't copy, as on plain http, gets the text in a box to select instead. *@
+<span class="monitor-copy">
+    <button type="button" class="@ButtonClass" title="@Title" @onclick="CopyAsync">@Label</button>
+    <span class="monitor-done" role="status">@(_copied ? "Copied." : string.Empty)</span>
+</span>
+<div class="monitor-copy-failed" hidden="@(!_failed)">
+    <p class="monitor-hint" id="@_hintId" role="status">@(_failed ? "Your browser didn't let the page copy. Select the text below and copy it." : string.Empty)</p>
+    @if (_failed)
+    {
+        <textarea class="monitor-copy-box" readonly rows="@Rows" value="@_text" aria-label="The text to copy" aria-describedby="@_hintId" @onfocus="SelectAllAsync" @ref="_box"></textarea>
+    }
+</div>
+
+@code {
+    private static readonly TimeSpan s_showCopied = TimeSpan.FromSeconds(3);
+
+    private readonly string _hintId = "monitor-copy-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+    private int _copies;
+    private ElementReference _box;
+    private bool _copied;
+    private bool _failed;
+    private string _text = string.Empty;
+
+    /// <summary>Worked out on the click, so it's what's true then.</summary>
+    [Parameter, EditorRequired] public Func<string> Text { get; set; } = () => string.Empty;
+
+    [Parameter] public string Label { get; set; } = "Copy as text";
+
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public string ButtonClass { get; set; } = string.Empty;
+
+    private int Rows => Math.Clamp(_text.Count(c => c == '\n') + 1, 2, 16);
+
+    private async Task CopyAsync()
+    {
+        _text = Text();
+        _failed = false;
+        int copy = ++_copies;
+
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _text);
+            _copied = true;
+            StateHasChanged();
+            await Task.Delay(s_showCopied);
+
+            // A later click shows its own for the full time, so this one doesn't take it down early.
+            if (copy == _copies)
+                _copied = false;
+        }
+        catch (JSException)
+        {
+            // Browsers refuse this outside https and localhost, and also when the page isn't focused or a policy blocks it.
+            _copied = false;
+            _failed = true;
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page closed.
+        }
+    }
+
+    private async Task SelectAllAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("HTMLTextAreaElement.prototype.select.call", _box);
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException)
+        {
+            // Selecting by hand still works.
+        }
+    }
+}

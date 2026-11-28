@@ -1,5 +1,7 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using SenX.Monitor.Contracts;
@@ -97,7 +99,7 @@ internal static partial class PatchEngine
 
             // Outside the lock. Patching holds Harmony's own lock and then comes here through the transpiler,
             // so asking Harmony who patched what while holding this one could leave the two waiting on each other.
-            return evaluated.Select(result =>
+            return evaluated.ConvertAll(result =>
             {
                 counts.TryGetValue(result.Target, out int patched);
                 matched.TryGetValue(result.Target, out int found);
@@ -106,7 +108,7 @@ internal static partial class PatchEngine
                 bool blame = isHooked && found < result.Target.Expected && patched < result.Target.Expected;
 
                 return Live(result, patched, found, isHooked, blame ? OthersChanging(result.Method) : Array.Empty<string>());
-            }).ToList();
+            });
         }
     }
 
@@ -196,16 +198,6 @@ internal static partial class PatchEngine
         }
     }
 
-    private static void ForgetAll()
-    {
-        lock (s_countsGate)
-        {
-            s_hooked.Clear();
-            s_rewritten.Clear();
-            s_matched.Clear();
-        }
-    }
-
     // Who has a transpiler on this method. One of them changed the site, but only trying each in turn could say which.
     private static IReadOnlyList<string> OthersChanging(MethodBase? method)
     {
@@ -214,18 +206,25 @@ internal static partial class PatchEngine
 
         try
         {
-            return PatchList.Rows(method).Where(row => row.Kind == PatchKinds.Transpiler).Select(row => row.Owner).Distinct().ToList();
+            return PatchList.Rows(method).Where(row => row.Kind == PatchKinds.Transpiler).Select(row => row.Owner).Distinct(StringComparer.Ordinal).ToList();
         }
         catch (Exception exception)
         {
             // This can be reached from inside the game's frame, and a name isn't worth losing a run over.
-            MonitorLog.Warning("Monitor could not read which plugins patched " + method.Name + ": " + exception.Message);
+            MonitorLog.Warning("Monitor could not read which plugins patched " + method.Name + ": " + exception.Message, exception);
             return Array.Empty<string>();
         }
     }
 
     /// <summary>Why some of what's measured here reads low, or null when nothing's been taken over.</summary>
     public static string? TakenOverNote() => TakenOverNote(Results);
+
+    /// <summary>
+    /// True when a site isn't measured: not found, taken over or left alone. A drifted site is still patched and timed,
+    /// so it doesn't count.
+    /// </summary>
+    internal static bool AnyLost(IReadOnlyList<SiteResult> results) =>
+        results.Any(result => result.State is SiteState.Unavailable or SiteState.TakenOver or SiteState.Refused);
 
     internal static string? TakenOverNote(IReadOnlyList<SiteResult> results)
     {
@@ -235,9 +234,9 @@ internal static partial class PatchEngine
             return null;
 
         int sites = lost.Sum(result => result.Target.Expected - result.Patched);
-        string owners = string.Join(", ", lost.SelectMany(result => result.TakenBy).Distinct());
+        string owners = string.Join(", ", lost.SelectMany(result => result.TakenBy).Distinct(StringComparer.Ordinal));
 
-        return FormattableString.Invariant($"{sites} call sites can't be timed, because they're in methods another plugin rewrote ({owners}), so what runs there reads low or empty");
+        return string.Create(CultureInfo.InvariantCulture, $"{sites} call sites can't be timed, because they're in methods another plugin rewrote ({owners}), so what runs there reads low or empty");
     }
 
     /// <summary>True when both cluster hooks are fully in place on code matching the recorded fingerprints.</summary>
@@ -245,7 +244,7 @@ internal static partial class PatchEngine
     {
         List<SiteResult> sites = results.Where(result => result.Target.Scope == Site.PhysicsCluster).ToList();
 
-        return sites.Count == 2 && sites.All(result => result.State == SiteState.Ok && result.Patched == result.Target.Expected);
+        return sites.Count == 2 && sites.TrueForAll(result => result.State == SiteState.Ok && result.Patched == result.Target.Expected);
     }
 
     /// <summary>The detail sites that were really patched. Nothing else can ever open.</summary>

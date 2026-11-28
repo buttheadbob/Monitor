@@ -17,6 +17,8 @@ namespace SenX.Monitor.Magnetar.Tests;
 
 public sealed class ServerApiTests
 {
+    private static readonly string[] RunsInOrder = ["200", "201", "202", "203", "204"];
+
     public ServerApiTests()
     {
         MonitorCore.Initialize();
@@ -155,7 +157,7 @@ public sealed class ServerApiTests
         void Handler(MonitorRunFinished finished)
         {
             overlapped |= Interlocked.Increment(ref running) > 1;
-            Thread.Sleep(5);
+            Waits.ForMilliseconds(5);
             heard.Add(finished.RunId);
             Interlocked.Decrement(ref running);
 
@@ -170,7 +172,7 @@ public sealed class ServerApiTests
             for (long id = 200L; id <= 204L; id++)
                 ServerApi.Instance.OnRunFinished(id, new RunResultResponse { State = RunState.Finished });
 
-            await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+            Assert.Same(done.Task, await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(10))));
         }
         finally
         {
@@ -178,7 +180,7 @@ public sealed class ServerApiTests
         }
 
         Assert.False(overlapped);
-        Assert.Equal(new[] { "200", "201", "202", "203", "204" }, heard);
+        Assert.Equal(RunsInOrder, heard, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -186,7 +188,7 @@ public sealed class ServerApiTests
     {
         var heard = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        void Broken(MonitorRunFinished finished) => throw new InvalidOperationException("A broken plugin.");
+        static void Broken(MonitorRunFinished finished) => throw new InvalidOperationException("A broken plugin.");
 
         void Next(MonitorRunFinished finished) => heard.TrySetResult(true);
 
@@ -236,7 +238,7 @@ public sealed class ServerApiTests
     }
 
     [Fact]
-    public void The_locator_gives_back_whatever_Monitor_last_registered()
+    public void The_locator_gives_back_what_Monitor_registered_until_it_is_cleared()
     {
         MonitorServerApi.Register(null);
         Assert.Null(MonitorServerApi.Current);
@@ -246,6 +248,39 @@ public sealed class ServerApiTests
 
         MonitorServerApi.Register(null);
         Assert.Null(MonitorServerApi.Current);
+    }
+
+    [Fact]
+    public void The_first_registration_stays_until_it_is_cleared_or_unregistered()
+    {
+        IMonitorServerApi first = ServerApi.Instance;
+        IMonitorServerApi second = new ServerApi();
+
+        try
+        {
+            MonitorServerApi.Register(null);
+
+            // A second Monitor can't take the place of one still running.
+            MonitorServerApi.Register(first);
+            MonitorServerApi.Register(second);
+            Assert.Same(first, MonitorServerApi.Current);
+
+            // Nor can it remove it.
+            MonitorServerApi.Unregister(second);
+            Assert.Same(first, MonitorServerApi.Current);
+
+            // Once cleared, the next one registered is the one.
+            MonitorServerApi.Register(null);
+            MonitorServerApi.Register(second);
+            Assert.Same(second, MonitorServerApi.Current);
+
+            MonitorServerApi.Unregister(second);
+            Assert.Null(MonitorServerApi.Current);
+        }
+        finally
+        {
+            MonitorServerApi.Register(null);
+        }
     }
 }
 
@@ -291,7 +326,7 @@ public sealed class PluginHooksTests : IDisposable
     {
         PluginHooks.Apply(_harmony, new[] { typeof(FakePlugin) });
 
-        var plugin = new FakePlugin();
+        using var plugin = new FakePlugin();
         plugin.Update();
 
         Assert.Equal(1, plugin.Updates);

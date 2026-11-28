@@ -1,28 +1,53 @@
 @using System.Globalization
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.JSInterop
 @using SenX.Monitor.Contracts
 @implements IDisposable
 @inject MonitorRuns Runs
+@inject IJSRuntime JS
 @inject IAuthorizationService Authorization
 @inject AuthenticationStateProvider Authentication
+@inject ReaderClock Zone
 
 <p class="monitor-hint">A run times every call for its length, then puts detail back as it was. This is the accurate way to find a lag cause. Results stay here for as long as history is kept.</p>
 
-@if (_canRun)
+@if (Offline)
+{
+    <p class="monitor-notice">The server is offline, so a run can't start. Saved runs are still here.</p>
+}
+else if (_canRun)
 {
     <div class="monitor-row">
         <label>Seconds <input type="number" min="1" max="600" @bind="_seconds" /></label>
-        <label><input type="checkbox" @bind="_clusters" /> Time physics clusters</label>
-        <label title="Leave these empty to measure everything. A name, an identity id, or sid/STEAMID.">Player <input type="text" @bind="_player" /></label>
-        <label title="A tag, a name or a faction id.">Faction <input type="text" @bind="_faction" /></label>
-        <label title="Part of a block class name, such as Drill.">Block type <input type="text" @bind="_blockType" /></label>
-        <button type="button" disabled="@Running" @onclick="StartAsync">@(Running ? "Measuring..." : "Start run")</button>
+        <label class="monitor-field">
+            <span><input type="checkbox" @bind="_clusters" /> Also time physics clusters</span>
+            <small>@IncidentsTab.PhysicsWarning</small>
+        </label>
+        <label class="monitor-field">
+            <span>Player <input type="text" @bind="_player" /></span>
+            <small>A name, an identity id or sid/STEAMID</small>
+        </label>
+        <label class="monitor-field">
+            <span>Faction <input type="text" @bind="_faction" /></span>
+            <small>A tag, a name or a faction id</small>
+        </label>
+        <label class="monitor-field">
+            <span>Block type <input type="text" @bind="_blockType" /></span>
+            <small>Part of a class name, such as Drill</small>
+        </label>
+        <button type="button" disabled="@(Running || _starting)" @onclick="StartAsync">@(Running ? "Measuring…" : _starting ? "Starting…" : "Start run")</button>
     </div>
+    <p class="monitor-hint">Leave Player, Faction and Block type empty to measure everything.</p>
 }
 else
 {
     <p class="monitor-notice">Starting a run needs permission to control servers.</p>
+}
+
+@if (Runs.Current(ServerId) is { } current)
+{
+    <p class="monitor-notice" role="status">@(current.RequestedBy.Length > 0 ? "A run by " + current.RequestedBy : "A run") ends at @Zone.ClockSeconds(current.Ends).</p>
 }
 
 @if (_message != null)
@@ -38,21 +63,22 @@ else
 @if (_saved.Count > 0)
 {
     <table class="monitor-table">
-        <thead><tr><th>Saved runs</th><th>Length</th><th>Sim speed</th><th>Frame average</th><th></th></tr></thead>
+        <thead><tr><th class="monitor-text">When</th><th class="monitor-text">Started by</th><th>Length</th><th>Sim speed</th><th>Frame average</th><th><span class="monitor-visually-hidden">Actions</span></th></tr></thead>
         <tbody>
             @foreach (SavedRunInfo run in _saved)
             {
                 <tr aria-current="@(run.Id == _shownId ? "true" : null)">
-                    <td>@run.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                    <td class="monitor-text">@Zone.When(run.Time)</td>
+                    <td class="monitor-text" title="@StartedBy(run)">@StartedBy(run)</td>
                     <td>@Num(run.Seconds, "0") s</td>
                     <td>@Num(run.SimSpeed, "0.00")</td>
                     <td>@Num(run.AverageFrameMs, "0.0") ms</td>
                     <td class="monitor-actions">
-                        <button type="button" @onclick="() => Show(run.Id)">View</button>
-                        <button type="button" disabled="@(run.Id == _shownId)" @onclick="() => CompareWith(run.Id)">Compare</button>
+                        <button type="button" aria-label="@("View the run from " + Zone.When(run.Time))" @onclick="() => ShowAsync(run.Id, scroll: true)">View</button>
+                        <button type="button" class="monitor-secondary" aria-label="@("Compare the run from " + Zone.When(run.Time) + " with the one shown")" disabled="@(run.Id == _shownId)" @onclick="() => CompareWithAsync(run.Id)">Compare</button>
                         @if (_canRun)
                         {
-                            <button type="button" @onclick="() => DeleteAsync(run.Id)">Delete</button>
+                            <button type="button" class="monitor-danger-outline" aria-label="@("Delete the run from " + Zone.When(run.Time))" @onclick="() => AskDeleteAsync(run)">Delete</button>
                         }
                     </td>
                 </tr>
@@ -60,45 +86,64 @@ else
         </tbody>
     </table>
 }
-
-@if (_shown is { } result)
+else
 {
-    @if (_baseline is { } baseline)
-    {
-        <h2>Comparing with the run from @_baselineTime</h2>
-
-        <div class="monitor-tiles">
-            <div class="monitor-stat"><span>Sim speed</span><b>@Num(baseline.SimSpeed, "0.00") to @Num(result.SimSpeed, "0.00")</b></div>
-            <div class="monitor-stat"><span>Frame average</span><b>@Num(baseline.AverageFrameMs, "0.0") to @Num(result.AverageFrameMs, "0.0") ms</b></div>
-            <div class="monitor-stat"><span>Frame worst</span><b>@Num(baseline.WorstFrameMs, "0.0") to @Num(result.WorstFrameMs, "0.0") ms</b></div>
-        </div>
-
-        <p class="monitor-hint">Lists hold each run's top rows, so a dash means a row wasn't in that run's top, not that it cost nothing.</p>
-
-        <PanelGrid Page="runs-compare" Items="@ComparePanels(baseline, result)" />
-    }
-    else
-    {
-        <RunReport Result="@result" />
-    }
+    <p class="monitor-hint">@(Runs.Indexed ? "No saved runs on this server yet." : "Reading the saved runs. They show here in a moment.")</p>
 }
+
+<ConfirmDialog @ref="_confirmDelete" Message="@_deleteQuestion" ConfirmLabel="Delete" OnConfirm="DeleteAsync" />
+
+<div @ref="_details">
+    @if (_shown is { } result)
+    {
+        @if (_baseline is { } baseline)
+        {
+            <h2>Comparing with the run from @_baselineTime</h2>
+
+            <div class="monitor-tiles">
+                <div class="monitor-stat"><span>Sim speed</span><b>@Num(baseline.SimSpeed, "0.00") to @Num(result.SimSpeed, "0.00")</b></div>
+                <div class="monitor-stat"><span>Frame average</span><b>@Num(baseline.AverageFrameMs, "0.0") to @Num(result.AverageFrameMs, "0.0") ms</b></div>
+                <div class="monitor-stat"><span>Frame worst</span><b>@Num(baseline.WorstFrameMs, "0.0") to @Num(result.WorstFrameMs, "0.0") ms</b></div>
+            </div>
+
+            <p class="monitor-hint">Lists hold each run's top rows, so a dash means a row wasn't in that run's top, not that it cost nothing.</p>
+
+            <PanelGrid Page="runs-compare" Items="@ComparePanels(baseline, result)" />
+        }
+        else
+        {
+            <RunReport Result="@result" Server="@Server.Name" />
+        }
+    }
+</div>
 
 @code {
     private bool _canRun;
+    private bool _starting;
     private int _seconds = 10;
     private bool _clusters = true;
     private string _player = string.Empty;
     private string _faction = string.Empty;
     private string _blockType = string.Empty;
     private string? _message;
+    private string _me = "Monitor's page";
+    private bool _waitingForMine;
     private List<SavedRunInfo> _saved = [];
     private string? _shownId;
     private RunResultResponse? _shown;
     private RunResultResponse? _baseline;
     private string? _baselineTime;
     private string? _loadedServer;
+    private string? _deleteId;
+    private string _deleteQuestion = string.Empty;
+    private ConfirmDialog? _confirmDelete;
+    private ElementReference _details;
+    private bool _scrollToDetails;
 
     [Parameter, EditorRequired] public MonitorServer Server { get; set; } = null!;
+
+    /// <summary>The server isn't connected, so its saved runs show and nothing can start.</summary>
+    [Parameter] public bool Offline { get; set; }
 
     private string ServerId => Server.HistoryId;
 
@@ -107,10 +152,15 @@ else
     protected override async Task OnInitializedAsync()
     {
         Runs.Changed += OnRunsChanged;
-        _canRun = await MayRunAsync();
+
+        AuthenticationState state = await Authentication.GetAuthenticationStateAsync();
+        _canRun = (await Authorization.AuthorizeAsync(state.User, MonitorPolicies.Control)).Succeeded;
+
+        if (state.User.Identity?.Name is { Length: > 0 } name)
+            _me = name;
     }
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         // The same tab stays when the server picker changes, so one server's run mustn't stay on show.
         if (ServerId != _loadedServer)
@@ -125,16 +175,41 @@ else
         _saved = Runs.List(ServerId);
 
         if (_shownId == null && _saved.Count > 0)
-            Show(_saved[0].Id);
+            await ShowAsync(_saved[0].Id, scroll: false);
     }
 
-    // A run someone started shows itself when it finishes, wherever the admin was on this page. One from a lag trip just joins the list.
-    private void OnRunsChanged() => _ = InvokeAsync(() =>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollToDetails)
+            return;
+
+        _scrollToDetails = false;
+
+        try
+        {
+            await JS.InvokeVoidAsync("HTMLElement.prototype.scrollIntoView.call", _details, new { behavior = "smooth", block = "start" });
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException)
+        {
+            // The run is still on show, just not scrolled to.
+        }
+    }
+
+    // Only a run this person started takes over what's on show. Anyone else's, or one from a lag trip, just joins the list.
+    private void OnRunsChanged() => _ = InvokeAsync(async () =>
     {
         _saved = Runs.List(ServerId);
 
-        if (!Running && _saved.Count > 0 && _saved[0].Id != _shownId && !_saved[0].ByLagTrip)
-            Show(_saved[0].Id);
+        if (_waitingForMine && !Running && _saved.Count > 0 && _saved[0].RequestedBy == _me && _saved[0].Id != _shownId)
+        {
+            _waitingForMine = false;
+            await ShowAsync(_saved[0].Id, scroll: true);
+        }
+        else if (_shownId == null && _saved.Count > 0)
+        {
+            // The saved runs' list was still being read when the tab opened.
+            await ShowAsync(_saved[0].Id, scroll: false);
+        }
 
         StateHasChanged();
     });
@@ -148,10 +223,11 @@ else
     private async Task StartAsync()
     {
         // A hidden button isn't access control, so the action checks for itself.
-        if (Running || !await MayRunAsync())
+        if (Offline || Running || _starting || !await MayRunAsync())
             return;
 
         _message = null;
+        _starting = true;
 
         try
         {
@@ -164,31 +240,57 @@ else
                 BlockType = _blockType,
             };
 
-            _message = await Runs.StartAsync(Server, request, CancellationToken.None);
+            _waitingForMine = true;
+            _message = await Runs.StartAsync(Server, request, CancellationToken.None, _me);
         }
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
-            _message = "The server didn't answer: " + exception.Message;
+            _waitingForMine = false;
+            _message = "The server didn't answer, so the run didn't start. (" + exception.Message + ")";
+        }
+        finally
+        {
+            _starting = false;
         }
     }
 
-    private void Show(string id)
+    private async Task ShowAsync(string id, bool scroll)
     {
         _shownId = id;
-        _shown = Runs.Load(ServerId, id);
+        RunResultResponse? shown = await Runs.LoadAsync(ServerId, id, CancellationToken.None);
+
+        // Another run was picked while this one loaded, and the details must match the run that's marked.
+        if (_shownId != id)
+            return;
+
+        _shown = shown;
         _baseline = null;
         _baselineTime = null;
+        _scrollToDetails = scroll;
     }
 
-    private void CompareWith(string id)
+    private async Task CompareWithAsync(string id)
     {
-        _baseline = Runs.Load(ServerId, id);
-        _baselineTime = _saved.FirstOrDefault(run => run.Id == id)?.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        _baseline = await Runs.LoadAsync(ServerId, id, CancellationToken.None);
+        _baselineTime = _saved.FirstOrDefault(run => run.Id == id) is { } run ? Zone.When(run.Time) : null;
+        _scrollToDetails = true;
     }
 
-    private async Task DeleteAsync(string id)
+    private async Task AskDeleteAsync(SavedRunInfo run)
     {
-        if (!await MayRunAsync())
+        _deleteId = run.Id;
+        _deleteQuestion = "Delete the run from " + Zone.When(run.Time) + "? This can't be undone.";
+
+        if (_confirmDelete != null)
+            await _confirmDelete.OpenAsync(_deleteQuestion);
+    }
+
+    private async Task DeleteAsync()
+    {
+        string? id = _deleteId;
+        _deleteId = null;
+
+        if (id == null || !await MayRunAsync())
             return;
 
         Runs.Delete(ServerId, id);
@@ -201,6 +303,8 @@ else
             _baseline = null;
         }
     }
+
+    private static string StartedBy(SavedRunInfo run) => run.ByLagTrip ? "Lag" : run.RequestedBy.Length > 0 ? run.RequestedBy : "-";
 
     private static string Num(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 

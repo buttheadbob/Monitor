@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using SenX.Monitor.Core;
 using Xunit;
 
@@ -108,7 +109,7 @@ public class SamplerTests
         }
 
         // (1 - 1/N)^(12N) is about e^-12, so nearly every entity should have been seen.
-        Assert.True(missed <= ids.Length / 100, $"{missed} of {ids.Length} entities were never sampled.");
+        Assert.True(missed <= ids.Length / 100, $"{missed.ToString(CultureInfo.InvariantCulture)} of {ids.Length.ToString(CultureInfo.InvariantCulture)} entities were never sampled.");
     }
 
     [Fact]

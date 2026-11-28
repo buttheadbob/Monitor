@@ -61,7 +61,11 @@ public static class MonitorEndpoints
 
         RouteHandlerBuilder page = endpoints.MapGet(
             "/" + BoardPage.PageRoute,
-            (MonitorAssets assets) => Results.Content(BoardPage.Html(assets.Base), "text/html; charset=utf-8"));
+            (HttpContext context, MonitorAssets assets) =>
+            {
+                context.Response.Headers["Content-Security-Policy"] = BoardPage.ContentSecurityPolicy;
+                return Results.Content(BoardPage.Html(assets.Base), "text/html; charset=utf-8");
+            });
 
         static IResult Reply(ChartsResponse? charts) => charts == null ? Results.StatusCode(StatusCodes.Status429TooManyRequests) : Results.Json(charts);
 

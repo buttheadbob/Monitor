@@ -12,7 +12,8 @@ This is normal game behaviour. It is not lag that an admin can fix. An alert for
 
 - A spike in the 15 seconds after a player's character spawns is a join hitch.
 - A join hitch gives no alert, no run and no incident. It does not start the cooldown.
-- The server log gets one line, for example:
+- Monitor only looks for join hitches when it would look for a spike: while **Watch for lag** is on and **Or one frame over** isn't 0, from 30 seconds after the world is ready, and not while a run is going. At other times a join hitch isn't recorded.
+- With **Debug logs** on, the server log gets one line, for example:
 
   ```text
   Monitor noticed a join hitch: one frame took 6786 ms just after a character spawned. That's the game loading voxel files, so there's no alert or run.

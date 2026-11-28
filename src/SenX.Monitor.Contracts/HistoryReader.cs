@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using SenX.Monitor.Api;
@@ -35,6 +36,12 @@ public sealed class HistoryRollup
 
     /// <summary>True when the server was paused just before this row, so charts should show a gap.</summary>
     public bool AfterGap { get; set; }
+
+    /// <summary>True when the game thread's not-running time was measured in this second.</summary>
+    public bool NotRunningMeasured { get; set; }
+
+    /// <summary>True when its wait for a core was measured in this second.</summary>
+    public bool QueueWaitMeasured { get; set; }
 
     /// <summary>Sent in this second, of every kind.</summary>
     public uint SentKb { get; set; }
@@ -182,11 +189,23 @@ public enum HistoryDimension : uint
 
     /// <summary>Not a list of its own on the worker. Factions in history are looked up by this.</summary>
     Factions = 100,
+
+    /// <summary>
+    /// Not a list of costs. The block types the census counts, by the game's type id, are looked up by this. Their
+    /// keys only last until the server restarts.
+    /// </summary>
+    BlockCounts = 101,
 }
 
 /// <summary>One line of a background total, for the "what is costing time" charts. Times are per frame.</summary>
 public sealed class HistoryGroup
 {
+    /// <summary>
+    /// The key of the row each list ends with, which holds the time of every row the total left out. The worker's
+    /// tables keep this key for that row alone, so it is never a real grid, type or player.
+    /// </summary>
+    public const long AllOtherKey = long.MinValue;
+
     public long Sequence { get; set; }
 
     public long UnitsSinceStart { get; set; }
@@ -216,6 +235,9 @@ public sealed class HistoryGroup
     /// <summary>For owners and factions, the grids the last census found. Zero for the rest.</summary>
     public uint Grids { get; set; }
 
+    /// <summary>Bytes allocated per frame, when the Advanced "Who allocates" setting was on for this total. Null when it wasn't.</summary>
+    public uint? AllocBytesPerFrame { get; set; }
+
     /// <summary>For a thread jump, the list the thing is in. The worker keeps it in <see cref="Blocks"/>, which jumps don't use.</summary>
     public HistoryDimension JumpedList => Dimension == HistoryDimension.ThreadJumps ? (HistoryDimension)Blocks : HistoryDimension.None;
 
@@ -227,6 +249,55 @@ public sealed class HistoryGroup
 
     /// <summary>For the one thread jump row with no list, how many more jumps its total found than it lists. Zero for the rest.</summary>
     public uint JumpsNotListed => Dimension == HistoryDimension.ThreadJumps && Blocks == 0U ? MaxUnits : 0U;
+
+    /// <summary>True for the row with the rest of a list's time. It isn't a thing of its own, so lists leave it out.</summary>
+    public bool IsAllOther => Key == AllOtherKey && Dimension != HistoryDimension.ThreadJumps;
+}
+
+/// <summary>How many blocks of one type a census pass found, across every grid.</summary>
+public sealed class HistoryBlockType
+{
+    /// <summary>The row for armor and other blocks with no logic, which the game doesn't count by type.</summary>
+    public const long SimpleBlocksKey = 1L;
+
+    /// <summary>The row for types found after the worker's table of 256 types was full.</summary>
+    public const long OtherTypesKey = 2L;
+
+    public long Sequence { get; set; }
+
+    public long UnitsSinceStart { get; set; }
+
+    /// <summary>A number for the type, which only lasts until the server restarts. Look it up as <see cref="HistoryDimension.BlockCounts"/>.</summary>
+    public long Key { get; set; }
+
+    public uint Blocks { get; set; }
+
+    /// <summary>True for the two rows that aren't one type, which have names of their own and are never looked up.</summary>
+    public bool IsShared => Key == SimpleBlocksKey || Key == OtherTypesKey;
+}
+
+/// <summary>What block type rows are called.</summary>
+public static class BlockTypeNames
+{
+    public const string SimpleBlocks = "Armor and other simple blocks";
+
+    public const string OtherTypes = "Other types";
+
+    // The game's type ids all start with this, and it means nothing to an admin.
+    private const string Prefix = "MyObjectBuilder_";
+
+    /// <summary>The name for one of the shared rows, or null for a real type.</summary>
+    public static string? Shared(long key)
+    {
+        if (key == HistoryBlockType.SimpleBlocksKey)
+            return SimpleBlocks;
+
+        return key == HistoryBlockType.OtherTypesKey ? OtherTypes : null;
+    }
+
+    /// <summary>A type id as an admin would say it, so "MyObjectBuilder_Assembler" is "Assembler".</summary>
+    public static string Plain(string typeName) =>
+        typeName.StartsWith(Prefix, StringComparison.Ordinal) && typeName.Length > Prefix.Length ? typeName.Substring(Prefix.Length) : typeName;
 }
 
 /// <summary>What a <see cref="HistoryMarker"/> says happened. Numbers match the worker's.</summary>
@@ -294,34 +365,66 @@ public sealed class HistoryBatch
 
     public List<HistoryMarker> Markers { get; } = new List<HistoryMarker>();
 
+    public long BlockTypeFirst { get; set; }
+
+    public long BlockTypeHead { get; set; }
+
+    /// <summary>Every block type each census pass found, a row per type, in the order of the passes.</summary>
+    public List<HistoryBlockType> BlockTypes { get; } = new List<HistoryBlockType>();
+
     public List<HistoryPlayer> Players { get; } = new List<HistoryPlayer>();
 
     public List<HistoryFaction> Factions { get; } = new List<HistoryFaction>();
 
-    /// <summary>Where the next pull should start.</summary>
-    public long NextRollup => RollupFirst + Rollups.Count;
+    /// <summary>
+    /// How many rows of each kind were read and then taken out of the lists, because their times can't be right. They
+    /// were passed over, so the next pull starts after them: counting only the rows left would start it at the first
+    /// one taken out, which is pulled again and again, or, for one in the middle, start it early and store rows twice.
+    /// </summary>
+    public int RollupsSkipped { get; set; }
+
+    /// <summary>See <see cref="RollupsSkipped"/>.</summary>
+    public int CensusSkipped { get; set; }
+
+    /// <summary>See <see cref="RollupsSkipped"/>.</summary>
+    public int GroupsSkipped { get; set; }
+
+    /// <summary>See <see cref="RollupsSkipped"/>.</summary>
+    public int MarkersSkipped { get; set; }
+
+    /// <summary>See <see cref="RollupsSkipped"/>.</summary>
+    public int BlockTypesSkipped { get; set; }
 
     /// <summary>Where the next pull should start.</summary>
-    public long NextCensus => CensusFirst + Census.Count;
+    public long NextRollup => RollupFirst + Rollups.Count + RollupsSkipped;
 
     /// <summary>Where the next pull should start.</summary>
-    public long NextGroups => GroupFirst + Groups.Count;
+    public long NextCensus => CensusFirst + Census.Count + CensusSkipped;
 
     /// <summary>Where the next pull should start.</summary>
-    public long NextMarkers => MarkerFirst + Markers.Count;
+    public long NextGroups => GroupFirst + Groups.Count + GroupsSkipped;
+
+    /// <summary>Where the next pull should start.</summary>
+    public long NextMarkers => MarkerFirst + Markers.Count + MarkersSkipped;
+
+    /// <summary>Where the next pull should start.</summary>
+    public long NextBlockTypes => BlockTypeFirst + BlockTypes.Count + BlockTypesSkipped;
 }
 
 /// <summary>
-/// Decodes the bytes the worker packs. Plain managed code, so the Quasar side needs no unsafe code
-/// and no reference to Monitor's core. Rows use the column counts in the header, so a worker and a
-/// Quasar plugin of slightly different versions can still read what they share.
+/// Decodes the bytes the worker packs. Plain managed code, like the rest of Monitor, and no reference to Monitor's core.
+/// Only rollup and census rows take their column counts from the header; every other part has a fixed layout. The magic
+/// number changes whenever any other part of the format changes, and a batch with a different magic reads as nothing
+/// (<see cref="Read"/> returns null), even one from the version just before, so the worker and the Quasar plugin must
+/// come from the same version. Batches only cross from a running worker to the pages,
+/// and are never kept on disk, so there is nothing older to read.
 /// </summary>
 public static class HistoryReader
 {
-    private const uint Magic = 0x34484E4DU;
+    private const uint Magic = 0x35484E4DU;
 
     /// <summary>Size of the fixed header. Offsets below follow the worker's header exactly.</summary>
-    public const int HeaderBytes = 144;
+    public const int HeaderBytes = 168;
 
     // Columns before the per-scope times in a rollup row.
     private const int RollupFixedColumns = 20;
@@ -334,14 +437,29 @@ public static class HistoryReader
     private const int CensusColumnsWithWorldKinds = 22;
     private const int PlayerColumns = 10;
     private const int FactionColumns = 6;
-    private const int GroupColumns = 14;
+    private const int GroupColumns = 16;
     private const int MarkerColumns = 4;
+    private const int BlockTypeColumns = 6;
     private const uint AfterGapFlag = 1U;
+    private const uint NotRunningFlag = 2U;
+    private const uint QueueWaitFlag = 4U;
+
+    /// <summary>
+    /// The most a batch can hold and still be read. The worker fills a batch to 16 KB at most, so this is eight times that,
+    /// room to grow while refusing something made to use up memory and time: every row becomes an object and a file write.
+    /// </summary>
+    public const int MaxBatchBytes = 128 * 1024;
 
     /// <summary>Decodes a batch. Returns null if it isn't a batch this version can read, or is damaged.</summary>
     public static HistoryBatch? Read(byte[] data)
     {
-        if (data == null || data.Length < HeaderBytes || BitConverter.ToUInt32(data, 0) != Magic)
+        if (data == null || data.Length < HeaderBytes || data.Length > MaxBatchBytes || BitConverter.ToUInt32(data, 0) != Magic)
+            return null;
+
+        // The start becomes a DateTime, and one outside what a DateTime holds would throw part way through storing the batch.
+        long startedTicks = BitConverter.ToInt64(data, 16);
+
+        if (startedTicks < DateTime.MinValue.Ticks || startedTicks > DateTime.MaxValue.Ticks)
             return null;
 
         int rollupColumns = BitConverter.ToInt32(data, 4);
@@ -357,13 +475,15 @@ public static class HistoryReader
         int groupBytes = BitConverter.ToInt32(data, 116);
         int markerCount = BitConverter.ToInt32(data, 136);
         int markerBytes = BitConverter.ToInt32(data, 140);
+        int blockTypeCount = BitConverter.ToInt32(data, 160);
+        int blockTypeBytes = BitConverter.ToInt32(data, 164);
 
         if (rollupColumns < RollupFixedColumns || censusColumns < MinCensusColumns || rollupColumns > MaxColumns || censusColumns > MaxColumns)
             return null;
 
-        if (rollupCount < 0 || censusCount < 0 || groupCount < 0 || markerCount < 0 || players < 0 || factions < 0
-            || rollupBytes < 0 || censusBytes < 0 || groupBytes < 0 || markerBytes < 0 || detailBytes < 0
-            || (long)HeaderBytes + rollupBytes + censusBytes + groupBytes + markerBytes + detailBytes > data.Length)
+        if (rollupCount < 0 || censusCount < 0 || groupCount < 0 || markerCount < 0 || blockTypeCount < 0 || players < 0 || factions < 0
+            || rollupBytes < 0 || censusBytes < 0 || groupBytes < 0 || markerBytes < 0 || blockTypeBytes < 0 || detailBytes < 0
+            || (long)HeaderBytes + rollupBytes + censusBytes + groupBytes + markerBytes + blockTypeBytes + detailBytes > data.Length)
         {
             return null;
         }
@@ -382,6 +502,8 @@ public static class HistoryReader
             GroupHead = BitConverter.ToInt64(data, 104),
             MarkerFirst = BitConverter.ToInt64(data, 120),
             MarkerHead = BitConverter.ToInt64(data, 128),
+            BlockTypeFirst = BitConverter.ToInt64(data, 144),
+            BlockTypeHead = BitConverter.ToInt64(data, 152),
         };
 
         int position = HeaderBytes;
@@ -390,6 +512,7 @@ public static class HistoryReader
                && ReadCensus(data, ref position, position + censusBytes, censusCount, censusColumns, batch)
                && ReadGroups(data, ref position, position + groupBytes, groupCount, batch)
                && ReadMarkers(data, ref position, position + markerBytes, markerCount, batch)
+               && ReadBlockTypes(data, ref position, position + blockTypeBytes, blockTypeCount, batch)
                && ReadDetail(data, ref position, position + detailBytes, players, factions, batch)
             ? batch
             : null;
@@ -422,6 +545,8 @@ public static class HistoryReader
                 Gen2 = values[at + 11],
                 AllocatedKb = values[at + 12],
                 AfterGap = (values[at + 13] & AfterGapFlag) != 0U,
+                NotRunningMeasured = (values[at + 13] & NotRunningFlag) != 0U,
+                QueueWaitMeasured = (values[at + 13] & QueueWaitFlag) != 0U,
                 SentKb = values[at + 14],
                 ReceivedKb = values[at + 15],
                 StateSyncKb = values[at + 16],
@@ -497,6 +622,7 @@ public static class HistoryReader
                 BytesPerSecond = values[at + 11],
                 Blocks = values[at + 12],
                 Grids = values[at + 13],
+                AllocBytesPerFrame = values[at + 14] == 0U ? null : values[at + 14] - 1U,
             });
         }
 
@@ -518,6 +644,27 @@ public static class HistoryReader
                 UnitsSinceStart = Long(values, at),
                 Kind = (HistoryMarkerKind)values[at + 2],
                 Value = values[at + 3],
+            });
+        }
+
+        return true;
+    }
+
+    private static bool ReadBlockTypes(byte[] data, ref int position, int end, int rows, HistoryBatch batch)
+    {
+        if (!Decode(data, ref position, end, rows, BlockTypeColumns, out uint[] values))
+            return false;
+
+        for (int row = 0; row < rows; row++)
+        {
+            int at = row * BlockTypeColumns;
+
+            batch.BlockTypes.Add(new HistoryBlockType
+            {
+                Sequence = batch.BlockTypeFirst + row,
+                UnitsSinceStart = Long(values, at),
+                Key = Long(values, at + 2),
+                Blocks = values[at + 4],
             });
         }
 

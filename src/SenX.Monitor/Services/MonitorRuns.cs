@@ -1,8 +1,7 @@
+#nullable enable
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Text.Json;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Contracts;
 
 namespace SenX.Monitor.Services;
@@ -30,8 +29,8 @@ public static class RunComparison
     {
         Dictionary<string, double> Totals(RunResultResponse run) => run.Rows
             .Where(row => row.List == list)
-            .GroupBy(row => row.Name)
-            .ToDictionary(group => group.Key, group => group.Sum(row => row.MainMsPerFrame + row.WorkerMsPerFrame));
+            .GroupBy(row => row.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(row => row.MainMsPerFrame + row.WorkerMsPerFrame), StringComparer.Ordinal);
 
         return Join(Totals(before), Totals(after));
     }
@@ -42,7 +41,7 @@ public static class RunComparison
     /// </summary>
     public static List<ComparedRow> Join(Dictionary<string, double> first, Dictionary<string, double> second, Func<string, string>? nameOf = null)
     {
-        return first.Keys.Union(second.Keys)
+        return first.Keys.Union(second.Keys, StringComparer.Ordinal)
             .Select(key => new ComparedRow(
                 nameOf == null ? key : nameOf(key),
                 first.TryGetValue(key, out double was) ? was : null,
@@ -66,7 +65,7 @@ public sealed class MonitorRuns(
     string directory,
     MonitorSettings settings,
     IHostApplicationLifetime lifetime,
-    ILogger<MonitorRuns> logger)
+    IMonitorLogger logger)
 {
     private const string IdFormat = "yyyyMMdd-HHmmss";
 
@@ -76,20 +75,115 @@ public sealed class MonitorRuns(
     // Timing every call costs the server, so plugins can't keep asking. A trip counts too.
     private static readonly TimeSpan s_pluginGap = TimeSpan.FromSeconds(60);
 
+    // Starts the request and waits for its answer, but not past the limit. The wait's timer is cancelled once the answer is
+    // in, so it doesn't stay for the whole limit.
+    private static async Task<T> AnswerWithinAsync<T>(Func<Task<T>> ask, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task<T> asking = ask();
+
+        if (await Task.WhenAny(asking, Task.Delay(limit, wait.Token)).ConfigureAwait(false) != asking)
+            throw new TimeoutException("The server didn't answer.");
+
+#if NETCOREAPP
+        await wait.CancelAsync().ConfigureAwait(false);
+#else
+        wait.Cancel();
+#endif
+
+        return await asking.ConfigureAwait(false);
+    }
+
     // Over the channel's own limit, so this is for a server that took the request and never answered it.
     private static readonly TimeSpan s_startLimit = TimeSpan.FromSeconds(45);
 
     private readonly object _saveGate = new();
-    private readonly ConcurrentDictionary<string, ActiveRun> _running = new();
-    private readonly ConcurrentDictionary<string, string> _problems = new();
-    private readonly ConcurrentDictionary<string, DateTime> _nextPluginRun = new();
-    private readonly ConcurrentDictionary<string, DateTime> _otherRuns = new();
+    private readonly FailureNotes _saveFailures = new(TimeSpan.FromMinutes(10));
+    private readonly ConcurrentDictionary<string, ActiveRun> _running = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _problems = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTime> _nextPluginRun = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTime> _otherRuns = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Server, long RunId), bool> _followed = new();
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<long>> _finished = new();
+    private readonly ConcurrentDictionary<string, ConcurrentQueue<long>> _finished = new(StringComparer.Ordinal);
 
-    private sealed record ActiveRun(RunStartRequest Request, string RequestedBy, DateTime Ends)
+    // What's saved, by each server's folder name and then run id, so listing runs reads no files. It's filled once off
+    // the request path, and saving, deleting and pruning keep it up to date.
+    private readonly object _indexGate = new();
+    private readonly Dictionary<string, Dictionary<string, SavedRunInfo>> _index = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Folder, string Id)> _deletedWhileIndexing = [];
+    private int _indexStarted;
+    private volatile bool _indexed;
+
+    // A run going on a server, and everyone waiting to hear how it turns out. Each waiter is one of their own, so one
+    // giving up never touches the run or anyone else's wait.
+    private sealed class ActiveRun(RunStartRequest request, string requestedBy, DateTime ends)
     {
-        public TaskCompletionSource<RunOutcome> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _gate = new();
+        private readonly List<TaskCompletionSource<RunOutcome>> _waiters = [];
+        private RunOutcome? _outcome;
+
+        public RunStartRequest Request { get; } = request;
+
+        public string RequestedBy { get; } = requestedBy;
+
+        public DateTime Ends { get; } = ends;
+
+        /// <summary>True once the run is over, whichever way it went.</summary>
+        public bool Ended
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _outcome != null;
+                }
+            }
+        }
+
+        /// <summary>Adds someone waiting. A run that's already over tells them straight away.</summary>
+        public void Join(TaskCompletionSource<RunOutcome> waiter)
+        {
+            RunOutcome? outcome;
+
+            lock (_gate)
+            {
+                outcome = _outcome;
+
+                if (outcome == null)
+                    _waiters.Add(waiter);
+            }
+
+            if (outcome != null)
+                waiter.TrySetResult(outcome);
+        }
+
+        /// <summary>Someone stopped waiting. The run carries on, and so does everyone else's wait.</summary>
+        public void Leave(TaskCompletionSource<RunOutcome> waiter)
+        {
+            lock (_gate)
+            {
+                _waiters.Remove(waiter);
+            }
+        }
+
+        /// <summary>The run is over. The first outcome is the one everyone hears, and later ones are ignored.</summary>
+        public void End(RunOutcome outcome)
+        {
+            TaskCompletionSource<RunOutcome>[] waiting;
+
+            lock (_gate)
+            {
+                if (_outcome != null)
+                    return;
+
+                _outcome = outcome;
+                waiting = _waiters.ToArray();
+                _waiters.Clear();
+            }
+
+            foreach (TaskCompletionSource<RunOutcome> waiter in waiting)
+                waiter.TrySetResult(outcome);
+        }
     }
 
     /// <summary>Raised when a run starts or ends, on whatever thread it happened.</summary>
@@ -122,7 +216,20 @@ public sealed class MonitorRuns(
         DateTime next = ends + s_pluginGap;
 
         _otherRuns[serverId] = ends;
-        _nextPluginRun.AddOrUpdate(serverId, next, (_, was) => was > next ? was : next);
+
+        // Keeps the later of the two, without a closure.
+        while (true)
+        {
+            if (_nextPluginRun.TryGetValue(serverId, out DateTime was))
+            {
+                if (was >= next || _nextPluginRun.TryUpdate(serverId, next, was))
+                    break;
+            }
+            else if (_nextPluginRun.TryAdd(serverId, next))
+            {
+                break;
+            }
+        }
     }
 
     /// <summary>Why the last run on this server has no result, if it hasn't.</summary>
@@ -130,7 +237,42 @@ public sealed class MonitorRuns(
 
     /// <summary>Starts a run and follows it in the background. Returns a note for the admin, if there is one.</summary>
     public Task<string?> StartAsync(MonitorServer server, RunStartRequest request, CancellationToken cancellationToken, string requestedBy = "Monitor's page") =>
-        BeginAsync(server, new ActiveRun(request, requestedBy, DateTime.UtcNow + TimeSpan.FromSeconds(request.Seconds)), forPlugin: false).WaitAsync(cancellationToken);
+        BeginAndWaitAsync(server, new ActiveRun(request, requestedBy, DateTime.UtcNow + TimeSpan.FromSeconds(request.Seconds)), forPlugin: false, cancellationToken);
+
+    // Starts a run and waits for its note until the caller gives up. Giving up ends only this wait. The start goes on,
+    // so the run is still found out about and followed.
+    private async Task<string?> BeginAndWaitAsync(MonitorServer server, ActiveRun active, bool forPlugin, CancellationToken cancellationToken)
+    {
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = AnswerAsync(server, active, forPlugin, answer);
+
+#if NETCOREAPP
+        await using (cancellationToken.Register(() => answer.TrySetCanceled(cancellationToken)).ConfigureAwait(false))
+#else
+        using (cancellationToken.Register(() => answer.TrySetCanceled(cancellationToken)))
+#endif
+        {
+            return await answer.Task.ConfigureAwait(false);
+        }
+    }
+
+    // Starts a run and hands its note, or why it failed, to whoever's waiting. Nothing escapes, because nobody awaits this.
+    private async Task AnswerAsync(MonitorServer server, ActiveRun active, bool forPlugin, TaskCompletionSource<string?> answer)
+    {
+        try
+        {
+            answer.TrySetResult(await BeginAsync(server, active, forPlugin).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException cancelled)
+        {
+            answer.TrySetCanceled(cancelled.CancellationToken);
+        }
+        catch (Exception exception)
+        {
+            answer.TrySetException(exception);
+        }
+    }
 
     // This doesn't take the caller's token. Once the request has gone the worker can start, so this has to stay to find out and follow the run.
     private async Task<string?> BeginAsync(MonitorServer server, ActiveRun active, bool forPlugin)
@@ -142,22 +284,18 @@ public sealed class MonitorRuns(
 
         _problems.TryRemove(history, out _);
         active.Request.RequestedBy = active.RequestedBy;
-        logger.LogInformation("Monitor is measuring {Server} for {Seconds} s, for {RequestedBy}.", server.Name, active.Request.Seconds, active.RequestedBy);
+        // Who started a run on a live server is always written, so as a note, which the Debug logs setting never hides.
+        logger.LogNote("Monitor is measuring {Server} for {Seconds} s, for {RequestedBy}.", server.Name, active.Request.Seconds, active.RequestedBy);
 
         try
         {
-            Task<RunStartResponse> asking = servers.StartRunAsync(server.Id, active.Request, lifetime.ApplicationStopping);
-
-            if (await Task.WhenAny(asking, Task.Delay(s_startLimit, lifetime.ApplicationStopping)).ConfigureAwait(false) != asking)
-                throw new TimeoutException("The server didn't answer.");
-
-            RunStartResponse started = await asking.ConfigureAwait(false);
+            RunStartResponse started = await AnswerWithinAsync(() => servers.StartRunAsync(server.Id, active.Request, lifetime.ApplicationStopping), s_startLimit, lifetime.ApplicationStopping).ConfigureAwait(false);
 
             if (!started.Started)
             {
                 string message = started.Message ?? "The run didn't start.";
                 _running.TryRemove(history, out _);
-                active.Done.TrySetResult(new RunOutcome(null, null, message, started.RetrySeconds > 0 ? TimeSpan.FromSeconds(started.RetrySeconds) : null, null));
+                active.End(new RunOutcome(null, null, message, started.RetrySeconds > 0 ? TimeSpan.FromSeconds(started.RetrySeconds) : null, null));
                 return message;
             }
 
@@ -167,17 +305,24 @@ public sealed class MonitorRuns(
             _followed[(history, started.RunId)] = true;
             Changed?.Invoke();
 
-            // Not tied to the page's token, because this must outlive the page.
-            _ = Task.Run(() => FollowAsync(server, active, started.RunId));
+            // Not tied to the page's token, because this must outlive the page. Only Quasar stopping ends it.
+            _ = Task.Run(() => FollowAsync(server, active, started.RunId), lifetime.ApplicationStopping);
 
             return started.Message == null ? null : "Clusters won't be timed, because " + started.Message + ".";
         }
         catch (Exception exception)
         {
-            _running.TryRemove(history, out _);
-            active.Done.TrySetResult(new RunOutcome(null, null, null, null, exception.Message));
+            // Whoever asked gets the exception and says what went wrong, so it isn't logged here as well.
+            Forget(history, active, exception);
             throw;
         }
+    }
+
+    // A run that never started: it's no longer going, and anyone waiting on it hears why.
+    private void Forget(string history, ActiveRun active, Exception exception)
+    {
+        _running.TryRemove(history, out _);
+        active.End(new RunOutcome(null, null, null, null, exception.Message));
     }
 
     /// <summary>
@@ -192,7 +337,7 @@ public sealed class MonitorRuns(
         if (_running.TryGetValue(history, out ActiveRun? going))
         {
             if (CanShare(going.Request, request))
-                return await going.Done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return await OutcomeOfAsync(going, cancellationToken).ConfigureAwait(false);
 
             return new RunOutcome(null, null, "A run that can't be shared is going on this server.", ToolBuilder.RetryAfter(going.Ends, now), null);
         }
@@ -201,7 +346,7 @@ public sealed class MonitorRuns(
             return new RunOutcome(null, null, "Runs from plugins are limited, because each one costs the server.", next - now, null);
 
         var mine = new ActiveRun(request, requestedBy, now + TimeSpan.FromSeconds(request.Seconds));
-        string? note = await BeginAsync(server, mine, forPlugin: true).WaitAsync(cancellationToken).ConfigureAwait(false);
+        string? note = await BeginAndWaitAsync(server, mine, forPlugin: true, cancellationToken).ConfigureAwait(false);
 
         if (_running.TryGetValue(history, out ActiveRun? started))
         {
@@ -209,13 +354,37 @@ public sealed class MonitorRuns(
             if (!ReferenceEquals(started, mine) && !CanShare(started.Request, request))
                 return new RunOutcome(null, null, "A run that can't be shared is going on this server.", ToolBuilder.RetryAfter(started.Ends, DateTime.UtcNow), null);
 
-            return await started.Done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await OutcomeOfAsync(started, cancellationToken).ConfigureAwait(false);
         }
 
         // Refused, or already over. A trip or chat command having the worker busy says how long it has left.
-        return mine.Done.Task.IsCompleted
-            ? await mine.Done.Task.ConfigureAwait(false)
+        return mine.Ended
+            ? await OutcomeOfAsync(mine, CancellationToken.None).ConfigureAwait(false)
             : new RunOutcome(null, null, note ?? "The run didn't start.", null, null);
+    }
+
+    // A run's outcome, or the caller giving up on waiting for it. The waiter is this call's own, so giving up takes only
+    // it off the run, and the run goes on for everyone else.
+    private static async Task<RunOutcome> OutcomeOfAsync(ActiveRun run, CancellationToken cancellationToken)
+    {
+        var waiter = new TaskCompletionSource<RunOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        run.Join(waiter);
+
+#if NETCOREAPP
+        await using (cancellationToken.Register(() => GiveUp(run, waiter, cancellationToken)).ConfigureAwait(false))
+#else
+        using (cancellationToken.Register(() => GiveUp(run, waiter, cancellationToken)))
+#endif
+        {
+            return await waiter.Task.ConfigureAwait(false);
+        }
+    }
+
+    private static void GiveUp(ActiveRun run, TaskCompletionSource<RunOutcome> waiter, CancellationToken cancellationToken)
+    {
+        run.Leave(waiter);
+        waiter.TrySetCanceled(cancellationToken);
     }
 
     /// <summary>Keeps the run a lag trip made, so it's on the page with the others and other plugins hear of it.</summary>
@@ -317,41 +486,145 @@ public sealed class MonitorRuns(
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
             // A server restarting mid-run ends up here.
-            _problems[history] = "The server stopped answering: " + exception.Message;
+            _problems[history] = "The server stopped answering, so the run has no result. (" + exception.Message + ")";
             outcome = new RunOutcome(null, null, null, null, _problems[history]);
         }
         finally
         {
             _running.TryRemove(history, out _);
-            active.Done.TrySetResult(outcome);
+            active.End(outcome);
             Changed?.Invoke();
         }
     }
 
-    /// <summary>This server's saved runs, newest first. Runs past the retention setting are deleted on the way.</summary>
-    public List<SavedRunInfo> List(string serverId)
+    /// <summary>True once the saved runs on disk have all been read into the list, which happens once, at start-up.</summary>
+    public bool Indexed => _indexed;
+
+    /// <summary>
+    /// Reads what's saved into the list, on the thread pool, the first time it's called. The collector calls it when it
+    /// starts, before any page or plugin asks, so none of them ever waits for the disk.
+    /// </summary>
+    public void StartIndexing()
     {
-        Prune(serverId);
+        if (Interlocked.Exchange(ref _indexStarted, 1) == 0)
+        {
+            StateFiles.AdoptLegacyFolders(directory);
+            _ = Task.Run(() => IndexAsync(lifetime.ApplicationStopping), CancellationToken.None);
+        }
+    }
 
-        string folder = Folder(serverId);
-        if (!Directory.Exists(folder))
-            return [];
+    private async Task IndexAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!Directory.Exists(directory))
+                return;
 
-        var runs = new List<SavedRunInfo>();
+            foreach (string serverFolder in Directory.GetDirectories(directory))
+            {
+                // One server's folder that can't be read mustn't hide every other server's runs.
+                try
+                {
+                    await IndexFolderAsync(serverFolder, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogError(exception, "Monitor could not read the saved runs in {Folder}, so they're missing from the Runs tab until Monitor starts again.", serverFolder);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Quasar is shutting down.
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception, "Monitor could not read the list of saved runs, so they're missing from the Runs tab until Monitor starts again.");
+        }
+        finally
+        {
+            lock (_indexGate)
+            {
+                _indexed = true;
+                _deletedWhileIndexing.Clear();
+            }
 
-        foreach (string path in Directory.GetFiles(folder, "*.json"))
+            Changed?.Invoke();
+        }
+    }
+
+    private async Task IndexFolderAsync(string serverFolder, CancellationToken cancellationToken)
+    {
+        string runs = Path.Combine(serverFolder, "runs");
+
+        if (!Directory.Exists(runs))
+            return;
+
+        string key = Path.GetFileName(serverFolder);
+
+        foreach (string path in Directory.GetFiles(runs, "*.json"))
         {
             string id = Path.GetFileNameWithoutExtension(path);
 
-            if (!TryTimeOf(id, out DateTime time))
-                continue;
+            if (TryTimeOf(id, out DateTime time) && await ReadAsync(path, cancellationToken).ConfigureAwait(false) is { } run)
+                Remember(key, InfoOf(id, time, run), fromDisk: true);
+        }
+    }
 
-            RunResultResponse? run = Read(path);
-            if (run != null)
-                runs.Add(new SavedRunInfo(id, time, run.Seconds, run.SimSpeed, run.AverageFrameMs) { RequestedBy = run.RequestedBy });
+    private static SavedRunInfo InfoOf(string id, DateTime time, RunResultResponse run) =>
+        new(id, time, run.Seconds, run.SimSpeed, run.AverageFrameMs) { RequestedBy = run.RequestedBy };
+
+    // A run the start-up read finds never replaces one saved since, or comes back after it was deleted.
+    private void Remember(string folder, SavedRunInfo run, bool fromDisk)
+    {
+        lock (_indexGate)
+        {
+            if (fromDisk && _deletedWhileIndexing.Contains((folder, run.Id)))
+                return;
+
+            if (!_index.TryGetValue(folder, out Dictionary<string, SavedRunInfo>? runs))
+                _index[folder] = runs = new Dictionary<string, SavedRunInfo>(StringComparer.Ordinal);
+
+            if (!fromDisk || !runs.ContainsKey(run.Id))
+                runs[run.Id] = run;
+        }
+    }
+
+    private void ForgetSaved(string folder, string id)
+    {
+        lock (_indexGate)
+        {
+            if (_index.TryGetValue(folder, out Dictionary<string, SavedRunInfo>? runs))
+                runs.Remove(id);
+
+            if (!_indexed)
+                _deletedWhileIndexing.Add((folder, id));
+        }
+    }
+
+    /// <summary>
+    /// This server's saved runs, newest first, from the list kept in memory, so it reads no files. Runs past the
+    /// retention setting are left out, and <see cref="Prune"/> deletes them.
+    /// </summary>
+    public List<SavedRunInfo> List(string serverId)
+    {
+        DateTime oldest = DateTime.UtcNow - settings.Retention;
+        var list = new List<SavedRunInfo>();
+
+        lock (_indexGate)
+        {
+            if (_index.TryGetValue(StateFiles.FolderFor(serverId), out Dictionary<string, SavedRunInfo>? runs))
+            {
+                foreach (SavedRunInfo run in runs.Values)
+                {
+                    if (run.Time >= oldest)
+                        list.Add(run);
+                }
+            }
         }
 
-        return runs.OrderByDescending(run => run.Time).ToList();
+        list.Sort((first, second) => second.Time.CompareTo(first.Time));
+        return list;
     }
 
     /// <summary>Deletes runs past the retention setting, going only by their names, so it reads nothing.</summary>
@@ -363,11 +636,17 @@ public sealed class MonitorRuns(
             return;
 
         DateTime oldest = DateTime.UtcNow - settings.Retention;
+        string key = StateFiles.FolderFor(serverId);
 
         foreach (string path in Directory.GetFiles(folder, "*.json"))
         {
-            if (TryTimeOf(Path.GetFileNameWithoutExtension(path), out DateTime time) && time < oldest)
+            string id = Path.GetFileNameWithoutExtension(path);
+
+            if (TryTimeOf(id, out DateTime time) && time < oldest)
+            {
                 TryDelete(path);
+                ForgetSaved(key, id);
+            }
         }
 
         // What a crash left half written. Each run's name is new, so nothing would ever replace these.
@@ -381,17 +660,22 @@ public sealed class MonitorRuns(
     private static bool TryTimeOf(string id, out DateTime time) =>
         DateTime.TryParseExact(id, IdFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out time);
 
-    public RunResultResponse? Load(string serverId, string id)
+    /// <summary>A saved run in full, read from its file, or null when there's no run with that id.</summary>
+    public async Task<RunResultResponse?> LoadAsync(string serverId, string id, CancellationToken cancellationToken)
     {
         string? path = PathOf(serverId, id);
-        return path != null && File.Exists(path) ? Read(path) : null;
+        return path != null && File.Exists(path) ? await ReadAsync(path, cancellationToken).ConfigureAwait(false) : null;
     }
 
     public void Delete(string serverId, string id)
     {
         string? path = PathOf(serverId, id);
+
         if (path != null)
+        {
             TryDelete(path);
+            ForgetSaved(StateFiles.FolderFor(serverId), id);
+        }
     }
 
     private string Folder(string serverId) =>
@@ -424,27 +708,47 @@ public sealed class MonitorRuns(
                     id = time.ToString(IdFormat, CultureInfo.InvariantCulture);
                 }
 
-                StateFiles.Write(Path.Combine(folder, id + ".json"), JsonSerializer.Serialize(result));
+                StateFiles.Write(Path.Combine(folder, id + ".json"), StateJson.Serialize(result));
             }
+
+            if (TryTimeOf(id, out DateTime saved))
+                Remember(StateFiles.FolderFor(serverId), InfoOf(id, saved, result), fromDisk: false);
 
             Saved?.Invoke(serverId, id);
             return id;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning(exception, "Monitor could not save a run.");
+            // A run that's lost is something an admin needs to fix, so this is written whatever the log setting.
+            if (_saveFailures.Due(serverId))
+                logger.LogError(exception, "Monitor could not save a run for {Server}. It says so again in 10 minutes if it still can't.", NameOf(serverId));
             _problems[serverId] = "The run finished, but it couldn't be saved.";
             return null;
         }
     }
 
-    private RunResultResponse? Read(string path)
+    // A server's name for the log, as the other services write it, or its history id once it isn't connected.
+    private string NameOf(string serverId) =>
+        servers.Connected().FirstOrDefault(server => server.HistoryId == serverId)?.Name ?? serverId;
+
+    private async Task<RunResultResponse?> ReadAsync(string path, CancellationToken cancellationToken)
     {
         try
         {
-            return JsonSerializer.Deserialize<RunResultResponse>(File.ReadAllText(path));
+#if NETCOREAPP
+            string text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+#else
+            string text;
+
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true))
+            using (var reader = new StreamReader(stream))
+                text = await reader.ReadToEndAsync().ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+#endif
+            return StateJson.Deserialize<RunResultResponse>(text);
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             logger.LogWarning(exception, "Monitor could not read a saved run.");
             return null;

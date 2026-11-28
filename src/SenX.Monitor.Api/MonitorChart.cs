@@ -1,3 +1,4 @@
+#nullable enable
 namespace SenX.Monitor.Api;
 
 /// <summary>A chart <see cref="IMonitorTools.ChartImageAsync"/> can draw.</summary>

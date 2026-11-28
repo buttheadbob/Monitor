@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -38,9 +39,12 @@ internal enum LagView
 /// </summary>
 internal static class LagRuns
 {
+    // Game chat has little room, so diagnose's many lists are short there unless --top says otherwise.
+    private const int InGameDiagnoseRows = 3;
+
     public static ChatReport Start(CommandContext context, LagView view, string label, string[] words)
     {
-        CaptureArgs? args = CaptureArgs.Parse(words, out string? error);
+        CaptureArgs? args = CaptureArgs.Parse(words, out string? error, OptionText(view));
         if (args == null)
             return error!;
 
@@ -59,9 +63,22 @@ internal static class LagRuns
         if (problem != null)
             return problem;
 
+        // A run can take minutes, so this is said before it starts, not after.
+        if (args.Alloc && !GcProbe.CanReadThreadAllocation)
+            return AdminActions.AllocsUnavailable;
+
+        if (args.Alloc && !Allocations.Enabled)
+            return "--alloc needs Who allocates. Turn it on with !monitor advanced allocs on, then run again.";
+
+        if (args.Alloc && Allocations.Fault != null)
+            return AdminActions.AllocsNoMemory;
+
         CaptureFilter? filter = BuildFilter(context, args, out error);
         if (error != null)
             return error;
+
+        if (view == LagView.Diagnose && ChatReply.StyleFor(context) == ChatStyle.InGame)
+            args.DefaultTopTo(InGameDiagnoseRows);
 
         bool wantsClusters = view == LagView.Physics || view == LagView.Diagnose;
         string? clusterProblem = wantsClusters ? PatchEngine.ClusterTurnProblem() : null;
@@ -70,33 +87,72 @@ internal static class LagRuns
             args.Seconds,
             filter,
             result => Finish(context, view, args, result, clusterProblem),
-            wantsClusters && clusterProblem == null);
+            wantsClusters && clusterProblem == null,
+            view.ToString().ToLowerInvariant(),
+            context.Caller.Name);
 
-        switch (started)
-        {
-            case CaptureStart.Started:
-                return FormattableString.Invariant($"Measuring {label} for {args.Seconds} s, with every call timed. Results follow when it's done.");
-            case CaptureStart.Busy:
-                return FormattableString.Invariant($"A measurement is already running, about {Capture.SecondsLeft} s left.");
-            case CaptureStart.Paused:
-                return "The server is paused, so there's nothing to measure.";
-            default:
-                return "Detail starts 30 seconds after the game is ready. Try again shortly.";
-        }
+        if (started != CaptureStart.Started)
+            return RunWords.Refused(started);
+
+        // Plugins and player tests wait their turn after this, as they do after any other run.
+        ServerApi.Instance.NoteTriggeredRun(args.Seconds);
+
+        var reply = new ChatReport().Text(args.Alloc
+            ? string.Create(CultureInfo.InvariantCulture, $"Measuring {label} for {args.Seconds} s, ranked by memory allocated. Results follow when it's done.")
+            : string.Create(CultureInfo.InvariantCulture, $"Measuring {label} for {args.Seconds} s, with every call timed. Results follow when it's done."));
+
+        return args.Seconds > RunWords.LongRunSeconds ? reply.Text(RunWords.LongRunNote) : reply;
     }
 
-    private static CaptureOptions OptionsFor(LagView view)
+    /// <summary>The options a command takes, in the same order as its usage line, for the reply to an unknown one.</summary>
+    internal static string OptionText(LagView view)
+    {
+        CaptureOptions options = OptionsFor(view);
+        string text = "--secs=N --top=N";
+
+        if (options.Has(CaptureOptions.Filters))
+        {
+            text += options.Has(CaptureOptions.GridsOnly)
+                ? " --grid=ID --this --player=NAME --faction=TAG --noblocks --block=TYPE"
+                : " --grid=ID --this --player=NAME --faction=TAG --block=TYPE";
+        }
+
+        if (options.Has(CaptureOptions.Alloc))
+            text += " --alloc";
+
+        if (options.Has(CaptureOptions.Details))
+            text += " --details";
+
+        if (options.Has(CaptureOptions.Gps))
+            text += " --gps";
+
+        if (view == LagView.Physics)
+            text += " --inspect=N --takeme=N --takeme=done";
+
+        return text;
+    }
+
+    internal static CaptureOptions OptionsFor(LagView view)
     {
         switch (view)
         {
             case LagView.Grids:
-                return CaptureOptions.Filters | CaptureOptions.Gps | CaptureOptions.Details;
-            case LagView.BlockTypes:
-            case LagView.Blocks:
+                return CaptureOptions.Filters | CaptureOptions.GridsOnly | CaptureOptions.Gps | CaptureOptions.Details | CaptureOptions.Alloc;
             case LagView.Players:
             case LagView.Factions:
+                return CaptureOptions.Filters | CaptureOptions.GridsOnly | CaptureOptions.Alloc;
+
+            // Every row is a block, or a programmable block's script, so leaving blocks out would leave nothing.
+            case LagView.BlockTypes:
+            case LagView.Blocks:
             case LagView.Scripts:
-                return CaptureOptions.Filters;
+                return CaptureOptions.Filters | CaptureOptions.Alloc;
+            case LagView.Session:
+            case LagView.Entities:
+            case LagView.Logic:
+            case LagView.Callbacks:
+            case LagView.Mods:
+                return CaptureOptions.Alloc;
             case LagView.Diagnose:
                 return CaptureOptions.Details;
             default:
@@ -106,19 +162,22 @@ internal static class LagRuns
 
     private static ChatReport FollowUp(CommandContext context, CaptureArgs args)
     {
+        // Each reads what the last run found, so anything else given with it would be quietly ignored.
+        if (args.OptionsGiven > 1)
+            return "--inspect and --takeme read the last result, so they take no other options.";
+
+        ulong caller = ChatReply.CallerKey(context);
+
         if (args.Inspect.HasValue)
-            return ClusterReport.Inspect(args.Inspect.Value);
+            return ClusterReport.Inspect(caller, args.Inspect.Value);
 
         if (context.Caller.IdentityId == 0L)
             return "--takeme can only be used by a player.";
 
         if (args.TakeMeDone)
-        {
-            GpsMarkers.Clean(context.Caller.IdentityId);
-            return "Finished.";
-        }
+            return ClusterReport.Back(context.Caller.SteamId, context.Caller.IdentityId);
 
-        return ClusterReport.TakeMe(context.Caller.SteamId, context.Caller.IdentityId, args.TakeMe!.Value);
+        return ClusterReport.TakeMe(caller, context.Caller.SteamId, context.Caller.IdentityId, args.TakeMe!.Value);
     }
 
     private static void Finish(CommandContext context, LagView view, CaptureArgs args, CaptureResult? result, string? clusterProblem)
@@ -127,19 +186,29 @@ internal static class LagRuns
         {
             if (result == null)
             {
+                // An admin asked for this, so it isn't a failure, and whoever started the run hears why it ended.
+                if (Capture.Stopped)
+                {
+                    context.Respond(RunWords.Stopped);
+                    return;
+                }
+
                 MonitorLog.Error("Monitor's measurement failed.", Capture.Fault ?? new InvalidOperationException("No result."));
                 context.Respond("The measurement failed. The details are in the server log.");
                 return;
             }
 
-            ChatReport report = LagReport.Build(view, args, result, clusterProblem);
+            ChatReport report = LagReport.Build(view, args, result, clusterProblem, ChatReply.CallerKey(context));
             MonitorLog.Info(report.ToString());
             ChatReply.Send(context, report);
 
             RunService.Publish(result, clusterProblem, context.Caller.Name);
 
             if (args.Gps && view == LagView.Grids)
-                GpsMarkers.SendTopGrids(context.Caller.IdentityId, result, args.Top);
+            {
+                int sent = GpsMarkers.SendTopGrids(context.Caller.IdentityId, result, args.Top, args.Alloc);
+                context.Respond((sent == 1 ? "Sent 1 GPS marker." : "Sent " + sent.ToString(CultureInfo.InvariantCulture) + " GPS markers.") + " !monitor cleangps removes them.");
+            }
         }
         catch (Exception exception)
         {
@@ -154,6 +223,12 @@ internal static class LagRuns
 
         if (args.This)
         {
+            if (PlayerCommands.PlayerIn(context) == null)
+            {
+                error = "--this only works for a player in the game. Use --grid=ID.";
+                return null;
+            }
+
             MyCubeGrid? grid = ControlledGrid(context.Caller.SteamId);
             if (grid == null)
             {
@@ -175,13 +250,19 @@ internal static class LagRuns
 
         if (filter.GridId != 0L && !(MyEntities.TryGetEntityById(filter.GridId, out MyEntity entity) && entity is MyCubeGrid))
         {
-            error = "No grid has the id " + filter.GridId + ".";
+            error = "No grid has the id " + filter.GridId.ToString(CultureInfo.InvariantCulture) + ".";
             return null;
         }
 
         if (!string.IsNullOrWhiteSpace(playerName))
         {
-            MyIdentity? identity = FindPlayer(playerName!);
+            MyIdentity? identity = FindPlayer(playerName!, out int alike);
+
+            if (alike > 1)
+            {
+                error = alike.ToString(CultureInfo.InvariantCulture) + " identities are called '" + playerName + "'. Use sid/STEAMID or the identity id.";
+                return null;
+            }
 
             if (identity == null)
             {
@@ -230,22 +311,32 @@ internal static class LagRuns
         return narrowed ? filter : null;
     }
 
-    private static MyIdentity? FindPlayer(string text)
+    // A name can belong to more than one identity, and then picking one would measure the wrong player.
+    private static MyIdentity? FindPlayer(string text, out int alike)
     {
-        MyPlayerCollection players = MySession.Static.Players;
+        alike = 0;
 
-        if (text.StartsWith("sid/", StringComparison.OrdinalIgnoreCase) && ulong.TryParse(text.Substring(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong steamId))
+        // Null while the session loads or unloads.
+        if (MySession.Static?.Players is not { } players)
+            return null;
+
+        if (text.StartsWith("sid/", StringComparison.OrdinalIgnoreCase) && ulong.TryParse(text.Remove(0, 4), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong steamId))
             return players.TryGetIdentity(players.TryGetIdentityId(steamId));
 
         if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long identityId))
             return players.TryGetIdentity(identityId);
 
-        return players.GetAllIdentities().FirstOrDefault(identity => string.Equals(identity.DisplayName, text, StringComparison.OrdinalIgnoreCase));
+        List<MyIdentity> named = players.GetAllIdentities().Where(identity => string.Equals(identity.DisplayName, text, StringComparison.OrdinalIgnoreCase)).ToList();
+        alike = named.Count;
+        return named.Count == 1 ? named[0] : null;
     }
 
     private static MyFaction? FindFaction(string text)
     {
-        foreach (KeyValuePair<long, MyFaction> faction in MySession.Static.Factions)
+        if (MySession.Static?.Factions is not { } factions)
+            return null;
+
+        foreach (KeyValuePair<long, MyFaction> faction in factions)
         {
             if (string.Equals(faction.Value.Tag, text, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(faction.Value.Name, text, StringComparison.OrdinalIgnoreCase)
@@ -261,7 +352,7 @@ internal static class LagRuns
     /// <summary>The grid a player is controlling, if any.</summary>
     internal static MyCubeGrid? ControlledGrid(ulong steamId)
     {
-        if (!MySession.Static.Players.TryGetPlayerBySteamId(steamId, out var player))
+        if (MySession.Static?.Players is not { } players || !players.TryGetPlayerBySteamId(steamId, out var player))
             return null;
 
         MyEntity? entity = player.Controller?.ControlledEntity?.Entity;

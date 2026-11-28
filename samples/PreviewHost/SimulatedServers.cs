@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
 using SenX.Monitor.Services;
@@ -10,13 +11,23 @@ namespace PreviewHost;
 /// worker code on a thread of their own: the real frame engine, sweep, census, runs and history pull.
 /// What the pages show has taken the same road as on a live server, apart from game hooks and names.
 /// </summary>
-internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
+internal sealed class SimulatedServers : IMonitorServers, IDisposable
 {
     private const string ServerId = "preview";
     private const int MostServers = 40;
     private const int Grids = 6;
     private const int BlocksPerGrid = 40;
     private const long FramesBetweenSaves = 18000L;
+
+    // Made-up block types, with keys spaced like the addresses real types have.
+    private const long TypeKeyStep = 0x1000L;
+    private const long FirstTypeKey = 0x7F0000000000L;
+
+    private static readonly string[] PreviewTypes =
+    [
+        "ConveyorConnector", "Thrust", "InteriorLight", "CargoContainer", "BatteryBlock", "SolarPanel",
+        "LargeGatlingTurret", "Cockpit", "ShipConnector", "Assembler", "Refinery", "Reactor", "Gyro", "Drill",
+    ];
 
     private static readonly int[] s_sites = SiteGroups.All.SelectMany(group => group.Sites).Distinct().ToArray();
 
@@ -26,25 +37,33 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     private readonly ConcurrentDictionary<long, IncidentResultResponse> _incidents = new();
     private readonly Thread _thread;
     private readonly Random _random = new(1234);
+    private readonly object _stopGate = new();
     private volatile bool _stopping;
     private volatile RunResultResponse? _result;
     private readonly IReadOnlyList<MonitorServer> _servers;
     private long _runId;
     private uint _lastIncident;
+    private long _cpu;
 
     private struct World : ICensusSource
     {
-        public int Snapshot() => Grids + 10;
+        public readonly int Snapshot() => Grids + 10;
 
-        public void Visit(int index)
+        public readonly void Visit(int index)
         {
             if (index < Grids)
-                Census.AddGrid(1L + (index % 3), 1000 + (index * 250), 500 + (index * 100), concealed: index % 4 == 0);
+            {
+                Census.AddGrid(1L + (index % 3), 1000 + (index * 250), 500 + (index * 100), concealed: index % 4 == 0, isStatic: index % 3 == 0);
+
+                // A few of each type, more of the common ones, and a slow drift so the chart moves.
+                for (int type = 0; type < PreviewTypes.Length; type++)
+                    Census.AddBlockType(FirstTypeKey + ((type + 1) * TypeKeyStep), ((PreviewTypes.Length - type) * (index + 2)) + (DateTime.UtcNow.Minute % 7));
+            }
             else
                 Census.AddFloatingObject();
         }
 
-        public void Finish()
+        public readonly void Finish()
         {
             for (int player = 1; player <= 5; player++)
                 Census.AddPlayer(100L + player, 1L + (player % 3), 20 + (player * 7), PeerOf(player), player == 5 ? 90000 : 0);
@@ -61,10 +80,10 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     {
         const string Option = "--previewServers=";
         string? asked = Environment.GetCommandLineArgs().FirstOrDefault(arg => arg.StartsWith(Option, StringComparison.OrdinalIgnoreCase));
-        int count = asked != null && int.TryParse(asked.Substring(Option.Length), out int wanted) ? Math.Clamp(wanted, 1, MostServers) : 1;
+        int count = asked != null && int.TryParse(asked.Remove(0, Option.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int wanted) ? Math.Clamp(wanted, 1, MostServers) : 1;
         _servers = count == 1
             ? [new MonitorServer(ServerId, "Preview server", ServerId)]
-            : Enumerable.Range(1, count).Select(i => new MonitorServer(ServerId + "-" + i, "Preview server " + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture), ServerId + "-" + i)).ToList();
+            : Enumerable.Range(1, count).Select(i => new MonitorServer(ServerId + "-" + i.ToString(CultureInfo.InvariantCulture), "Preview server " + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture), ServerId + "-" + i.ToString(CultureInfo.InvariantCulture))).ToList();
 
         _thread = new Thread(Run) { IsBackground = true, Name = "Simulated server" };
         _thread.Start();
@@ -84,9 +103,8 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     {
         lock (_historyGate)
         {
-            fixed (byte* output = _history)
             {
-                int length = HistoryWriter.Write(request.FromRollup, request.FromCensus, request.FromDetail, output, _history.Length, request.FromGroups, request.FromMarkers);
+                int length = HistoryWriter.Write(request.FromRollup, request.FromCensus, request.FromDetail, _history, request.FromGroups, request.FromMarkers, request.FromBlockTypes);
                 return Task.FromResult(_history.AsSpan(0, length).ToArray());
             }
         }
@@ -97,7 +115,7 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
         var response = new IdentityResponse();
 
         foreach (IdentityQuery query in request.Queries)
-            response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = query.Kind == HistoryDimension.ModParts ? ModNames.Part(NameOf(HistoryDimension.Mods, query.Representative), "Component" + query.Key) : NameOf(query.Kind, query.Key) });
+            response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = query.Kind == HistoryDimension.ModParts ? ModNames.Part(NameOf(HistoryDimension.Mods, query.Representative), "Component" + query.Key.ToString(CultureInfo.InvariantCulture)) : NameOf(query.Kind, query.Key) });
 
         return Task.FromResult(response);
     }
@@ -134,8 +152,18 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     public Task<IncidentResultResponse> IncidentResultAsync(string serverId, IncidentResultRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(_incidents.TryGetValue(request.Id, out IncidentResultResponse? report) ? report : new IncidentResultResponse { State = RunState.Running });
 
-    public Task<TriggerSetResponse> SetTriggersAsync(string serverId, TriggerSettings settings, CancellationToken cancellationToken) =>
-        Task.FromResult(new TriggerSetResponse { Applied = true });
+    public Task<TriggerSetResponse> SetTriggersAsync(string serverId, TriggerSettings settings, CancellationToken cancellationToken)
+    {
+        Apply(settings);
+        return Task.FromResult(new TriggerSetResponse { Applied = true });
+    }
+
+    // As a server does, so the Advanced setting shows its data here too. Monitor's measuring is one per process.
+    private static void Apply(TriggerSettings settings)
+    {
+        ThreadCpu.Enabled = settings.NotRunning;
+        Allocations.Enabled = settings.Allocations;
+    }
 
     public Task<DrillRootsResponse> DrillRootsAsync(string serverId, DrillRootsRequest request, CancellationToken cancellationToken) => Task.FromResult(new DrillRootsResponse
     {
@@ -180,7 +208,17 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     public Task<AuditResultResponse> AuditResultAsync(string serverId, AuditResultRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(new AuditResultResponse());
 
-    public void Dispose() => _stopping = true;
+    public void Dispose()
+    {
+        lock (_stopGate)
+        {
+            _stopping = true;
+            System.Threading.Monitor.PulseAll(_stopGate);
+        }
+
+        // It stops within a frame. Waiting for it means nothing it does can land after the host has moved on.
+        _thread.Join();
+    }
 
     private void OnLag(LagReason reason, double value)
     {
@@ -226,11 +264,15 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
                 MainMsPerFrame = result.PerFrame(row.MainUnits) / 10000d,
                 WorkerMsPerFrame = result.PerFrame(row.WorkerUnits) / 10000d,
                 PeakMs = row.MaxUnits / 10000d,
+                AllocKbPerFrame = result.AllocationsMeasured ? result.PerFrame(row.AllocBytes) / 1024d : null,
             });
         }
 
+        s_allocsMeasured = result.AllocationsMeasured;
         response.MainWaitMsPerFrame = result.PerFrame(result.MainWaitUnits) / 10000d;
         response.ParallelWorkerMsPerFrame = result.PerFrame(result.ParallelWorkerUnits) / 10000d;
+        // Over only the frames that measured it, as the real worker reports it.
+        response.NotRunningMsPerFrame = result.NotRunningFrames > 0L ? result.NotRunningPerFrame / 10000d : null;
 
         // The simulated worker only times grids, so these lists are made up, to show every panel and thread label.
         Sample(response, RunLists.BlockTypes, ("MyRefinery", 0.42, 0d), ("MyAssembler", 0.31, 0d), ("MyThrust", 0.08, 0.21), ("MyLargeTurret", 0.05, 0d));
@@ -251,27 +293,41 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
         return response;
     }
 
+    private static bool s_allocsMeasured;
+
     private static void Sample(RunResultResponse response, string list, params (string Name, double MainMs, double WorkerMs)[] rows)
     {
         foreach ((string name, double main, double worker) in rows)
-            response.Rows.Add(new RunRow { List = list, Name = name, MainMsPerFrame = main, WorkerMsPerFrame = worker, PeakMs = (main + worker) * 4d, CallsPerFrame = 1d });
+        {
+            // Made up too: allocation that doesn't follow time, so ordering by it changes the list.
+            double? allocated = s_allocsMeasured ? ((name.Length * 7) % 23) * 1.5d : null;
+            response.Rows.Add(new RunRow { List = list, Name = name, MainMsPerFrame = main, WorkerMsPerFrame = worker, PeakMs = (main + worker) * 4d, CallsPerFrame = 1d, AllocKbPerFrame = allocated });
+        }
     }
 
     private static string NameOf(HistoryDimension kind, long key) => kind switch
     {
-        HistoryDimension.Grids => "Ship " + key,
-        HistoryDimension.Owners => "Player " + key,
-        HistoryDimension.Factions => "F" + key,
-        HistoryDimension.Mods => "Mod: Preview " + key,
-        HistoryDimension.Rpcs or HistoryDimension.RpcsSent => "MyCubeGrid.OnPreviewRpc" + (key % 4),
-        HistoryDimension.BlockTypes => "BlockType" + (key % 5),
-        HistoryDimension.Definitions => "Definition" + (key % 7),
-        HistoryDimension.Scripts => "Script " + key,
-        HistoryDimension.Session => "SessionComponent" + (key % 5),
-        HistoryDimension.Logic => "GameLogic" + (key % 5),
-        HistoryDimension.Callbacks => "Callback" + (key % 5),
-        _ => kind + " " + key,
+        HistoryDimension.Grids => "Ship " + key.ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Owners => "Player " + key.ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Factions => "F" + key.ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Mods => "Mod: Preview " + key.ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Rpcs or HistoryDimension.RpcsSent => "MyCubeGrid.OnPreviewRpc" + (key % 4).ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.BlockTypes => "BlockType" + (key % 5).ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.BlockCounts => "MyObjectBuilder_" + PreviewTypes[(int)((((key - FirstTypeKey) / TypeKeyStep) + PreviewTypes.Length - 1) % PreviewTypes.Length)],
+        HistoryDimension.Definitions => "Definition" + (key % 7).ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Scripts => "Script " + key.ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Session => "SessionComponent" + (key % 5).ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Logic => "GameLogic" + (key % 5).ToString(CultureInfo.InvariantCulture),
+        HistoryDimension.Callbacks => "Callback" + (key % 5).ToString(CultureInfo.InvariantCulture),
+        _ => kind + " " + key.ToString(CultureInfo.InvariantCulture),
     };
+
+    // Monitor's measuring is one per process, so its hooks are set once, here.
+    private static void Hook(Action<LagReason, double> tripped)
+    {
+        LagWatch.Tripped = tripped;
+        Sweep.OwnerOf = key => 1L + (key % 3L);
+    }
 
     private void Run()
     {
@@ -280,12 +336,12 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
         ThreadBlocks.BindMainThread();
         HistoryWriter.StartedUtcTicks = DateTime.UtcNow.Ticks;
         FrameEngine.Start();
+        ThreadCpu.Reader = () => Interlocked.Read(ref _cpu);
         Calibration.Run();
         DetailController.Configure(s_sites);
         DetailController.SetMode(DetailMode.Grouped);
         LagWatch.Limits = new LagLimits { CooldownSeconds = 120 };
-        LagWatch.Tripped = OnLag;
-        Sweep.OwnerOf = key => 1L + (key % 3L);
+        Hook(OnLag);
 
         var world = default(World);
         long frame = 0L;
@@ -305,7 +361,17 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
             Markers.Flush();
 
             // A lag spell every couple of minutes, so the charts have something to show.
-            Thread.Sleep(frame % 7200L < 600L ? 30 : 16);
+            WaitForNextFrame(frame % 7200L < 600L ? 30 : 16);
+        }
+    }
+
+    // The time to the next frame, cut short when the host stops.
+    private void WaitForNextFrame(int milliseconds)
+    {
+        lock (_stopGate)
+        {
+            if (!_stopping)
+                System.Threading.Monitor.Wait(_stopGate, milliseconds);
         }
     }
 
@@ -313,9 +379,10 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
     {
         double wave = 1d + (0.4d * Math.Sin(frame / 600d));
         double lag = frame % 7200L < 600L ? 3d : 1d;
+        FrameEngine.OnFrameStart();
         long frameStart = Clock.Now();
 
-        TreeCounters.Calls[Scope.Components] = 1L;
+        TreeCounters.Calls![Scope.Components] = 1L;
 
         long physics = Ms(2.5d * wave * lag);
         long before = Ms(1.5d * wave);
@@ -333,7 +400,17 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
 
         RecordDetail();
 
-        FrameEngine.OnFrameEnd(frameStart - (physics + before + after + network + send + session));
+        // Made-up thread CPU time: the game thread runs most of its frame, and less of it during a lag spell, as if another
+        // program took the core. Part of that is waiting for a core, as Linux would report it.
+        long busy = physics + before + after + network + send + session;
+        long notRunning = (long)(busy * (lag > 1d ? 0.35d : 0.08d));
+        Interlocked.Add(ref _cpu, busy - notRunning);
+        // The share of wall time spent waiting for a core, which the host gives as a rate: the frame's wall time is its
+        // busy part and the wait before the next frame.
+        long wall = busy + (Clock.Frequency * (lag > 1d ? 30L : 16L) / 1000L);
+        ThreadCpu.SetQueueWaitShare(notRunning * 0.6d / wall);
+
+        FrameEngine.OnFrameEnd(frameStart - busy);
     }
 
     private void RecordDetail()
@@ -346,13 +423,15 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
                 for (long block = 0L; block < BlocksPerGrid; block += 4L)
                 {
                     long id = (grid * 1000L) + block;
-                    EntitySlot* created = Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Ms(0.004d * grid * (1d + _random.NextDouble())), gate);
+                    // Made-up garbage: the cheapest grid makes the most, as code that builds lists every frame would.
+                    long allocated = Allocations.Measuring ? (Grids + 1L - grid) * (grid == 2L ? 900L : 60L) : 0L;
+                    ref EntitySlot created = ref Recorder.AddEntity(Site.EntityBefore, Phase.Before, id, Ms(0.004d * grid * (1d + _random.NextDouble())), gate, out bool isCreated, allocated);
 
-                    if (created != null)
+                    if (isCreated)
                     {
-                        created->GridId = grid * 1000000L;
-                        created->OwnerId = 100L + (grid % 3L);
-                        created->DefinitionKey = EntityKeys.Pack((int)(block % 7L) + 1, 0x10000L * (1L + (block % 5L)));
+                        created.GridId = grid * 1000000L;
+                        created.OwnerId = 100L + (grid % 3L);
+                        created.DefinitionKey = EntityKeys.Pack((int)(block % 7L) + 1, 0x10000L * (1L + (block % 5L)));
                     }
                 }
             }
@@ -362,7 +441,7 @@ internal sealed unsafe class SimulatedServers : IMonitorServers, IDisposable
         if (gate != Gates.Closed)
         {
             for (long component = 1L; component <= 5L; component++)
-                Recorder.AddKey(Site.SessionBefore, SiteKeys.Pack(component, Site.SessionBefore), Ms(0.05d * component), gate);
+                Recorder.AddKey(Site.SessionBefore, SiteKeys.Pack(component, Site.SessionBefore), Ms(0.05d * component), gate, Allocations.Measuring ? 4096L / component : 0L);
         }
 
         for (int player = 1; player <= 5; player++)

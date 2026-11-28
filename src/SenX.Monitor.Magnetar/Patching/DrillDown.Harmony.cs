@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -33,7 +34,7 @@ internal static partial class DrillDown
     /// labels and exception blocks move to the first new instruction, the same as Monitor's own
     /// patches. A site that doesn't fit is left alone, and the method still runs as written.
     /// </summary>
-    internal static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+    internal static List<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
     {
         LocalBuilder whole = generator.DeclareLocal(typeof(long));
         LocalBuilder started = generator.DeclareLocal(typeof(long));

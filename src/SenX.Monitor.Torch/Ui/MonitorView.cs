@@ -1,11 +1,12 @@
+#nullable enable
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Microsoft.Extensions.Logging;
 using SenX.Monitor.Services;
 using SenX.Monitor.Torch.Ui.Tabs;
+using SenX.Monitor.Torch.Web;
 
 namespace SenX.Monitor.Torch.Ui;
 
@@ -30,7 +31,6 @@ public sealed class MonitorView : UserControl
         ("7 days", 10080),
     ];
 
-    private readonly CancellationTokenSource _closing = new();
     private readonly DispatcherTimer _clock;
     private readonly TabControl _tabs = new();
     private readonly ComboBox _range = new() { Width = 110d };
@@ -49,6 +49,9 @@ public sealed class MonitorView : UserControl
     private bool _loading = true;
     private int _second;
     private int _faults;
+
+    // What the last click on "Open full charts" said went wrong, so a later click that works can take it away.
+    private string? _boardFault;
 
     public MonitorView(MonitorServices services, Func<string?>? problem = null)
     {
@@ -103,8 +106,11 @@ public sealed class MonitorView : UserControl
 
     public bool Live => _live.IsChecked == true;
 
-    /// <summary>Ends with the page, so a wait can stop.</summary>
-    public CancellationToken Closing => _closing.Token;
+    /// <summary>
+    /// Ends as the plugin closes, which is also when the page goes, so a wait can stop. The services own it, because
+    /// the page only ever stops just before they're disposed.
+    /// </summary>
+    public CancellationToken Closing => Services.ApplicationStopping;
 
     private MonitorTab? Current => (_tabs.SelectedItem as TabItem)?.Content as MonitorTab;
 
@@ -112,7 +118,6 @@ public sealed class MonitorView : UserControl
     public void Stop()
     {
         _clock.Stop();
-        _closing.Cancel();
         Dispatcher.UnhandledException -= OnUnhandled;
     }
 
@@ -121,14 +126,14 @@ public sealed class MonitorView : UserControl
     // only takes what came from Monitor's own code.
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs failure)
     {
-        if (failure.Exception.StackTrace?.Contains("SenX.Monitor") != true)
+        if (failure.Exception.StackTrace?.Contains("SenX.Monitor", StringComparison.Ordinal) != true)
             return;
 
         failure.Handled = true;
         _fault.Text = "Part of this page failed. Torch's log has the details, and the server isn't affected.";
 
         if (++_faults <= MostFaultsLogged)
-            MonitorLogSink.Write?.Invoke("A Monitor page failed.", failure.Exception);
+            MonitorLogSink.Error(nameof(MonitorView), "A Monitor page failed.", failure.Exception);
     }
 
     /// <summary>Goes to the Inside tab, looking for this.</summary>
@@ -190,20 +195,51 @@ public sealed class MonitorView : UserControl
     // stays on show, because a server may have no browser to open, and it can be copied into one that's elsewhere on this computer.
     private void OpenBoard()
     {
+        ushort port;
+        string secret;
+
+        // An earlier click's notice goes, but never one about something else on the page.
+        BoardFault(null);
+
         try
         {
-            string address = Services.BoardAddress();
+            BoardWebServer board = Services.Board();
+            port = board.Port;
+            secret = board.Secret;
+        }
+        catch (Exception exception)
+        {
+            // There's no address to show, because nothing is listening.
+            BoardFault("The full charts' web server couldn't start on this computer. Torch's log says why.");
+            MonitorLogSink.Error(nameof(MonitorView), "Monitor couldn't start the full charts' web server.", exception);
+            return;
+        }
 
-            _boardLink.Text = address;
-            _boardLink.Visibility = Visibility.Visible;
+        // Built here, so what's opened can only ever be this computer's own address. A port has no culture to format by.
+        string address = $"http://127.0.0.1:{port}/{secret}/{BoardPage.PageRoute}";
+        _boardLink.Text = address;
+        _boardLink.Visibility = Visibility.Visible;
 
+        try
+        {
             Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
         }
         catch (Exception exception)
         {
-            _fault.Text = "Couldn't open a browser here. Copy the address next to the button into one on this computer.";
-            MonitorLogSink.Write?.Invoke("Monitor couldn't open the full charts.", exception);
+            BoardFault("Couldn't open a browser here. Copy the address next to the button into one on this computer.");
+            MonitorLogSink.Warning(nameof(MonitorView), "Monitor couldn't open a browser for the full charts.", exception);
         }
+    }
+
+    // Shows what went wrong opening the full charts, or with null takes away what an earlier click showed.
+    private void BoardFault(string? text)
+    {
+        if (text != null)
+            _fault.Text = text;
+        else if (_boardFault != null && string.Equals(_fault.Text, _boardFault, StringComparison.Ordinal))
+            _fault.Text = null;
+
+        _boardFault = text;
     }
 
     // Building a tab waits until it's first opened, so tabs nobody looks at take no memory.
@@ -305,7 +341,7 @@ public sealed class MonitorView : UserControl
             : null;
 
         _lag.Text = Current is not IncidentsTab && Services.Incidents.OpenSince(Server.HistoryId) is { } since
-            ? "Monitor noticed lag at " + since.ToLocalTime().ToString("T", CultureInfo.CurrentCulture) + " and it hasn't recovered yet. The Incidents tab has what's known so far."
+            ? "Monitor noticed lag at " + Look.Clock(since) + " and it hasn't recovered yet. The Incidents tab has what's known so far."
             : null;
     }
 }

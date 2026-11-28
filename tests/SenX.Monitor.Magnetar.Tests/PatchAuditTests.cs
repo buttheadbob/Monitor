@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -31,6 +32,7 @@ public static class AuditTarget
 
         while (Stopwatch.GetTimestamp() < until)
         {
+            // Busy on purpose, so the audit has time to measure.
         }
     }
 }
@@ -126,9 +128,9 @@ public sealed class PatchAuditTests : IDisposable
 
         AuditRow row = Assert.Single(Result().Rows);
         Assert.True(row.CallsPerFrame > 0d);
-        Assert.True(row.PostfixMs > row.PrefixMs, $"The postfix takes twice as long as the prefix, but they read {row.PostfixMs} and {row.PrefixMs} ms, with {row.OriginalMs} for the original at {row.CallsPerFrame} calls.");
+        Assert.True(row.PostfixMs > row.PrefixMs, $"The postfix takes twice as long as the prefix, but they read {row.PostfixMs.ToString(CultureInfo.InvariantCulture)} and {row.PrefixMs.ToString(CultureInfo.InvariantCulture)} ms, with {row.OriginalMs.ToString(CultureInfo.InvariantCulture)} for the original at {row.CallsPerFrame.ToString(CultureInfo.InvariantCulture)} calls.");
         Assert.True(row.PrefixMs > row.OriginalMs, "The original does almost nothing.");
-        Assert.Contains("SenX.Monitor.Magnetar.Tests", row.Plugins);
+        Assert.Contains("SenX.Monitor.Magnetar.Tests", row.Plugins, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -139,7 +141,7 @@ public sealed class PatchAuditTests : IDisposable
         Finish(AuditTarget.Work);
 
         Assert.DoesNotContain(Harmony.GetPatchInfo(s_work)!.Owners, owner => owner == PatchAudit.HarmonyId);
-        Assert.Contains(PluginId, Harmony.GetPatchInfo(s_work)!.Owners);
+        Assert.Contains(PluginId, Harmony.GetPatchInfo(s_work)!.Owners, StringComparer.Ordinal);
     }
 
     [Fact]

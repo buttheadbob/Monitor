@@ -8,7 +8,6 @@
     <AssemblyName>TorchPreview</AssemblyName>
     <RootNamespace>TorchPreview</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <TorchDir Condition="'$(TorchDir)' == ''">$(DS64)\..</TorchDir>

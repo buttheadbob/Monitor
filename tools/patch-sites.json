@@ -1,0 +1,1179 @@
+{
+  "schema": 1,
+  "callers": [
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Platform.Game",
+      "method": "RunSingleFrame",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "791c262d7f0a66fa",
+        "torch": "791c262d7f0a66fa"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Platform.Game",
+          "method": "UpdateInternal",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Platform.Game",
+      "method": "UpdateInternal",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "34a0b5b3bbf34299",
+        "torch": "34a0b5b3bbf34299"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Platform.Game",
+          "method": "Update",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.MySandboxGame",
+      "method": "Update",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "f15f3f8f4fddb9ef",
+        "torch": "f15f3f8f4fddb9ef"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.MySandboxGame",
+          "method": "ProcessInvoke",
+          "parameters": 1,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Multiplayer.MyTransportLayer",
+          "method": "Tick",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Networking.MyGameService",
+          "method": "Update",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Networking.MyNetworkMonitor",
+          "method": "Update",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Networking.MyNetworkReader",
+          "method": "Process",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Multiplayer.MyMultiplayerBase",
+          "method": "ReportReplicatedObjects",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.World.MySession",
+          "method": "Update",
+          "parameters": 1,
+          "expected": 1
+        },
+        {
+          "type": "VRage.Plugins.IPlugin",
+          "method": "Update",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.World.MySession",
+      "method": "Update",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "9aa4cfc66f35e58b",
+        "torch": "129257f447ad0f4b"
+      },
+      "sites": [
+        {
+          "type": "VRage.Network.MyReplicationLayer",
+          "method": "UpdateClientStateGroups",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "ParallelTasks.IWorkScheduler",
+          "method": "WaitForTasksToFinish",
+          "parameters": 1,
+          "expected": 1
+        },
+        {
+          "type": "ParallelTasks.Parallel",
+          "method": "RunCallbacks",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "VRage.Network.MyReplicationLayer",
+          "method": "UpdateBefore",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.World.MySession",
+          "method": "UpdateComponents",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Multiplayer.MyGpsCollection",
+          "method": "Update",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Multiplayer.MyMultiplayerBase",
+          "method": "Tick",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Multiplayer.MyPlayerCollection",
+          "method": "SendDirtyBlockLimits",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Multiplayer.MyMultiplayerBase",
+      "method": "Tick",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "b06e4e4d61aaae80",
+        "torch": "b06e4e4d61aaae80"
+      },
+      "sites": [
+        {
+          "type": "VRage.Network.MyReplicationLayer",
+          "method": "SendUpdate",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Networking.MyNetworkWriter",
+      "method": "SendAll",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "7bfc52a95fa93a2d",
+        "torch": "7bfc52a95fa93a2d"
+      },
+      "sites": [
+        {
+          "type": "VRage.GameServices.IMyPeer2Peer",
+          "method": "SendPacket",
+          "parameters": 5,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Networking.MyReceiveQueue",
+      "method": "ReceiveOne",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "12323b982f31c611",
+        "torch": "12323b982f31c611"
+      },
+      "sites": [
+        {
+          "type": "VRage.GameServices.IMyPeer2Peer",
+          "method": "ReadPacket",
+          "parameters": 4,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage",
+      "type": "VRage.Network.MyReplicationServer",
+      "method": "OnEvent",
+      "parameters": 6,
+      "fingerprint": {
+        "harmony": "e20dc7025a92501d",
+        "torch": "01e3d71d5c7331b5"
+      },
+      "sites": [
+        {
+          "type": "VRage.Network.MyReplicationLayer",
+          "method": "Invoke",
+          "parameters": 6,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage",
+      "type": "VRage.Network.MyReplicationServer",
+      "method": "DispatchEvent",
+      "parameters": 5,
+      "fingerprint": {
+        "harmony": "12c2cd6f18de45bc",
+        "torch": "0be93a025a9ac70c"
+      },
+      "sites": [
+        {
+          "type": "VRage.Network.MyReplicationServer",
+          "method": "DispatchEvent",
+          "parameters": 3,
+          "parameterTypes": [
+            null,
+            "List`1",
+            null
+          ],
+          "expected": 1
+        },
+        {
+          "type": "VRage.Network.MyReplicationServer",
+          "method": "DispatchEvent",
+          "parameters": 3,
+          "parameterTypes": [
+            null,
+            "MyClient",
+            null
+          ],
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Physics.MyPhysics",
+      "method": "Simulate",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "442d843bb279e879",
+        "torch": "442d843bb279e879"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "SimulateInternal",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Physics.MyPhysics",
+      "method": "StepWorldsInternal",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "ff62fc77eaf37a8d",
+        "torch": "ff62fc77eaf37a8d"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "StepWorldsParallel",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Physics.MyPhysics",
+      "method": "StepWorldsParallel",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "9d8c392d655e5b36",
+        "torch": "9d8c392d655e5b36"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "IsClusterActive",
+          "parameters": 2,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Engine.Physics.MyPhysics",
+      "method": "SimulateInternal",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "b5fe7cda0a2c9540",
+        "torch": "b5fe7cda0a2c9540"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "ExecuteParallelRayCasts",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "StepWorlds",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "UpdateActiveRigidBodies",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "UpdateCharacters",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Engine.Physics.MyPhysics",
+          "method": "EnsureClusterSpace",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyEntities",
+      "method": "UpdateBeforeSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "57f5e7c0c24e196d",
+        "torch": "57f5e7c0c24e196d"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyUpdateOrchestrator",
+          "method": "DispatchBeforeSimulation",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyEntities",
+      "method": "UpdateAfterSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "2dae3e4113cb18ba",
+        "torch": "2dae3e4113cb18ba"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyUpdateOrchestrator",
+          "method": "DispatchAfterSimulation",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyEntities",
+          "method": "DeleteRememberedEntities",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyEntities",
+      "method": "Simulate",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "3fe62b99fb1c5f6b",
+        "torch": "3fe62b99fb1c5f6b"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyUpdateOrchestrator",
+          "method": "DispatchSimulate",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyEntities",
+      "method": "UpdateOnceBeforeFrame",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "910d4282f0354f79",
+        "torch": "910d4282f0354f79"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyUpdateOrchestrator",
+          "method": "DispatchOnceBeforeFrame",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "DispatchBeforeSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "f5c21b43154214c1",
+        "torch": "f5c21b43154214c1"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "PerformParallelUpdate",
+          "parameters": 1,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "ProcessInvokeLater",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateBeforeSimulation10",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateBeforeSimulation100",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "DispatchAfterSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "2cf0b11f817b01f1",
+        "torch": "2cf0b11f817b01f1"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "PerformParallelUpdate",
+          "parameters": 1,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "ProcessInvokeLater",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateAfterSimulation",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateAfterSimulation10",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+          "method": "UpdateAfterSimulation100",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateBeforeSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "758d0d074664ebf7",
+        "torch": "758d0d074664ebf7"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateBeforeSimulation10",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "c8a284c229b8da73",
+        "torch": "c8a284c229b8da73"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateBeforeSimulation10",
+          "parameters": 0,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateBeforeSimulation100",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "1b1b3445ffb8fae7",
+        "torch": "1b1b3445ffb8fae7"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateBeforeSimulation100",
+          "parameters": 0,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateAfterSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "a5a9bc016635a8f3",
+        "torch": "a5a9bc016635a8f3"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateAfterSimulation",
+          "parameters": 0,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateAfterSimulation10",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "de2609829e7ead78",
+        "torch": "de2609829e7ead78"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateAfterSimulation10",
+          "parameters": 0,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "UpdateAfterSimulation100",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "37b98b9555dfe544",
+        "torch": "37b98b9555dfe544"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateAfterSimulation100",
+          "parameters": 0,
+          "expected": 2
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "DispatchSimulate",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "e92c25c694172323",
+        "torch": "e92c25c694172323"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "Simulate",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "DispatchOnceBeforeFrame",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "55eb3169a6a87dfc",
+        "torch": "18b63d9c81cdef69"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.MyEntity",
+          "method": "UpdateOnceBeforeFrame",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "ParallelUpdateHandlerBeforeSimulation",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "caa56ba1473644c2",
+        "torch": "caa56ba1473644c2"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyParallelUpdateable",
+          "method": "UpdateBeforeSimulationParallel",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "ParallelUpdateHandlerAfterSimulation",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "5d8734803a71554f",
+        "torch": "5d8734803a71554f"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.IMyParallelUpdateable",
+          "method": "UpdateAfterSimulationParallel",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyParallelEntityUpdateOrchestrator",
+      "method": "ProcessInvokeLater",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "a4ac09f754ea39dc",
+        "torch": "a4ac09f754ea39dc"
+      },
+      "sites": [
+        {
+          "type": "System.Action",
+          "method": "Invoke",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.World.MySession",
+      "method": "UpdateComponents",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "775d4689c566a32c",
+        "torch": "775d4689c566a32c"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Components.MySessionComponentBase",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "VRage.Game.Components.MySessionComponentBase",
+          "method": "Simulate",
+          "parameters": 0,
+          "expected": 1
+        },
+        {
+          "type": "VRage.Game.Components.MySessionComponentBase",
+          "method": "UpdateAfterSimulation",
+          "parameters": 0,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCubeGrid",
+      "method": "Dispatch",
+      "parameters": 2,
+      "fingerprint": {
+        "harmony": "d1d5c6ee28ba2e77",
+        "torch": "d1d5c6ee28ba2e77"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.MyCubeGrid",
+          "method": "Invoke",
+          "parameters": 2,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.Blocks.MyProgrammableBlock",
+      "method": "ExecuteCode",
+      "parameters": 3,
+      "fingerprint": {
+        "harmony": "95621a8d8dd37445",
+        "torch": "95621a8d8dd37445"
+      },
+      "sites": [
+        {
+          "type": "Sandbox.Game.Entities.Blocks.MyProgrammableBlock",
+          "method": "RunSandboxedProgramAction",
+          "parameters": 2,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateBeforeSimulation",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "85ef80f28ec61537",
+        "torch": "85ef80f28ec61537"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateBeforeSimulation10",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "08b6be00d524ed3e",
+        "torch": "08b6be00d524ed3e"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateBeforeSimulation100",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "7f21914dafa43366",
+        "torch": "7f21914dafa43366"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateAfterSimulation",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "64078495a5708562",
+        "torch": "64078495a5708562"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateAfterSimulation10",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "9adec5355288776b",
+        "torch": "9adec5355288776b"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateAfterSimulation100",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "df383671734d5b1b",
+        "torch": "df383671734d5b1b"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "Sandbox.Game",
+      "type": "Sandbox.Game.Entities.MyCompositeGameLogicComponent",
+      "method": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent.UpdateOnceBeforeFrame",
+      "parameters": 1,
+      "fingerprint": {
+        "harmony": "6770d8b72e982a8e",
+        "torch": "6770d8b72e982a8e"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateOnceBeforeFrame",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateBeforeSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "8323369d0905cb9d",
+        "torch": "8323369d0905cb9d"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateBeforeSimulation10",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "c22f5c941f4d9473",
+        "torch": "c22f5c941f4d9473"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateBeforeSimulation100",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "3c8e5e5e7ef1bc8c",
+        "torch": "3c8e5e5e7ef1bc8c"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateAfterSimulation",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "708a96ed98157328",
+        "torch": "708a96ed98157328"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateAfterSimulation10",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "bb61f30021ceec99",
+        "torch": "bb61f30021ceec99"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateAfterSimulation100",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "2b161c53b3b0f511",
+        "torch": "2b161c53b3b0f511"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyEntity",
+      "method": "UpdateOnceBeforeFrame",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "baf5f642e67f0dfc",
+        "torch": "baf5f642e67f0dfc"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateOnceBeforeFrame",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "assembly": "VRage.Game",
+      "type": "VRage.Game.Entity.MyGameLogic",
+      "method": "UpdateOnceBeforeFrame",
+      "parameters": 0,
+      "fingerprint": {
+        "harmony": "aa54be66ee698659",
+        "torch": "5c14e69958c22c70"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateOnceBeforeFrame",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateBeforeSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "375f6479e819b94f",
+        "torch": "375f6479e819b94f"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateBeforeSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "17faff5f4101038e",
+        "torch": "17faff5f4101038e"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateBeforeSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "e5fc06c2ab23b26e",
+        "torch": "e5fc06c2ab23b26e"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateBeforeSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateAfterSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "77516f31b0ac192a",
+        "torch": "77516f31b0ac192a"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateAfterSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "179e75cf9a70cc5b",
+        "torch": "179e75cf9a70cc5b"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation10",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "lambdaIn": {
+        "assembly": "VRage.Game",
+        "type": "VRage.Game.Entity.MyGameLogic",
+        "method": "UpdateAfterSimulation",
+        "parameters": 0
+      },
+      "fingerprint": {
+        "harmony": "a30130e688d5b8e3",
+        "torch": "a30130e688d5b8e3"
+      },
+      "sites": [
+        {
+          "type": "VRage.Game.Entity.EntityComponents.Interfaces.IMyGameLogicComponent",
+          "method": "UpdateAfterSimulation100",
+          "parameters": 1,
+          "expected": 1
+        }
+      ]
+    }
+  ]
+}

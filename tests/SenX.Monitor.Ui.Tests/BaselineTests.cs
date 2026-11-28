@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -17,22 +17,30 @@ public sealed class BaselineTests : IDisposable
     public BaselineTests()
     {
         var settings = new MonitorSettings(_directory);
-        _store = new HistoryStore(_directory, settings, NullLogger<HistoryStore>.Instance);
-        _baselines = new MonitorBaselines(_store, settings, NullLogger<MonitorBaselines>.Instance);
+        _store = new HistoryStore(_directory, settings, NoLog.Instance);
+        _baselines = new MonitorBaselines(_store, settings, NoLog.Instance);
     }
 
+    // Something can hold a file for a moment after the store lets go of it, so this tries again for a while, and a
+    // folder that still won't go then fails the test with the reason.
     public void Dispose()
     {
-        for (int attempt = 1; Directory.Exists(_directory); attempt++)
+        if (!SpinWait.SpinUntil(() => Deleted(_directory), TimeSpan.FromSeconds(5)))
+            Directory.Delete(_directory, recursive: true);
+    }
+
+    private static bool Deleted(string directory)
+    {
+        try
         {
-            try
-            {
-                Directory.Delete(_directory, recursive: true);
-            }
-            catch (IOException) when (attempt < 100)
-            {
-                Thread.Sleep(50);
-            }
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
         }
     }
 
@@ -63,7 +71,7 @@ public sealed class BaselineTests : IDisposable
             batch.Rollups.Add(Row(started, hour.AddMinutes(60), 1U));
         }
 
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
     }
 
     private void Recently(uint physicsMs)
@@ -74,7 +82,7 @@ public sealed class BaselineTests : IDisposable
         for (int second = 0; second < 60; second++)
             batch.Rollups.Add(Row(started, _now.AddSeconds(second - 60), physicsMs));
 
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
     }
 
     private BaselineRow Physics() => _baselines.Report(Server, _now).Rows.Single(row => row.Name == "Physics");
@@ -184,7 +192,7 @@ public sealed class HistoryWindowsTests : IDisposable
 
     public HistoryWindowsTests()
     {
-        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
         _windows = new HistoryWindows(_store);
     }
 
@@ -214,7 +222,7 @@ public sealed class HistoryWindowsTests : IDisposable
             });
         }
 
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -252,7 +260,7 @@ public sealed class HistoryWindowsTests : IDisposable
             [new WindowRow("A", 0L, 1d, 0d, 0d, 0d, 1d), new WindowRow("B", 0L, 2d, 0d, 0d, 0d, 1d), new WindowRow("Gone", 0L, 5d, 0d, 0d, 0d, 1d)],
             [new WindowRow("A", 0L, 1.5d, 0d, 0d, 0d, 1d), new WindowRow("B", 0L, 5d, 0d, 0d, 0d, 1d)]);
 
-        Assert.Equal(["B", "A", "Gone"], rows.Select(row => row.Name));
+        Assert.Equal(["B", "A", "Gone"], rows.Select(row => row.Name), StringComparer.Ordinal);
         Assert.Equal(3d, rows[0].Change!.Value, 6);
         Assert.Null(rows[2].Change);
     }
@@ -274,7 +282,7 @@ public sealed class HistoryWindowsTests : IDisposable
             });
         }
 
-        _store.Add(Server, old, (_, key) => key.ToString());
+        _store.Add(Server, old, (_, key) => key.ToString(CultureInfo.InvariantCulture));
 
         DateTime started = new(old.StartedUtcTicks, DateTimeKind.Utc);
 
@@ -287,9 +295,9 @@ public sealed class HistoryWindowsTests : IDisposable
         var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
         batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Grids, Key = 77L, MainUnits = 10000U });
         batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Session, Key = 88L, MainUnits = 10000U });
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
 
-        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NullLogger<HistoryStore>.Instance);
+        var reopened = new HistoryStore(_directory, new MonitorSettings(_directory), NoLog.Instance);
 
         Assert.Equal(77L, Assert.Single(reopened.Groups(Server, HistoryDimension.Grids, _started.AddMinutes(-1), _started.AddMinutes(1))).Key);
         Assert.Equal(0L, Assert.Single(reopened.Groups(Server, HistoryDimension.Session, _started.AddMinutes(-1), _started.AddMinutes(1))).Key);
@@ -300,7 +308,7 @@ public sealed class HistoryWindowsTests : IDisposable
     {
         var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
         batch.Groups.Add(new HistoryGroup { UnitsSinceStart = 1L, Dimension = HistoryDimension.Grids, Key = 77L, MainUnits = 30000U });
-        _store.Add(Server, batch, (_, key) => key.ToString());
+        _store.Add(Server, batch, (_, key) => key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Equal(3f, _store.LatestGridCost(Server, 77L)!.MainMs, 3);
         Assert.Null(_store.LatestGridCost(Server, 5L));
@@ -311,11 +319,11 @@ public sealed class HistoryWindowsTests : IDisposable
     {
         var first = new HistoryBatch { StartedUtcTicks = _started.Ticks };
         first.Groups.Add(new HistoryGroup { UnitsSinceStart = 1L, Dimension = HistoryDimension.Grids, Key = 77L });
-        _store.Add(Server, first, (_, key) => key.ToString());
+        _store.Add(Server, first, (_, key) => key.ToString(CultureInfo.InvariantCulture));
 
         var second = new HistoryBatch { StartedUtcTicks = _started.Ticks };
         second.Groups.Add(new HistoryGroup { UnitsSinceStart = 2L, Dimension = HistoryDimension.Grids, Key = 5L });
-        _store.Add(Server, second, (_, key) => key.ToString());
+        _store.Add(Server, second, (_, key) => key.ToString(CultureInfo.InvariantCulture));
 
         Assert.Null(_store.LatestGridCost(Server, 77L));
     }

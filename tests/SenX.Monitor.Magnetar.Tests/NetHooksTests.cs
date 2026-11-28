@@ -38,14 +38,28 @@ public sealed class FakeNetwork : IMyPeer2Peer
 
     public event Action<ulong> SessionRequest
     {
-        add { }
-        remove { }
+        add
+        {
+            // The fake never raises it.
+        }
+
+        remove
+        {
+            // Nothing was kept.
+        }
     }
 
     public event Action<ulong, string> ConnectionFailed
     {
-        add { }
-        remove { }
+        add
+        {
+            // The fake never raises it.
+        }
+
+        remove
+        {
+            // Nothing was kept.
+        }
     }
 
     public bool SendPacket(ulong remoteUser, byte[] data, int byteCount, MyP2PMessageEnum msgType, int channel)
@@ -338,7 +352,7 @@ public sealed class NetHooksTests
         const int Shift = 4;
         const int Calls = 16000;
 
-        object plugin = new FakePlugin();
+        using var plugin = new FakePlugin();
         Gates.Open(Site.PluginUpdate, Shift);
 
         try
@@ -348,9 +362,9 @@ public sealed class NetHooksTests
             for (int i = 0; i < Calls; i++)
             {
                 Sampler.NextFrame();
-                PluginUpdateShims.Prefix(plugin, out long state);
+                PluginUpdateShims.Prefix(plugin, out PluginUpdateStart state);
 
-                if (state != 0L)
+                if (state.Started != 0L)
                     timed++;
             }
 
@@ -365,7 +379,7 @@ public sealed class NetHooksTests
     [Fact]
     public void An_unsampled_plugin_update_is_always_timed()
     {
-        object plugin = new FakePlugin();
+        using var plugin = new FakePlugin();
         Gates.Open(Site.PluginUpdate, 0);
 
         try
@@ -373,14 +387,47 @@ public sealed class NetHooksTests
             for (int i = 0; i < 100; i++)
             {
                 Sampler.NextFrame();
-                PluginUpdateShims.Prefix(plugin, out long state);
+                PluginUpdateShims.Prefix(plugin, out PluginUpdateStart state);
 
-                Assert.NotEqual(0L, state);
+                Assert.NotEqual(0L, state.Started);
             }
         }
         finally
         {
             Gates.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Who_allocates_counts_what_a_plugin_s_update_allocates()
+    {
+        // A plugin's Update runs outside every other timed call, so its bytes are counted here or nowhere.
+        ThreadBlocks.Initialize(new DetailLayout { MainSlots = 1 << 8, WorkerSlots = 1 << 6, KeySlots = 1 << 6, SlowEntries = 1 << 4, WorkerBlocks = 2 });
+        ThreadBlocks.AddAllocationTables();
+        ThreadBlocks.ClearAll();
+        ThreadBlocks.BeginPeriod();
+        ThreadBlocks.BindMainThread();
+        Allocations.Enabled = true;
+        Gates.Open(Site.PluginUpdate, 0);
+        using var plugin = new FakePlugin();
+
+        try
+        {
+            Assert.True(Allocations.Measuring);
+            PluginUpdateShims.Prefix(plugin, out PluginUpdateStart state);
+            byte[] garbage = new byte[1 << 20];
+            PluginUpdateShims.Postfix(state, plugin);
+            GC.KeepAlive(garbage);
+
+            ThreadBlock block = ThreadBlocks.Current()!;
+            long key = SiteKeys.Pack(typeof(FakePlugin).TypeHandle.Value.ToInt64(), Site.PluginUpdate);
+            Assert.True(block.Keys.At(block.Keys.Claim(key, out _)).AllocBytes >= 1L << 20);
+        }
+        finally
+        {
+            Allocations.Enabled = false;
+            Gates.CloseAll();
+            ThreadBlocks.ClearAll();
         }
     }
 }

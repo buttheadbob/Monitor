@@ -2,17 +2,17 @@
 
 ### Does Monitor slow down my server?
 
-Very little. The always-on frame tree costs a few microseconds per frame. Background detail costs at most about 2% of a frame while a group is measured, and less on most servers. `!monitor status` shows Monitor's own cost under "Own cost".
+Very little, and Monitor shows how much. `!monitor status` shows what the always-on frame tree costs under "Own cost", and what background detail costs under "Detail timing". Background detail keeps each group's timing to about 2% of a frame: a group that costs more is sampled on its next turn.
 
 Runs and `everything` time every call, so they cost more while they last. Every run reply says how much timing added.
 
 ### Does Monitor cause garbage collection pauses?
 
-No. The measuring code keeps its data in native memory and creates no garbage while it runs.
+No. The measuring code keeps its data in arrays it allocates once, when the world is ready, and reuses for as long as the server runs, so its own work creates no garbage while it runs. The runtime itself can allocate a few hundred bytes to a few kilobytes on that thread once or twice in a day, which Monitor's day-long test allows for. Who allocates gets its arrays the first time you turn it on, and keeps them.
 
 ### Does Monitor write to the server's disk?
 
-The Magnetar plugin writes nothing to disk. Quasar writes history to its own `monitor` folder.
+The Magnetar plugin writes no files of its own. On a standalone Magnetar server, Magnetar keeps the state that plugins share in its `PluginState` folder (`records.json` and `owner.lock`), because Monitor offers its API to other plugins there. Quasar writes history to its own `monitor` folder.
 
 ### Do I need Quasar?
 
@@ -20,7 +20,7 @@ No. Without Quasar, every chat command works and the server keeps about one hour
 
 ### Does it work on Linux?
 
-Yes, on Magnetar Interim servers. It also works on Windows, with Legacy and Interim.
+Monitor is built for Magnetar Interim servers on Linux, and for Legacy and Interim on Windows. On Linux it reads the game thread's CPU time with the system calls the README's security notes list.
 
 ### Does it work with Torch?
 
@@ -40,7 +40,7 @@ Background numbers measure one group of related work at a time, for almost no co
 
 ### Why do the lists in `diagnose` add up to more than the frame?
 
-Some lists overlap. A script runs inside its block's update, so its time is in "Top scripts" and in its grid. Players and factions are another way to group the same grids. Compare rows inside one list, not across lists.
+Some lists overlap. A script that runs on its own schedule is run by the game's script component, so its time is in "Top scripts" and not in its grid's row. Players and factions are another way to group the same grids. Compare rows inside one list, not across lists. See [Lag from a slow script](Lag-slow-script#a-script-is-not-counted-in-its-grid).
 
 ### Why was a long freeze not reported?
 
@@ -48,7 +48,7 @@ It was probably a join hitch, a spike right after a world save, or it came durin
 
 ### Can players see other players' grids?
 
-No. `!monitor mine` and `!monitor test` show only the player's own grids. A rank is a number such as "12 of 340", with no names.
+No. `!monitor mine` and `!monitor test` show only the player's own grids. A rank is a number such as "12/340", with no names.
 
 ### Can players lag the server with `!monitor test`?
 
@@ -60,11 +60,15 @@ No.
 
 ### Is the Discord webhook address safe?
 
-Monitor never shows it on a page and never writes it to a log. It is stored in Quasar's `monitor/settings.json`, so protect that file.
+Monitor never shows it on a page and never writes it to a log. It is stored in Quasar's `monitor/settings.json`, so protect that file. Posts always go to `discord.com`: only the webhook's id, token and thread are taken from the address.
+
+### Does Monitor still work after a game update?
+
+Yes. A changed method is skipped and everything else keeps working, and `!monitor health` lists what was skipped. Developers check every patch site against the new game build with PatchCheck, a separate tool that does this without running a server, as [Install](Install#after-a-game-update) says.
 
 ### Can I use Monitor's data in my own plugin?
 
-Yes. See [API](API).
+Yes. A Quasar plugin uses the API directly, and a server plugin on Magnetar asks through PluginSdk's message channel. See [API](API).
 
 ### Where do I report a bug?
 

@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Microsoft.Extensions.Logging.Abstractions;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
@@ -10,6 +10,8 @@ namespace SenX.Monitor.Ui.Tests;
 
 public sealed class BoardBuilderTests : IDisposable
 {
+    private static readonly JsonSerializerOptions s_web = new(JsonSerializerDefaults.Web);
+
     private const string Server = "server-1";
     private const string Other = "server-2";
 
@@ -23,7 +25,7 @@ public sealed class BoardBuilderTests : IDisposable
     {
         var settings = new MonitorSettings(_directory);
 
-        _store = new HistoryStore(_directory, settings, NullLogger<HistoryStore>.Instance);
+        _store = new HistoryStore(_directory, settings, NoLog.Instance);
         _boards = new BoardBuilder(_store, _servers, settings);
         _servers.Servers.Add(new MonitorServer(Server, "Alpha", Server));
     }
@@ -37,8 +39,8 @@ public sealed class BoardBuilderTests : IDisposable
     private static string Name(HistoryDimension kind, long key) => kind switch
     {
         HistoryDimension.Mods => key == 1L ? "Big Mod" : "Small Mod",
-        HistoryDimension.ModParts => ModNames.Part("Big Mod", "Part " + key),
-        _ => "Grid " + key,
+        HistoryDimension.ModParts => ModNames.Part("Big Mod", "Part " + key.ToString(CultureInfo.InvariantCulture)),
+        _ => "Grid " + key.ToString(CultureInfo.InvariantCulture),
     };
 
     [Fact]
@@ -134,7 +136,7 @@ public sealed class BoardBuilderTests : IDisposable
 
         List<BoardPanel> panels = Board().Sections.SelectMany(section => section.Panels).ToList();
 
-        Assert.Equal(panels.Count, panels.Select(panel => panel.Id).Distinct().Count());
+        Assert.Equal(panels.Count, panels.Select(panel => panel.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.All(panels, panel => Assert.InRange(panel.Span, 1, 12));
     }
 
@@ -144,7 +146,7 @@ public sealed class BoardBuilderTests : IDisposable
         AddRollups(Server, 30);
         AddGroups(Server);
 
-        string json = JsonSerializer.Serialize(Board(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        string json = JsonSerializer.Serialize(Board(), s_web);
 
         using JsonDocument parsed = JsonDocument.Parse(json);
         Assert.Equal("Alpha", parsed.RootElement.GetProperty("title").GetString());
@@ -181,7 +183,7 @@ public sealed class BoardBuilderTests : IDisposable
 
         BoardHeat heat = Panel("heatGrids").Heat!;
 
-        Assert.Equal(["Grid 1", "Grid 2"], heat.Names.Order().ToList());
+        Assert.Equal(["Grid 1", "Grid 2"], heat.Names.Order(StringComparer.Ordinal).ToList());
         Assert.Equal(heat.Names.Count * heat.Columns, heat.Values.Length);
         Assert.Equal(120d, heat.Step, 0);
         Assert.Equal(3, heat.Columns);
@@ -264,20 +266,20 @@ public sealed class BoardBuilderTests : IDisposable
     {
         string page = BoardPage.Html("/_quasar/plugins/senx.monitor/");
 
-        Assert.Contains("src=\"/_quasar/plugins/senx.monitor/board.js\"", page);
-        Assert.Contains("data-api=\"../" + BoardPage.DataRoute + "\"", page);
-        Assert.DoesNotContain("<script>", page);
+        Assert.Contains("src=\"/_quasar/plugins/senx.monitor/board.js\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-api=\"../" + BoardPage.DataRoute + "\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script>", page, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_relative_asset_path_is_reached_from_the_page()
     {
-        Assert.Contains("href=\"../files/board.css\"", BoardPage.Html("files/"));
+        Assert.Contains("href=\"../files/board.css\"", BoardPage.Html("files/"), StringComparison.Ordinal);
     }
 
     [Fact]
     public void An_asset_path_is_encoded()
     {
-        Assert.Contains(WebUtility.HtmlEncode("\"x/") + "board.js", BoardPage.Html("\"x/"));
+        Assert.Contains(WebUtility.HtmlEncode("\"x/") + "board.js", BoardPage.Html("\"x/"), StringComparison.Ordinal);
     }
 }

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Threading;
 
@@ -6,6 +7,7 @@ namespace SenX.Monitor.Core;
 /// <summary>
 /// One low priority thread for work that walks a lot of memory, so the game thread never does.
 /// It sleeps between jobs and costs nothing while idle. One job at a time: callers take turns.
+/// It lives as long as the process: servers always restart in full, so there is no shutdown to stop it for.
 /// </summary>
 public static class Background
 {
@@ -54,10 +56,10 @@ public static class Background
 
     private static void Loop()
     {
-        while (true)
+        // Each turn waits for a job. The wait has no time limit, so it only ever ends with a job to do, and the thread
+        // lives as long as the process.
+        while (s_wake.WaitOne())
         {
-            s_wake.WaitOne();
-
             Action? work = Interlocked.Exchange(ref s_work, null);
             if (work != null)
                 Run(work);

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 
@@ -29,7 +30,7 @@ public enum DetailMode
 /// frames and every call inside it is timed. Runs on the game thread at the end of each frame,
 /// when workers are idle, so all open sites always see the same whole frames.
 /// </summary>
-public static unsafe class DetailController
+public static class DetailController
 {
     /// <summary>Frames in a turn. At least 100, so every Update100 entity is seen in its turn.</summary>
     public const int DefaultTurnFrames = 120;
@@ -238,7 +239,7 @@ public static unsafe class DetailController
     /// Works out how much to scale each site and phase up by, so a site measured for part of a period
     /// reads the same as if it had been measured for all of it. A site never measured scales to zero.
     /// </summary>
-    internal static void PeriodScales(long periodFrames, double* phaseScale, double* siteScale)
+    internal static void PeriodScales(long periodFrames, double[] phaseScale, double[] siteScale)
     {
         for (int site = 0; site < Gates.Capacity; site++)
             siteScale[site] = 0d;
@@ -304,7 +305,7 @@ public static unsafe class DetailController
         if (!ThreadBlocks.Ready)
             return;
 
-        ThreadBlock* main = ThreadBlocks.At(0);
+        ThreadBlock main = ThreadBlocks.At(0);
         int blocks = ThreadBlocks.Count;
 
         foreach (int site in s_sites)
@@ -314,15 +315,15 @@ public static unsafe class DetailController
 
             for (int b = 0; b < blocks; b++)
             {
-                ThreadBlock* block = ThreadBlocks.At(b);
-                samples += block->SiteSamples[site];
-                ticks += block->SiteTicks[site];
+                ThreadBlock block = ThreadBlocks.At(b);
+                samples += block.SiteSamples[site];
+                ticks += block.SiteTicks[site];
             }
 
             s_lastSamples[site] = samples;
             s_lastTicks[site] = ticks;
-            s_lastMainSamples[site] = main->SiteSamples[site];
-            s_lastMainTicks[site] = main->SiteTicks[site];
+            s_lastMainSamples[site] = main.SiteSamples[site];
+            s_lastMainTicks[site] = main.SiteTicks[site];
         }
     }
 
@@ -395,15 +396,15 @@ public static unsafe class DetailController
 
             for (int b = 0; b < blocks; b++)
             {
-                ThreadBlock* block = ThreadBlocks.At(b);
-                samples += block->SiteSamples[site];
-                ticks += block->SiteTicks[site];
+                ThreadBlock block = ThreadBlocks.At(b);
+                samples += block.SiteSamples[site];
+                ticks += block.SiteTicks[site];
             }
 
             // Block 0 belongs to the game thread, everything else ran on a worker.
-            ThreadBlock* main = ThreadBlocks.At(0);
-            long mainSamples = main->SiteSamples[site] - s_lastMainSamples[site];
-            long mainTicks = main->SiteTicks[site] - s_lastMainTicks[site];
+            ThreadBlock main = ThreadBlocks.At(0);
+            long mainSamples = main.SiteSamples[site] - s_lastMainSamples[site];
+            long mainTicks = main.SiteTicks[site] - s_lastMainTicks[site];
             s_lastMainSamples[site] += mainSamples;
             s_lastMainTicks[site] += mainTicks;
 
@@ -412,18 +413,20 @@ public static unsafe class DetailController
             s_lastSamples[site] = samples;
             s_lastTicks[site] = ticks;
 
-            double mainTime = Calibration.WithoutOverhead(Clock.ToUnits(mainTicks), mainSamples << shift);
-            double workerTime = Calibration.WithoutOverhead(Clock.ToUnits(allTicks - mainTicks), (allSamples - mainSamples) << shift);
+            // Samples already count real calls (the recorder adds 2^shift per timed call), so only the timing cost needs
+            // the shift: it is paid once per timed call.
+            double mainTime = Calibration.WithoutOverhead(Clock.ToUnits(mainTicks), mainSamples);
+            double workerTime = Calibration.WithoutOverhead(Clock.ToUnits(allTicks - mainTicks), allSamples - mainSamples);
 
             s_mainUnitsPerFrame[site] = mainTime / frames;
             s_workerUnitsPerFrame[site] = workerTime / frames;
             s_unitsPerFrame[site] = (mainTime + workerTime) / frames;
-            s_callsPerFrame[site] = (allSamples << shift) / frames;
+            s_callsPerFrame[site] = allSamples / frames;
             s_frameUnitsDuring[site] = frameUnits;
             s_framesMeasured[site] += s_turnFrames;
 
             fullCost += s_callsPerFrame[site] * Calibration.TimedCallNanos;
-            timedCost += allSamples / frames * Calibration.TimedCallNanos;
+            timedCost += (allSamples >> shift) / frames * Calibration.TimedCallNanos;
         }
 
         s_timedNanosPerFrame = timedCost;

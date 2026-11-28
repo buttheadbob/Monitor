@@ -2,6 +2,10 @@
 
 <figure class="monitor-chart monitor-donut">
     <figcaption>@Title</figcaption>
+    @if (_hidden > 0 && ByTime)
+    {
+        <p class="monitor-caption">Top @_slices.Count by time</p>
+    }
     <div>
         <svg viewBox="0 0 42 42" role="img" aria-label="@Title">
             @{
@@ -17,7 +21,7 @@
         <ul class="monitor-legend">
             @foreach (ChartSlice slice in _slices)
             {
-                <li><i class="@slice.Color"></i>@slice.Name <b>@slice.Value.ToString("0.00", CultureInfo.InvariantCulture)@Unit</b></li>
+                <li title="@slice.Name"><i class="@slice.Color"></i><span class="monitor-legend-name">@slice.Name</span> <b>@Value(slice.Value)@Unit</b></li>
             }
         </ul>
     </div>
@@ -30,6 +34,7 @@
 @code {
     private List<ChartSlice> _slices = [];
     private double _total = 1d;
+    private int _hidden;
 
     [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
 
@@ -40,11 +45,24 @@
     /// <summary>Slices under this are hidden, so a donut shows what matters.</summary>
     [Parameter] public double MinimumToShow { get; set; } = 0.1d;
 
+    /// <summary>The most slices shown, which is as many colours as there are, so no two share one.</summary>
+    [Parameter] public int Most { get; set; } = ChartColors.Count;
+
+    /// <summary>Says "Top N by time" over the donut when it leaves rows out.</summary>
+    [Parameter] public bool ByTime { get; set; }
+
+    /// <summary>Counts, such as blocks or members, which read as whole numbers.</summary>
+    [Parameter] public bool Whole { get; set; }
+
     protected override void OnParametersSet()
     {
-        _slices = Slices.Where(slice => slice.Value >= MinimumToShow).OrderByDescending(slice => slice.Value).ToList();
+        List<ChartSlice> shown = Slices.Where(slice => slice.Value >= MinimumToShow).OrderByDescending(slice => slice.Value).ToList();
+        _slices = shown.Take(Most).ToList();
+        _hidden = Slices.Count - _slices.Count;
         _total = Math.Max(_slices.Sum(slice => slice.Value), double.Epsilon);
     }
+
+    private string Value(double value) => Whole ? PageText.Count(value) : value.ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 }

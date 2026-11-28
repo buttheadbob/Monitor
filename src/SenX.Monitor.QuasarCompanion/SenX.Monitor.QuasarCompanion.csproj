@@ -7,6 +7,10 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>SenX.Monitor.QuasarCompanion</AssemblyName>
     <RootNamespace>SenX.Monitor.QuasarCompanion</RootNamespace>
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -16,6 +20,10 @@
 
     <MagnetarProtocolProject Condition="'$(MagnetarProtocolProject)' == ''">../../../quasar/Magnetar.Protocol/Magnetar.Protocol.csproj</MagnetarProtocolProject>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="VRage" HintPath="$(DS64)\VRage.dll" Private="False" />

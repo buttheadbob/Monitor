@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using PluginSdk.Commands;
 using SenX.Monitor.Contracts;
@@ -13,6 +14,9 @@ internal static class ChatReply
 {
     public static ChatStyle StyleFor(CommandContext context) =>
         PlayerCommands.PlayerIn(context) != null ? ChatStyle.InGame : ChatStyle.Discord;
+
+    /// <summary>Who asked, for what's kept between one command and the next. The console and bots share 0.</summary>
+    public static ulong CallerKey(CommandContext context) => context.Caller.IsConsole ? 0UL : context.Caller.SteamId;
 
     /// <summary>Pages for a command to return, each one sent as a reply.</summary>
     public static List<string> For(CommandContext context, ChatReport report) => report.Render(StyleFor(context));

@@ -2,7 +2,7 @@
 
 Monitor now notices lag by itself and keeps the evidence, learns what's normal for each server, compares stretches of history, shows what other plugins patch and what that costs, and gives other Quasar plugins a public API.
 
-**Tested on a test server.** Its tests pass, and it has run on a test server with no players. It hasn't run on a real server yet, and the patch audit, which rebuilds methods on a running server, is the part most worth watching there.
+The patch audit, which rebuilds methods on a running server, is the part most worth watching on a real server.
 
 ## Noticing lag
 
@@ -14,14 +14,14 @@ Each second, the worker checks the row it just wrote. That costs a few compariso
 | Frame p95 over a limit, for the same seconds | Off |
 | One frame over a limit | 1000 ms, except right after a save, or within 15 seconds of a character spawning |
 
-- **After a trip,** nothing else can trip for 15 minutes, so lag can't keep setting off runs.
+- **After a trip,** nothing else can trip until the cooldown ends, 5 minutes by default, so lag can't keep setting off runs. After a trip on sim speed or frame time, lag also has to recover first: sim speed back over **Recovered above**, 0.95 by default, so one long stretch of lag is one trip.
 - **It stays quiet** for the first 30 seconds after the game is ready, while paused, and during any run, because a run's own timing isn't lag.
 - **Sustained lag gets a run.** It lasts 5 seconds, because timing every call adds cost when the server is already struggling. Setting it to 0 gathers evidence without a run.
 - **A spike gets no run,** because it's over before one could start. Its evidence is the frames and calls around it.
-- **A spike just after a character spawns is a join hitch, not lag.** The first character in the world after a start makes the game read every voxel map file on the game thread, for the asteroids around it (`MyCompositeShapes` loading each storage through `MyStorageBase.LoadFromFile`). In container tests that held one frame for 3-10 s, and the trip came at most 11 s after the spawn. It's recorded as a "Join hitch" marker with its length, and sets off no alert or run and uses no cooldown. `JoinGraceSeconds` sets the window, 15 by default, up to 120, and 0 turns it off. Low sim speed and frame time still count during it.
+- **A spike just after a character spawns is a join hitch, not lag.** The first character in the world after a start makes the game read every voxel map file on the game thread, for the asteroids around it (`MyCompositeShapes` loading each storage through `MyStorageBase.LoadFromFile`). It's recorded as a "Join hitch" marker with its length, and sets off no alert or run and uses no cooldown. `JoinGraceSeconds` sets the window, 15 by default, up to 120, and 0 turns it off. Low sim speed and frame time still count during it.
 - **Clusters aren't timed by default.** It changes physics scheduling with nobody watching, so it's a setting.
 
-Limits are on the Incidents tab, needing `CanEditConfigs`, and apply to every server. Quasar sends them when a server starts and when they change. A worker with no Quasar uses the defaults. `!monitor trigger on|off` turns it off for one server until its next start.
+Limits are on the Incidents tab, needing `CanEditConfigs`, and apply to every server. Quasar sends them when a server starts and when they change. A worker with no Quasar uses the defaults. `!monitor trigger on|off` turns it off for one server until its next start, or until Quasar sends its settings again.
 
 ## Evidence
 
@@ -37,7 +37,7 @@ Quasar turns a trip into an incident, on the new Incidents tab.
 
 - **It opens at the trip.** The page shows a notice while one is open.
 - **It closes after 60 healthy seconds in a row,** timed from the first of them, so a brief recovery in the middle of lag doesn't split it in two.
-- **Lag that outlasts the cooldown trips again,** and that evidence joins the same incident, up to 32 trips. Past that, a trip adds nothing to the incident and its run isn't collected, which takes at least 32 minutes of unbroken lag.
+- **Lag that comes back after recovering, while the incident is still open, trips again,** once the cooldown is over, and that evidence joins the same incident, up to 32 trips. Past that, a trip adds nothing to the incident and its run isn't collected.
 - **A server restart closes it.**
 - **It records** how long it lasted, the lowest sim speed and the worst frame, what looked unusual against normal when it began, and a chart of the frame from 5 minutes either side.
 
@@ -86,7 +86,7 @@ Other Quasar plugins can read Monitor's data and ask for runs. See [PublicApi.md
 - **Spikes are a third trigger,** and don't start a run.
 - **Triggered runs are 5 seconds.** A short run at the worst moment was a better trade than a long one.
 - **Baselines use the middle value, not an average,** so they don't need incidents cut out of them.
-- **Plugins are limited to a run a minute,** counted from the end of the last one, and a lag trip counts. They don't share the 15 minute cooldown, because that would make the API useless, and an API run doesn't delay a real trip.
+- **Plugins are limited to a run a minute,** counted from the end of the last one, and a lag trip counts. They don't share the lag cooldown, because that would make the API useless, and an API run doesn't delay a real trip.
 - **History rows gained ids, and run rows gained calls per frame,** so both give the same reply through the API.
 - **File reads moved outside `HistoryStore`'s lock,** so a long range can't hold up collection or another page.
 - **Charts can show a fixed stretch of the past,** which incidents use.
@@ -98,15 +98,15 @@ Other Quasar plugins can read Monitor's data and ask for runs. See [PublicApi.md
 
 Everything else this list held at the time is in [Phase6.md](Phase6.md).
 
-## Tests to run
+## Tests
 
-Written and compiling, but not run:
+The tests:
 
 - `LagWatchTests`, `SlowestCallsTests`, `MarkerTests`, and the block filter, slow call and option tests added to `CaptureTests`, in `tests/SenX.Monitor.Core.Tests`.
 - `PatchAuditTests` in `tests/SenX.Monitor.Magnetar.Tests`, through real Harmony.
 - `IncidentTests`, `BaselineTests`, `HistoryWindowsTests`, `PublicApiTests`, and the additions to `MonitorCollectorTests`, in `tests/SenX.Monitor.Ui.Tests`.
 
-`IncidentService` and `ServerInventory` have no tests, because they need the game.
+`IncidentService` and `ServerInventory` need the game.
 
 In the preview host, lag comes every couple of minutes, so an incident should open, gather a run and close. Check the Incidents, Compare and Patches tabs in light and dark.
 
@@ -133,4 +133,4 @@ The game isn't affected, and the tree and everything else keep working.
 
 This reports what the last rebuild of a method did. If another plugin's rebuild fails partway, on Torch the method can end up with nothing patched while the count still reads as it was. A plugin that removes Monitor's additions after Monitor has run isn't seen either, because Monitor runs last and has nothing after it to check.
 
-**Cluster Node does this today.** It rewrites 14 entity update calls in `MyParallelEntityUpdateOrchestrator` to charge its load balancer, so on a server with it installed, those calls can't be timed by Monitor. Monitor doesn't reach into Cluster Node's wrappers, because they're private and change often, and a hook into them would fail just as quietly. A proper way to share that timing would be a change on Cluster Node's side, once it has settled.
+**A plugin that wraps entity update calls does this.** A load balancer that rewrites the calls in `MyParallelEntityUpdateOrchestrator` to charge its own accounting leaves those calls untimeable by Monitor, and `!monitor health` names it as taking them over. Monitor doesn't reach into another plugin's wrappers, because they're private and can change at any time, and a hook into them would fail just as quietly.

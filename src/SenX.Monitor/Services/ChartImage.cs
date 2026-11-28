@@ -1,4 +1,6 @@
+#nullable enable
 using System.Globalization;
+using SenX.Monitor.Components.Charts;
 
 namespace SenX.Monitor.Services;
 
@@ -47,7 +49,13 @@ internal static class ChartImage
     private static readonly double[] s_timeSteps = [10d, 30d, 60d, 300d, 600d, 1800d, 3600d, 10800d, 21600d, 43200d, 86400d, 172800d];
 
     /// <summary>The picture, or null when there's nothing to draw.</summary>
-    public static byte[]? Render(ChartData chart, string title, int width, int height, IReadOnlyList<ChartMarker> markers, IReadOnlyList<BoardLevel>? levels = null)
+    public static async Task<byte[]?> RenderAsync(ChartData chart, string title, int width, int height, IReadOnlyList<ChartMarker> markers, IReadOnlyList<BoardLevel>? levels = null, CancellationToken cancellationToken = default)
+    {
+        ImageCanvas? canvas = Paint(chart, title, width, height, markers, levels);
+        return canvas == null ? null : await canvas.ToPngAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static ImageCanvas? Paint(ChartData chart, string title, int width, int height, IReadOnlyList<ChartMarker> markers, IReadOnlyList<BoardLevel>? levels)
     {
         List<ChartLine> lines = Ordered(chart);
 
@@ -61,80 +69,136 @@ internal static class ChartImage
 
         StrokeFont.Draw(canvas, title, (width - StrokeFont.Measure(title, TitleSize)) / 2d, Margin + TitleSize, TitleSize, Text, 1.25d);
 
-        bool secondScale = lines.Exists(line => line.SecondScale);
+        bool secondScale = false;
+        var bands = new List<ChartLine>(lines.Count);
+
+        foreach (ChartLine line in lines)
+        {
+            secondScale |= line.SecondScale;
+
+            if (IsBand(chart, line))
+                bands.Add(line);
+        }
+
         List<LegendItem> legend = LegendOf(chart, lines);
         int legendRows = Rows(legend, width);
         double start = chart.Times[0];
         double end = chart.Times[chart.Times.Length - 1];
 
-        var bands = lines.Where(line => IsBand(chart, line)).ToList();
-        var columns = new Dictionary<ChartLine, double[]>();
-        double plotTop = (Margin * 2d) + TitleSize;
+        const double PlotTop = (Margin * 2d) + TitleSize;
         double plotBottom = height - Margin - (legendRows * RowHeight) - 24d;
 
         double peak = Peak(chart, lines, bands);
         double top = chart.Maximum ?? NiceTop(peak);
-        double[] ticks = Ticks(top);
-        double axisWidth = Math.Max(26d, ticks.Max(tick => StrokeFont.Measure(Short(tick), LabelSize)) + 8d);
-        double plotLeft = Margin + axisWidth;
+        var ticks = new double[MostTicks + 2];
+        int tickCount = Ticks(top, chart.Whole, ticks);
+        double widest = 0d;
+
+        for (int tick = 0; tick < tickCount; tick++)
+            widest = Math.Max(widest, StrokeFont.Measure(Short(ticks[tick]), LabelSize));
+
+        double plotLeft = Margin + Math.Max(26d, widest + 8d);
         double plotRight = width - Margin - (secondScale ? 26d : 0d);
         int plotWidth = (int)(plotRight - plotLeft);
 
-        double XOf(double time) => plotLeft + ((time - start) / (end - start) * (plotRight - plotLeft));
-        double YOf(double value, double scale) => plotBottom - (value / scale * (plotBottom - plotTop));
-
-        foreach (ChartLine line in lines)
-            columns[line] = Columns(chart.Times, line.Values, start, end, plotWidth);
-
-        DrawAxes(canvas, ticks, top, plotLeft, plotRight, plotTop, plotBottom, secondScale, start, end);
+        DrawAxes(canvas, new Axes(ticks, tickCount, top, plotLeft, plotRight, PlotTop, plotBottom), secondScale, start, end);
 
         var below = new double[plotWidth];
+        var edge = new List<(double X, double Y)>(plotWidth);
+        var plot = new Plot(plotLeft, PlotTop, plotBottom);
 
         foreach (ChartLine band in bands)
-            DrawBand(canvas, columns[band], below, band, plotLeft, plotTop, plotBottom, top);
+            DrawBand(canvas, Columns(chart.Times, band.Values, start, end, plotWidth), below, edge, band, plot, top);
 
-        foreach (ChartLine line in lines.Where(line => !IsBand(chart, line)))
-            DrawLine(canvas, columns[line], line, plotLeft, plotTop, plotBottom, line.SecondScale ? 1.05d : top, !line.Overlay);
-
-        foreach (BoardLevel level in levels ?? [])
+        foreach (ChartLine line in lines)
         {
-            double y = YOf(level.Value, top);
-
-            if (y >= plotTop && y <= plotBottom)
-                canvas.Dashed((plotLeft, y), (plotRight, y), 1d, ColorOf(level.Color));
+            if (!IsBand(chart, line))
+                DrawLine(canvas, Columns(chart.Times, line.Values, start, end, plotWidth), edge, line, plot, line.SecondScale ? 1.05d : top, !line.Overlay && !chart.Plain);
         }
 
-        foreach (ChartMarker marker in markers)
+        if (levels != null)
         {
+            foreach (BoardLevel level in levels)
+            {
+                double y = plotBottom - (level.Value / top * (plotBottom - PlotTop));
+
+                if (y >= PlotTop && y <= plotBottom)
+                    canvas.Dashed((plotLeft, y), (plotRight, y), 1d, ColorOf(level.Color));
+            }
+        }
+
+        for (int index = 0; index < markers.Count; index++)
+        {
+            ChartMarker marker = markers[index];
+
             if (marker.Time >= start && marker.Time <= end)
-                canvas.Dashed((XOf(marker.Time), plotTop), (XOf(marker.Time), plotBottom), 1d, ColorOf(marker.Color), 3d, 3d);
+            {
+                double x = plotLeft + ((marker.Time - start) / (end - start) * (plotRight - plotLeft));
+                canvas.Dashed((x, PlotTop), (x, plotBottom), 1d, ColorOf(marker.Color), 3d, 3d);
+            }
         }
 
         DrawLegend(canvas, legend, width, height);
 
-        return canvas.ToPng();
+        return canvas;
     }
+
+    // Where the value axis goes and what's on it.
+    private readonly record struct Axes(double[] Marks, int MarkCount, double Top, double Left, double Right, double PlotTop, double PlotBottom);
+
+    // The plot area a line is drawn in.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct Plot(double Left, double PlotTop, double PlotBottom);
 
     private static bool IsBand(ChartData chart, ChartLine line) => chart.Stacked && !line.Overlay;
 
     private static List<ChartLine> Ordered(ChartData chart)
     {
-        List<ChartLine> shown = chart.Lines
-            .Where(line => line.Overlay || line.Values.Any(value => (value ?? 0d) >= chart.MinimumToShow))
-            .Where(line => line.Values.Length == chart.Times.Length)
-            .ToList();
+        var bands = new List<ChartLine>();
+        var others = new List<ChartLine>();
 
-        return [.. shown.Where(line => IsBand(chart, line)), .. shown.Where(line => !IsBand(chart, line))];
+        foreach (ChartLine line in chart.Lines)
+        {
+            if (line.Values.Length != chart.Times.Length || !(line.Overlay || Reaches(line.Values, chart.MinimumToShow)))
+                continue;
+
+            (IsBand(chart, line) ? bands : others).Add(line);
+        }
+
+        bands.AddRange(others);
+        return bands;
     }
 
-    private static int ColorOf(string name) => s_palette.TryGetValue(name, out int color) ? color : Neutral;
+    private static bool Reaches(double?[] values, double least)
+    {
+        foreach (double? value in values)
+        {
+            if ((value ?? 0d) >= least)
+                return true;
+        }
+
+        return false;
+    }
+
+    // A rank colour is worked out from its number, as the browser does, so a chart of more lines than the palette has
+    // still gives each one its own colour.
+    private static int ColorOf(string name)
+    {
+        if (s_palette.TryGetValue(name, out int color))
+            return color;
+
+        return ChartColors.TryRank(name, out int rank) ? ChartColors.RankRgb(rank) : Neutral;
+    }
 
     private static double Peak(ChartData chart, List<ChartLine> lines, List<ChartLine> bands)
     {
         double peak = 0d;
 
-        foreach (ChartLine line in lines.Where(line => !IsBand(chart, line) && !line.SecondScale))
+        foreach (ChartLine line in lines)
         {
+            if (IsBand(chart, line) || line.SecondScale)
+                continue;
+
             foreach (double? value in line.Values)
                 peak = Math.Max(peak, Usable(value));
         }
@@ -169,18 +233,35 @@ internal static class ChartImage
         double power = Math.Pow(10d, Math.Floor(Math.Log10(rough)));
         double share = rough / power;
 
-        return (share <= 1d ? 1d : share <= 2d ? 2d : share <= 5d ? 5d : 10d) * power;
+        double nice;
+
+        if (share <= 1d)
+            nice = 1d;
+        else if (share <= 2d)
+            nice = 2d;
+        else if (share <= 5d)
+            nice = 5d;
+        else
+            nice = 10d;
+
+        return nice * power;
     }
 
-    private static double[] Ticks(double top)
+    // The scale's marks, into a buffer the caller owns. A nice step is at least a sixth of the top, so there are at
+    // most seven, and the buffer has room for eight. A count steps by whole numbers, so it never reads 2.5 players, and
+    // a whole step under a sixth of the top only happens when the top is under 6. Returns how many there are.
+    internal static int Ticks(double top, bool whole, double[] into)
     {
         double step = NiceStep(top / MostTicks);
-        var ticks = new List<double>();
 
-        for (double tick = 0d; tick <= top * 1.0001d; tick += step)
-            ticks.Add(tick);
+        if (whole && step < 1d)
+            step = 1d;
+        int count = 0;
 
-        return [.. ticks];
+        for (double tick = 0d; tick <= top * 1.0001d && count < into.Length; tick += step)
+            into[count++] = tick;
+
+        return count;
     }
 
     private static string Short(double value)
@@ -202,7 +283,16 @@ internal static class ChartImage
             return "-";
 
         double size = Math.Abs(known);
-        return known.ToString(size >= 100d ? "#,0" : size >= 10d ? "0.0" : "0.00", CultureInfo.InvariantCulture) + unit;
+        string format;
+
+        if (size >= 100d)
+            format = "#,0";
+        else if (size >= 10d)
+            format = "0.0";
+        else
+            format = "0.00";
+
+        return known.ToString(format, CultureInfo.InvariantCulture) + unit;
     }
 
     // One value for each column of pixels. Many points to a column are averaged. Few are joined by a curve that
@@ -298,14 +388,18 @@ internal static class ChartImage
         }
     }
 
-    private static void DrawAxes(ImageCanvas canvas, double[] ticks, double top, double left, double right, double plotTop, double plotBottom, bool secondScale, double start, double end)
+    private static void DrawAxes(ImageCanvas canvas, Axes axes, bool secondScale, double start, double end)
     {
-        foreach (double tick in ticks)
+        double left = axes.Left;
+        double right = axes.Right;
+
+        for (int index = 0; index < axes.MarkCount; index++)
         {
-            double y = plotBottom - (tick / top * (plotBottom - plotTop));
+            double tick = axes.Marks[index];
+            double y = axes.PlotBottom - (tick / axes.Top * (axes.PlotBottom - axes.PlotTop));
             string label = Short(tick);
 
-            canvas.Stroke([(left, y), (right, y)], 1d, Grid);
+            canvas.Line((left, y), (right, y), 1d, Grid);
             StrokeFont.Draw(canvas, label, left - 6d - StrokeFont.Measure(label, LabelSize), y + (LabelSize / 2d), LabelSize, Muted);
         }
 
@@ -314,38 +408,55 @@ internal static class ChartImage
             for (int tick = 0; tick <= 5; tick++)
             {
                 double value = tick / 5d;
-                double y = plotBottom - (value / 1.05d * (plotBottom - plotTop));
+                double y = axes.PlotBottom - (value / 1.05d * (axes.PlotBottom - axes.PlotTop));
 
                 StrokeFont.Draw(canvas, value.ToString("0.0", CultureInfo.InvariantCulture), right + 6d, y + (LabelSize / 2d), LabelSize, Muted);
             }
         }
 
         double span = end - start;
-        double step = Array.Find(s_timeSteps, candidate => span / candidate <= (right - left) / 90d);
-
-        if (step <= 0d)
-            step = s_timeSteps[s_timeSteps.Length - 1];
-
-        string format = span > 86400d ? "MM-dd HH:mm" : step < 60d ? "HH:mm:ss" : "HH:mm";
+        double step = TimeStep(span, (right - left) / 90d);
+        string format = TimeFormat(span, step);
 
         for (double time = Math.Ceiling(start / step) * step; time <= end; time += step)
         {
             double x = left + ((time - start) / span * (right - left));
             string label = DateTimeOffset.FromUnixTimeSeconds((long)time).UtcDateTime.ToString(format, CultureInfo.InvariantCulture);
 
-            canvas.Stroke([(x, plotTop), (x, plotBottom)], 1d, Grid);
-            StrokeFont.Draw(canvas, label, x - (StrokeFont.Measure(label, LabelSize) / 2d), plotBottom + 8d + LabelSize, LabelSize, Muted);
+            canvas.Line((x, axes.PlotTop), (x, axes.PlotBottom), 1d, Grid);
+            StrokeFont.Draw(canvas, label, x - (StrokeFont.Measure(label, LabelSize) / 2d), axes.PlotBottom + 8d + LabelSize, LabelSize, Muted);
         }
 
         const string Zone = "UTC";
-        StrokeFont.Draw(canvas, Zone, right - StrokeFont.Measure(Zone, LabelSize), plotBottom + 8d + LabelSize + 13d, LabelSize, Muted);
+        StrokeFont.Draw(canvas, Zone, right - StrokeFont.Measure(Zone, LabelSize), axes.PlotBottom + 8d + LabelSize + 13d, LabelSize, Muted);
     }
 
-    private static void DrawBand(ImageCanvas canvas, double[] values, double[] below, ChartLine line, double left, double plotTop, double plotBottom, double top)
+    // The first time step that leaves room for a label every 90 pixels, or the longest there is.
+    private static double TimeStep(double span, double labels)
+    {
+        foreach (double candidate in s_timeSteps)
+        {
+            if (span / candidate <= labels)
+                return candidate;
+        }
+
+        return s_timeSteps[s_timeSteps.Length - 1];
+    }
+
+    private static string TimeFormat(double span, double step)
+    {
+        if (span > 86400d)
+            return "MM-dd HH:mm";
+
+        return step < 60d ? "HH:mm:ss" : "HH:mm";
+    }
+
+    // The edge list is the caller's, reused from line to line.
+    private static void DrawBand(ImageCanvas canvas, double[] values, double[] below, List<(double X, double Y)> edge, ChartLine line, Plot plot, double top)
     {
         int color = ColorOf(line.Color);
-        double scale = (plotBottom - plotTop) / top;
-        var edge = new List<(double X, double Y)>();
+        double scale = (plot.PlotBottom - plot.PlotTop) / top;
+        edge.Clear();
 
         for (int column = 0; column < values.Length; column++)
         {
@@ -357,21 +468,22 @@ internal static class ChartImage
             }
 
             double upper = below[column] + values[column];
-            double y = plotBottom - (upper * scale);
+            double y = plot.PlotBottom - (upper * scale);
 
-            canvas.FillColumn((int)left + column, Math.Max(y, plotTop), plotBottom - (below[column] * scale), color, 0.34d, 0.34d, plotTop, plotBottom);
-            edge.Add((left + column + 0.5d, Math.Max(y, plotTop)));
+            canvas.FillColumn((int)plot.Left + column, Math.Max(y, plot.PlotTop), plot.PlotBottom - (below[column] * scale), color, 0.34d, 0.34d, plot.PlotTop, plot.PlotBottom);
+            edge.Add((plot.Left + column + 0.5d, Math.Max(y, plot.PlotTop)));
             below[column] = upper;
         }
 
         canvas.Stroke(edge, 1d, color);
     }
 
-    private static void DrawLine(ImageCanvas canvas, double[] values, ChartLine line, double left, double plotTop, double plotBottom, double top, bool fade)
+    // The edge list is the caller's, reused from line to line.
+    private static void DrawLine(ImageCanvas canvas, double[] values, List<(double X, double Y)> edge, ChartLine line, Plot plot, double top, bool fade)
     {
         int color = ColorOf(line.Color);
-        double scale = (plotBottom - plotTop) / top;
-        var edge = new List<(double X, double Y)>();
+        double scale = (plot.PlotBottom - plot.PlotTop) / top;
+        edge.Clear();
 
         for (int column = 0; column < values.Length; column++)
         {
@@ -382,12 +494,12 @@ internal static class ChartImage
                 continue;
             }
 
-            double y = Math.Max(plotBottom - (values[column] * scale), plotTop);
+            double y = Math.Max(plot.PlotBottom - (values[column] * scale), plot.PlotTop);
 
             if (fade)
-                canvas.FillColumn((int)left + column, y, plotBottom, color, 0.3d, 0.01d, plotTop, plotBottom);
+                canvas.FillColumn((int)plot.Left + column, y, plot.PlotBottom, color, 0.3d, 0.01d, plot.PlotTop, plot.PlotBottom);
 
-            edge.Add((left + column + 0.5d, y));
+            edge.Add((plot.Left + column + 0.5d, y));
         }
 
         DrawEdge(canvas, edge, 1.6d, color, line.Dashed);
@@ -405,15 +517,30 @@ internal static class ChartImage
             canvas.Dashed(edge[0], edge[edge.Count - 1], thickness, color);
     }
 
-    private readonly record struct LegendItem(string Text, int Color);
+    private readonly record struct LegendItem(string Label, int Color);
 
-    private static List<LegendItem> LegendOf(ChartData chart, List<ChartLine> lines) => lines
-        .Select(line => new LegendItem(
-            line.Name + "  " + Reading(Array.FindLast(line.Values, value => value.HasValue), line.Unit ?? chart.Unit),
-            ColorOf(line.Color)))
-        .ToList();
+    private static List<LegendItem> LegendOf(ChartData chart, List<ChartLine> lines)
+    {
+        var legend = new List<LegendItem>(lines.Count);
 
-    private static double ItemWidth(LegendItem item) => StrokeFont.Measure(item.Text, LabelSize) + 34d;
+        foreach (ChartLine line in lines)
+            legend.Add(new LegendItem(line.Name + "  " + Reading(Latest(line.Values), line.Unit ?? chart.Unit), ColorOf(line.Color)));
+
+        return legend;
+    }
+
+    private static double? Latest(double?[] values)
+    {
+        for (int index = values.Length - 1; index >= 0; index--)
+        {
+            if (values[index].HasValue)
+                return values[index];
+        }
+
+        return null;
+    }
+
+    private static double ItemWidth(LegendItem item) => StrokeFont.Measure(item.Label, LabelSize) + 34d;
 
     private static int Rows(List<LegendItem> legend, int width)
     {
@@ -453,8 +580,8 @@ internal static class ChartImage
 
             double y = height - Margin - ((rows - 1 - row) * RowHeight);
 
-            canvas.Stroke([(x, y - 3.5d), (x + 12d, y - 3.5d)], 2.5d, item.Color);
-            StrokeFont.Draw(canvas, StrokeFont.Fit(item.Text, LabelSize, width - Margin - x - 18d), x + 18d, y, LabelSize, Text);
+            canvas.Line((x, y - 3.5d), (x + 12d, y - 3.5d), 2.5d, item.Color);
+            StrokeFont.Draw(canvas, StrokeFont.Fit(item.Label, LabelSize, width - Margin - x - 18d), x + 18d, y, LabelSize, Text);
             x += ItemWidth(item);
         }
     }

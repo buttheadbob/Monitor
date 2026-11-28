@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 
 namespace SenX.Monitor.Core;
@@ -7,7 +8,7 @@ namespace SenX.Monitor.Core;
 /// Any other value is the sample shift k for that site, so a site times 1 in 2^k calls and k=0
 /// times every call. Written by the controller once a second, read by every hook.
 /// </summary>
-public static unsafe class Gates
+public static class Gates
 {
     /// <summary>Number of addressable sites and scopes.</summary>
     public const int Capacity = 1024;
@@ -17,34 +18,44 @@ public static unsafe class Gates
     public const int MaxShift = 10;
 
     /// <summary>
-    /// The gate table. A plain static rather than readonly with an initializer: there is no static
-    /// constructor, so hot code never carries a class-init check. Set before any hook is patched in.
+    /// The gate table, one managed array of <see cref="Capacity"/> bytes. A plain static property rather than readonly with an
+    /// initializer: there is no static constructor, so hot code never carries a class-init check. Set before any hook
+    /// is patched in, and never replaced, so a hook can read it without a null check of its own. It's only null before
+    /// Initialize, so every reader runs after it and reads it with '!', which costs nothing.
     /// </summary>
-    public static byte* Ptr;
+    public static byte[]? Table { get; private set; }
 
     internal static void Initialize()
     {
-        if (Ptr != null)
+        if (Table != null)
             return;
 
-        byte* table = Native.Allocate<byte>(Capacity);
+        var table = new byte[Capacity];
         for (int i = 0; i < Capacity; i++)
             table[i] = Closed;
 
-        Ptr = table;
+        Table = table;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static byte Read(int site) => Ptr[site];
+    public static byte Read(int site) => Table![site];
 
-    public static void Open(int site, int shift) =>
-        Ptr[site] = (byte)(shift < 0 ? 0 : shift > MaxShift ? MaxShift : shift);
+    public static void Open(int site, int shift)
+    {
+        if (shift < 0)
+            shift = 0;
+        else if (shift > MaxShift)
+            shift = MaxShift;
 
-    public static void Close(int site) => Ptr[site] = Closed;
+        Table![site] = (byte)shift;
+    }
+
+    public static void Close(int site) => Table![site] = Closed;
 
     public static void CloseAll()
     {
+        byte[] table = Table!;
         for (int i = 0; i < Capacity; i++)
-            Ptr[i] = Closed;
+            table[i] = Closed;
     }
 }

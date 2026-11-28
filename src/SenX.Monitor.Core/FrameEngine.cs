@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Runtime.InteropServices;
 
@@ -15,11 +16,14 @@ public enum FrameFlags : ushort
     Gen0 = 2,
     Gen1 = 4,
     Gen2 = 8,
+
+    /// <summary>The game thread's not-running time was measured in this frame.</summary>
+    NotRunningMeasured = 16,
 }
 
 /// <summary>One frame in the flight recorder. Times are in 100 ns units.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public unsafe struct FrameRecord
+public struct FrameRecord
 {
     public ulong Frame;
     public uint PeriodUnits;
@@ -28,7 +32,7 @@ public unsafe struct FrameRecord
     public FrameFlags Flags;
     private readonly ushort _padding;
 
-    public fixed uint ScopeUnits[Scope.Count];
+    public ScopeColumns ScopeUnits;
 }
 
 /// <summary>Marks on a second of history.</summary>
@@ -39,11 +43,17 @@ public enum RollupFlags : uint
 
     /// <summary>The server was paused just before this row, so charts should show a gap, not a line.</summary>
     AfterGap = 1,
+
+    /// <summary>The game thread's not-running time was measured in this second, so a zero in it means none.</summary>
+    NotRunningMeasured = 2,
+
+    /// <summary>The game thread's wait for a core was measured in this second.</summary>
+    QueueWaitMeasured = 4,
 }
 
 /// <summary>One second of history. This is what Quasar collects.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public unsafe struct RollupRecord
+public struct RollupRecord
 {
     public long UnitsSinceStart;
     public uint Frames;
@@ -69,7 +79,7 @@ public unsafe struct RollupRecord
     /// <summary>RPCs received from clients in this second.</summary>
     public uint RpcsIn;
 
-    public fixed uint ScopeUnits[Scope.Count];
+    public ScopeColumns ScopeUnits;
 
     /// <summary>Simulated frames against the 60 per second the game aims for.</summary>
     public readonly double SimSpeed =>
@@ -81,7 +91,7 @@ public unsafe struct RollupRecord
 /// the flight recorder and, once a second, into the rollup ring. It only copies numbers, so it
 /// never allocates, and its own cost shows up in the tree as <see cref="Scope.Monitor"/>.
 /// </summary>
-public static unsafe class FrameEngine
+public static class FrameEngine
 {
     /// <summary>A little over 4.5 minutes at 60 frames per second.</summary>
     public const int FlightFrames = 1 << 14;
@@ -92,8 +102,8 @@ public static unsafe class FrameEngine
     // This many frames without simulation means the server is really paused, not just between frames.
     private const int PausedAfterFrames = 30;
 
-    private static RecordRing? s_flight;
-    private static RecordRing? s_rollups;
+    private static RecordRing<FrameRecord>? s_flight;
+    private static RecordRing<RollupRecord>? s_rollups;
     private static LogHistogram? s_histogram;
 
     private static long s_firstStart;
@@ -114,14 +124,14 @@ public static unsafe class FrameEngine
     private static ulong s_frame;
     private static bool s_afterGap;
 
-    private static uint* s_windowUnits;
+    private static uint[] s_windowUnits = Array.Empty<uint>();
 
     /// <summary>Called once a second with the row just written. Off the per-frame path.</summary>
-    public static Action? SecondElapsed;
+    public static Action? SecondElapsed { get; set; }
 
-    public static RecordRing Flight => s_flight!;
+    public static RecordRing<FrameRecord> Flight => s_flight!;
 
-    public static RecordRing Rollups => s_rollups!;
+    public static RecordRing<RollupRecord> Rollups => s_rollups!;
 
     public static ulong Frame => s_frame;
 
@@ -136,11 +146,13 @@ public static unsafe class FrameEngine
         if (s_flight != null)
             return;
 
-        s_flight = new RecordRing(sizeof(FrameRecord), FlightFrames);
-        s_rollups = new RecordRing(sizeof(RollupRecord), RollupRows);
+        s_windowUnits = new uint[Scope.Count];
+        s_rollups = new RecordRing<RollupRecord>(RollupRows);
         s_histogram = new LogHistogram();
-        s_windowUnits = Native.Allocate<uint>(Scope.Count);
         NetTraffic.Initialize();
+
+        // Last, because it says the rest is ready.
+        s_flight = new RecordRing<FrameRecord>(FlightFrames);
     }
 
     /// <summary>Starts the clocks. Call when the game is ready, so loading never counts as a frame.</summary>
@@ -151,8 +163,8 @@ public static unsafe class FrameEngine
         // Hooks run during world load too, and none of that belongs in the first frame.
         for (int scope = 1; scope < Scope.Count; scope++)
         {
-            TreeCounters.RawTicks[scope] = 0L;
-            TreeCounters.Calls[scope] = 0L;
+            TreeCounters.RawTicks![scope] = 0L;
+            TreeCounters.Calls![scope] = 0L;
         }
 
         long now = Clock.Now();
@@ -168,14 +180,44 @@ public static unsafe class FrameEngine
     /// <summary>Time since the start, for rows other than rollups.</summary>
     internal static long UnitsSinceStart(long now) => Clock.ToUnits(now - s_firstStart);
 
+    /// <summary>Time since the start, now, on the same scale as the rows' <see cref="RollupRecord.UnitsSinceStart"/>.</summary>
+    public static long UnitsSinceStartNow() => UnitsSinceStart(Clock.Now());
+
     private static bool s_stopped;
     private static Exception? s_fault;
+
+    // The game thread's CPU time when the frame's busy part began, or negative when not measuring.
+    private static long s_cpuStart = -1L;
+    private static bool s_windowNotRunning;
 
     /// <summary>True once <see cref="Start"/> has run.</summary>
     public static bool Started => s_firstStart != 0L;
 
     /// <summary>What stopped the frame hook, once. Whoever takes it shuts Monitor down off the frame hook.</summary>
     public static Exception? TakeFault() => Interlocked.Exchange(ref s_fault, null);
+
+    /// <summary>
+    /// Starts a frame's busy part. Reads the game thread's CPU time only with the Advanced "Not running" setting on, and
+    /// otherwise just reads the switch. A failing reader turns the setting off, and never stops a frame.
+    /// </summary>
+    public static void OnFrameStart()
+    {
+        s_cpuStart = -1L;
+
+        if (!ThreadCpu.Enabled || s_firstStart == 0L || s_stopped)
+            return;
+
+        try
+        {
+            Func<long>? reader = ThreadCpu.Reader;
+            if (reader != null)
+                s_cpuStart = reader();
+        }
+        catch (Exception exception)
+        {
+            ThreadCpu.Fail(exception);
+        }
+    }
 
     /// <summary>
     /// Ends a frame. <paramref name="frameStart"/> is the raw clock when the frame began. This is called from inside
@@ -207,24 +249,28 @@ public static unsafe class FrameEngine
         s_lastStart = frameStart;
         LastFrameUnits = busy;
 
-        bool simulated = TreeCounters.Calls[Scope.Components] != 0L;
+        bool simulated = TreeCounters.Calls![Scope.Components] != 0L;
         TreeCounters.Add(Scope.Frame, now - frameStart);
 
-        FrameRecord* record = (FrameRecord*)s_flight!.Reserve();
-        record->Frame = s_frame;
-        record->PeriodUnits = period;
-        record->BusyUnits = busy;
+        bool notRunningMeasured = s_cpuStart >= 0L && MeasureNotRunning(now - frameStart);
+
+        ref FrameRecord record = ref s_flight!.Reserve();
+        record.Frame = s_frame;
+        record.PeriodUnits = period;
+        record.BusyUnits = busy;
 
         for (int scope = 1; scope < Scope.Count; scope++)
         {
-            uint units = Narrow(Clock.ToUnits(TreeCounters.RawTicks[scope]));
-            record->ScopeUnits[scope] = units;
+            uint units = Narrow(Clock.ToUnits(TreeCounters.RawTicks![scope]));
+            record.ScopeUnits[scope] = units;
             s_windowUnits[scope] += units;
             TreeCounters.RawTicks[scope] = 0L;
             TreeCounters.Calls[scope] = 0L;
         }
 
         FrameFlags flags = simulated ? FrameFlags.Simulated : FrameFlags.None;
+        if (notRunningMeasured)
+            flags |= FrameFlags.NotRunningMeasured;
         flags |= ReadCollections();
 
         long allocated = GcProbe.AllocatedOnThread();
@@ -232,8 +278,8 @@ public static unsafe class FrameEngine
         s_lastAllocated = allocated;
         s_windowAllocated += delta;
 
-        record->AllocatedKb = Narrow(delta >> 10);
-        record->Flags = flags;
+        record.AllocatedKb = Narrow(delta >> 10);
+        record.Flags = flags;
         s_flight.Commit();
 
         s_frames++;
@@ -260,7 +306,7 @@ public static unsafe class FrameEngine
         Sweep.OnFrame(now, simulated, Paused);
 
         if (Capture.Active)
-            Capture.OnFrame(record, simulated, Paused);
+            Capture.OnFrame(ref record, simulated, Paused);
 
         DetailController.OnFrame(simulated, Paused, busy);
 
@@ -298,6 +344,53 @@ public static unsafe class FrameEngine
         return flags;
     }
 
+    // The busy part's wall time less the game thread's CPU time across it is time the thread wasn't running.
+    private static bool MeasureNotRunning(long busyTicks)
+    {
+        long cpuStart = s_cpuStart;
+        s_cpuStart = -1L;
+        long cpu;
+
+        try
+        {
+            Func<long>? reader = ThreadCpu.Reader;
+            if (reader == null)
+                return false;
+
+            cpu = reader() - cpuStart;
+        }
+        catch (Exception exception)
+        {
+            ThreadCpu.Fail(exception);
+            return false;
+        }
+
+        if (cpu < 0L)
+            return false;
+
+        s_windowNotRunning = true;
+        long notRunning = busyTicks - cpu;
+        if (notRunning > 0L)
+            TreeCounters.Add(Scope.NotRunning, notRunning);
+
+        return true;
+    }
+
+    // The host's latest share of wall time spent waiting for a core, over this second. It covers the whole second, between
+    // frames too, so it's capped at the busy part's not-running time it's shown under: of that time, it can be no more.
+    // Nothing where the system doesn't give it.
+    private static RollupFlags TakeQueueWait(uint windowUnits)
+    {
+        double share = ThreadCpu.QueueWaitShare;
+        if (!s_windowNotRunning || share < 0d)
+            return RollupFlags.None;
+
+        double waited = share * windowUnits;
+        uint notRunning = s_windowUnits[Scope.NotRunning];
+        s_windowUnits[Scope.WaitingForCore] = waited >= notRunning ? notRunning : (uint)waited;
+        return RollupFlags.QueueWaitMeasured;
+    }
+
     private static void CommitSecond(long now)
     {
         // A paused server can sit for hours, and empty rows would push real history out of the ring.
@@ -310,30 +403,33 @@ public static unsafe class FrameEngine
             return;
         }
 
-        RollupRecord* row = (RollupRecord*)s_rollups!.Reserve();
-        row->UnitsSinceStart = Clock.ToUnits(now - s_firstStart);
-        row->Frames = s_frames;
-        row->SimulatedFrames = s_simulated;
-        row->WindowUnits = Narrow(Clock.ToUnits(now - s_windowStart));
-        row->FrameP50 = Narrow(s_histogram!.Percentile(0.50));
-        row->FrameP95 = Narrow(s_histogram.Percentile(0.95));
-        row->FrameP99 = Narrow(s_histogram.Percentile(0.99));
-        row->FrameMax = s_max;
-        row->Gen0 = (uint)s_windowGen0;
-        row->Gen1 = (uint)s_windowGen1;
-        row->Gen2 = (uint)s_windowGen2;
-        row->AllocatedKb = Narrow(s_windowAllocated >> 10);
-        row->Flags = s_afterGap ? RollupFlags.AfterGap : RollupFlags.None;
+        ref RollupRecord row = ref s_rollups!.Reserve();
+        row.UnitsSinceStart = Clock.ToUnits(now - s_firstStart);
+        row.Frames = s_frames;
+        row.SimulatedFrames = s_simulated;
+        row.WindowUnits = Narrow(Clock.ToUnits(now - s_windowStart));
+        row.FrameP50 = Narrow(s_histogram!.Percentile(0.50));
+        row.FrameP95 = Narrow(s_histogram.Percentile(0.95));
+        row.FrameP99 = Narrow(s_histogram.Percentile(0.99));
+        row.FrameMax = s_max;
+        row.Gen0 = (uint)s_windowGen0;
+        row.Gen1 = (uint)s_windowGen1;
+        row.Gen2 = (uint)s_windowGen2;
+        row.AllocatedKb = Narrow(s_windowAllocated >> 10);
+        row.Flags = s_afterGap ? RollupFlags.AfterGap : RollupFlags.None;
         s_afterGap = false;
-        NetTraffic.Roll(row);
+
+        if (s_windowNotRunning)
+            row.Flags |= RollupFlags.NotRunningMeasured | TakeQueueWait(row.WindowUnits);
+        NetTraffic.Roll(ref row);
 
         for (int scope = 1; scope < Scope.Count; scope++)
-            row->ScopeUnits[scope] = s_windowUnits[scope];
+            row.ScopeUnits[scope] = s_windowUnits[scope];
 
         s_rollups.Commit();
 
         ClearWindow(now);
-        LagWatch.OnSecond(row, now);
+        LagWatch.OnSecond(ref row, now);
         SecondElapsed?.Invoke();
     }
 
@@ -341,6 +437,8 @@ public static unsafe class FrameEngine
     {
         for (int scope = 1; scope < Scope.Count; scope++)
             s_windowUnits[scope] = 0U;
+
+        s_windowNotRunning = false;
 
         s_histogram!.Clear();
         s_frames = 0U;
@@ -359,12 +457,15 @@ public static unsafe class FrameEngine
     /// <summary>The most recent rollup row. Returns false until the first second has passed.</summary>
     public static bool TryReadLatest(out RollupRecord row)
     {
-        RollupRecord copy = default;
         long sequence = s_rollups!.Head - 1L;
-        bool ok = s_rollups.TryCopy(sequence, (byte*)&copy);
-        row = copy;
-        return ok;
+        return s_rollups.TryCopy(sequence, out row);
     }
 
-    private static uint Narrow(long value) => value > uint.MaxValue ? uint.MaxValue : value < 0L ? 0U : (uint)value;
+    private static uint Narrow(long value)
+    {
+        if (value > uint.MaxValue)
+            return uint.MaxValue;
+
+        return value < 0L ? 0U : (uint)value;
+    }
 }

@@ -2,7 +2,7 @@
 
 A review of Monitor's commands against the Torch Profiler's, then the gaps and useful additions that came out of it.
 
-**Tested on a test server.** Its tests pass, and it has run on a test server with no players. It hasn't run on a real server yet.
+The pages have changed since this phase. The Servers tab is now the All servers view: pick **All servers** in the server list. Some Overview charts, such as garbage collections, allocation and memory, are now on Full charts only. The wiki's Reading the pages describes the pages as they are now.
 
 ## Who can run what
 
@@ -15,7 +15,7 @@ Players often ask to test their own grids, and the Profiler had no way to let th
 
 | Command | Does | Costs the server |
 |---|---|---|
-| `!monitor mine` | Each of your grids in ms/frame, its share of the frame and its rank, such as 12 of 340 grids | Nothing, because it reads the latest background total |
+| `!monitor mine` | Your 10 costliest grids in ms/frame, each one's share of the frame and its rank, such as 12/340 | Nothing, because it reads the latest background total |
 | `!monitor test` | Times the grid you're controlling, or one of yours by name, then lists its block types, costliest blocks and scripts | Timing every call for its length |
 | `!monitor howto` | How to use Monitor, and what its numbers mean | Nothing |
 
@@ -126,14 +126,14 @@ Every row says which threads its time went on, and a move between them shows on 
 - **Names without asking the game thread.** Jumps cover every object, and names come from the game thread, so a jump never asks for one. It takes a name already known, from its total's own rows or from before, and shows the id until a normal row brings the name, which is then filled in. The file keeps the id, so after Quasar restarts an old jump can show one. The server API does the same from its own cache.
 - **Older Quasar.** The history format is unchanged. A Quasar from before this stores jump rows as rows of a list nothing reads.
 - **Main waiting.** A run shows how long the game thread waited for workers: the task wait, plus each parallel update's game thread time less the work the game thread did there itself. That's the only way worker time costs the frame. It includes the game thread handing the work out, so it can read slightly high. Next to it is the workers' time in the parallel updates. Only runs have these, because background detail times the parallel updates for part of the time.
-- **Memory:** about 2.7 MB for the jump tables, allocated once on the low priority thread. The sweep ring holds over an hour at 400 rows a sweep.
+- **Memory:** the jump tables are allocated once, on the low priority thread, each the size of the table it follows. The sweep ring holds 65,536 rows, which at up to 480 rows a sweep, one sweep every 30 seconds, is over an hour.
 
 ## APIs
 
 There are now two, in one assembly, with the same replies. See [PublicApi.md](PublicApi.md).
 
 - **`IMonitorApi`** is for Quasar plugins, and covers every server Quasar has data on, connected or not.
-- **`IMonitorServerApi`** is for server plugins, and only answers about the server it's on.
+- **`IMonitorServerApi`** is for server plugins, and only answers about the server it's on. Since API version 6 (`IMonitorApi` 5, `IMonitorServerApi` 5), Magnetar server plugins ask it through Monitor's topics on PluginSdk's message channel, and `MonitorServerApi.Current` is for Torch plugins.
 
 The API assembly moved to netstandard2.0, so Legacy servers can load it.
 
@@ -175,22 +175,15 @@ Webhooks can't take commands, so `!monitor` commands aren't available from Disco
 
 Blocks vs Conceal, network usage per player and per-RPC timing were here, and are now built. See [Phase7.md](Phase7.md).
 
-## Before submitting to the hub
+## Tests
 
-`quasar-hub.xml` is there, with two things only you can settle:
-
-- `Commit` is a placeholder.
-- `RepoId` is `buttheadbob/Monitor`.
-
-## Tests to run
-
-Written and compiling, but not run:
+The tests:
 
 - `tests/SenX.Monitor.Core.Tests`: `CaptureTests`, `MarkerTests`, `SweepTests`.
 - `tests/SenX.Monitor.Magnetar.Tests`: `DrillDownTests`, `ServerApiTests`, `PluginHooksTests`.
 - `tests/SenX.Monitor.Ui.Tests`: `MonitorWebhooksTests`, `ReportTextTests`, `NewCostTests`, `CapacityTests`, `PublicApiTests`, `ChartBuilderTests`, `MarkerTests`, `IncidentTests`, `MonitorCollectorTests`.
 
-`PlayerCommands`, `TellAdmins` and `FindPlayer` have no tests, because they need the game.
+`PlayerCommands`, `TellAdmins` and `FindPlayer` need the game.
 
 `DrillDownTests` needs `Sandbox.Game` and `VRage.Game` to load, so the test project now references them. Nothing starts the game. It's the first test to load them, so a failure there may be the host and not the code.
 
@@ -198,7 +191,7 @@ These need a real server:
 
 - `mine` and `test` as a player, and refused from the console.
 - A long `diagnose` reply in game. It now comes in pages, see [Phase7.md](Phase7.md).
-- A server plugin reaching `MonitorServerApi.Current`, on Legacy and Interim, with the API assembly not shipped beside it.
+- A server plugin asking Monitor's topics on PluginSdk's message channel, on Legacy and Interim, standalone and in a cluster.
 - Each plugin's Update showing under `!monitor mods`.
 - A mod's lines on the Mods tab, and its parts when its row is opened.
 - `!monitor drill` and the Inside tab on a real plugin's Update and a mod's game logic, and how long the rebuild takes.

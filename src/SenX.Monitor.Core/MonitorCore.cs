@@ -1,3 +1,4 @@
+#nullable enable
 namespace SenX.Monitor.Core;
 
 /// <summary>Sets up everything hot code depends on. Must run before any hook is patched in.</summary>

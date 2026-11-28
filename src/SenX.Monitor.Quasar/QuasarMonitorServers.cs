@@ -9,7 +9,7 @@ internal sealed class QuasarMonitorServers(IQuasarCompanionChannel channel) : IM
 {
     // While a replaced node and its replacement are both connected, one of them is followed until the old one goes.
     public IReadOnlyList<MonitorServer> Connected() =>
-        channel.GetConnectedServers().Select(ToMonitorServer).DistinctBy(server => server.HistoryId).ToList();
+        channel.GetConnectedServers().Select(ToMonitorServer).DistinctBy(server => server.HistoryId, StringComparer.Ordinal).ToList();
 
     // A cluster slot stays the same when its node is replaced, and a cluster server id doesn't.
     private static MonitorServer ToMonitorServer(QuasarCompanionServer server) => new(

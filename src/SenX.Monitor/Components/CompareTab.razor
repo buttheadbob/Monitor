@@ -2,29 +2,33 @@
 @using SenX.Monitor.Contracts
 @inject HistoryStore Store
 @inject HistoryWindows Windows
+@inject ReaderClock Zone
 
 <p class="monitor-hint">Compares two stretches of history, such as before and after a restart or a mod change. These are background numbers, so use them for trends, and use a run to settle a cause.</p>
 
 <div class="monitor-row">
     <label>
         Around
-        <select @onchange="EventChanged">
+        @* The value follows the event picked, so clearing it, as Same time yesterday does, shows "Pick an event" again. *@
+        @* Held while a comparison works, so its result never shows under another event or other minutes. *@
+        <select value="@(_event >= 0 ? _event.ToString(CultureInfo.InvariantCulture) : string.Empty)" disabled="@_working" @onchange="EventChanged" @key="ServerId">
             <option value="">Pick an event</option>
             @for (int index = 0; index < _events.Count; index++)
             {
-                <option value="@index">@_events[index].Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture): @_events[index].Text</option>
+                <option value="@index">@Zone.When(_events[index].Time): @_events[index].Text</option>
             }
         </select>
     </label>
-    <label>Minutes each side <input type="number" min="1" max="1440" @bind="_minutes" /></label>
+    <label>Minutes each side <input type="number" min="1" max="1440" value="@_minutes" disabled="@_working" @onchange="MinutesChanged" /></label>
+    <button type="button" class="monitor-secondary" disabled="@_working" @onclick="YesterdayAsync">Same time yesterday</button>
 </div>
 
 <div class="monitor-row">
-    <label>Before, from <input type="datetime-local" @bind="_beforeFrom" /></label>
-    <label>to <input type="datetime-local" @bind="_beforeTo" /></label>
-    <label>After, from <input type="datetime-local" @bind="_afterFrom" /></label>
-    <label>to <input type="datetime-local" @bind="_afterTo" /></label>
-    <button type="button" @onclick="Run">Compare</button>
+    <label>Before, from <input type="datetime-local" @bind="_beforeFrom" disabled="@_working" /></label>
+    <label><span class="monitor-visually-hidden">Before, </span>to <input type="datetime-local" @bind="_beforeTo" disabled="@_working" /></label>
+    <label>After, from <input type="datetime-local" @bind="_afterFrom" disabled="@_working" /></label>
+    <label><span class="monitor-visually-hidden">After, </span>to <input type="datetime-local" @bind="_afterTo" disabled="@_working" /></label>
+    <button type="button" disabled="@_working" @onclick="RunAsync">@(_working ? "Working…" : "Compare")</button>
 </div>
 
 @if (_message != null)
@@ -35,10 +39,10 @@
 @if (_before is { } before && _after is { } after)
 {
     <div class="monitor-tiles">
-        <div class="monitor-stat"><span>Sim speed</span><b>@Num(before.SimSpeed, "0.00") to @Num(after.SimSpeed, "0.00")</b></div>
-        <div class="monitor-stat"><span>Frame average</span><b>@Num(before.AverageFrameMs, "0.0") to @Num(after.AverageFrameMs, "0.0") ms</b></div>
-        <div class="monitor-stat"><span>Frame worst</span><b>@Num(before.WorstFrameMs, "0") to @Num(after.WorstFrameMs, "0") ms</b></div>
-        <div class="monitor-stat"><span>Available</span><b>@Num(before.AvailableMs, "0.0") to @Num(after.AvailableMs, "0.0") ms</b></div>
+        <div class="monitor-stat"><span>Sim speed</span><b>@Num(before.SimSpeed, "0.00") to @Num(after.SimSpeed, "0.00")</b><small>@Change(before.SimSpeed, after.SimSpeed, higherIsBetter: true, "0.00")</small></div>
+        <div class="monitor-stat"><span>Frame average</span><b>@Num(before.AverageFrameMs, "0.0") to @Num(after.AverageFrameMs, "0.0") ms</b><small>@Change(before.AverageFrameMs, after.AverageFrameMs, higherIsBetter: false, "0.0")</small></div>
+        <div class="monitor-stat"><span>Frame worst</span><b>@Num(before.WorstFrameMs, "0") to @Num(after.WorstFrameMs, "0") ms</b><small>@Change(before.WorstFrameMs, after.WorstFrameMs, higherIsBetter: false, "0")</small></div>
+        <div class="monitor-stat"><span>Available</span><b>@Num(before.AvailableMs, "0.0") to @Num(after.AvailableMs, "0.0") ms</b><small>@Change(before.AvailableMs, after.AvailableMs, higherIsBetter: true, "0.0")</small></div>
     </div>
 
     <p class="monitor-hint">A list holds each background total's top 20, so a dash means a row wasn't in that stretch's top, not that it cost nothing.</p>
@@ -58,16 +62,23 @@
         ("Session components", HistoryDimension.Session),
         ("Game logic", HistoryDimension.Logic),
         ("Scripts", HistoryDimension.Scripts),
+        ("Mods and plugins", HistoryDimension.Mods),
+        ("Entity types", HistoryDimension.EntityTypes),
     ];
 
     private List<StoredMarker> _events = [];
+    private int _event = -1;
     private int _minutes = 30;
-    private DateTime _beforeFrom = DateTime.Now.AddHours(-2);
-    private DateTime _beforeTo = DateTime.Now.AddHours(-1);
-    private DateTime _afterFrom = DateTime.Now.AddHours(-1);
-    private DateTime _afterTo = DateTime.Now;
+    // The boxes show the time on the reader's own clock, and are turned back into UTC to be read.
+    private DateTime _beforeFrom;
+    private DateTime _beforeTo;
+    private DateTime _afterFrom;
+    private DateTime _afterTo;
     private string? _message;
     private string? _loadedServer;
+    private bool _working;
+    // Counts comparisons, so one started for another server, or before a newer one, is dropped when it comes back.
+    private int _run;
     private WindowSummary? _before;
     private WindowSummary? _after;
     private List<ComparedRow> _parts = [];
@@ -75,35 +86,93 @@
 
     [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
 
+    protected override void OnInitialized()
+    {
+        DateTime now = Zone.ToReader(DateTime.UtcNow);
+        _beforeFrom = now.AddHours(-2);
+        _beforeTo = now.AddHours(-1);
+        _afterFrom = now.AddHours(-1);
+        _afterTo = now;
+    }
+
     protected override void OnParametersSet()
     {
         if (ServerId == _loadedServer)
             return;
 
+        // Another server has its own events, and the last comparison was of the server before. One still working is
+        // for the server before too, so it no longer holds this one up.
         _loadedServer = ServerId;
+        _run++;
+        _working = false;
         _before = null;
         _after = null;
         _message = null;
+        _event = -1;
         _events = Store.Markers(ServerId, DateTime.UtcNow.AddDays(-MonitorSettings.MaxRetentionDays), DateTime.UtcNow)
             .Where(marker => marker.Kind is not StoredMarkerKind.Save and not StoredMarkerKind.ThreadJump)
             .ToList();
     }
 
-    private void EventChanged(ChangeEventArgs change)
+    private async Task EventChanged(ChangeEventArgs change)
     {
-        if (!int.TryParse(change.Value?.ToString(), out int index) || index >= _events.Count)
+        // The select is held while a comparison works, and a change that comes anyway waits for it, so the boxes and
+        // the result below always belong to the same event.
+        if (_working)
             return;
 
-        DateTime time = _events[index].Time.ToLocalTime();
+        if (!int.TryParse(change.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index) || index < 0 || index >= _events.Count)
+        {
+            _event = -1;
+            return;
+        }
+
+        _event = index;
+        AroundEvent();
+        await RunAsync();
+    }
+
+    // A new width around the event picked is a new comparison.
+    private async Task MinutesChanged(ChangeEventArgs change)
+    {
+        if (_working || !int.TryParse(change.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int minutes))
+            return;
+
+        _minutes = Math.Clamp(minutes, 1, 1440);
+
+        if (_event >= 0)
+        {
+            AroundEvent();
+            await RunAsync();
+        }
+    }
+
+    private void AroundEvent()
+    {
+        DateTime time = Zone.ToReader(_events[_event].Time);
         _beforeFrom = time.AddMinutes(-_minutes);
         _beforeTo = time;
         _afterFrom = time;
         _afterTo = time.AddMinutes(_minutes);
-        Run();
     }
 
-    private void Run()
+    // The last minutes against the same minutes a day earlier, which takes the time of day out of it.
+    private async Task YesterdayAsync()
     {
+        DateTime now = Zone.ToReader(DateTime.UtcNow);
+        _event = -1;
+        _afterTo = now;
+        _afterFrom = now.AddMinutes(-_minutes);
+        _beforeTo = _afterTo.AddDays(-1);
+        _beforeFrom = _afterFrom.AddDays(-1);
+        await RunAsync();
+    }
+
+    private async Task RunAsync()
+    {
+        if (_working)
+            return;
+
         _before = null;
         _after = null;
 
@@ -113,29 +182,66 @@
             return;
         }
 
-        DateTime beforeFrom = _beforeFrom.ToUniversalTime();
-        DateTime beforeTo = _beforeTo.ToUniversalTime();
-        DateTime afterFrom = _afterFrom.ToUniversalTime();
-        DateTime afterTo = _afterTo.ToUniversalTime();
+        DateTime beforeFrom = Zone.FromReader(_beforeFrom);
+        DateTime beforeTo = Zone.FromReader(_beforeTo);
+        DateTime afterFrom = Zone.FromReader(_afterFrom);
+        DateTime afterTo = Zone.FromReader(_afterTo);
+        string server = ServerId;
+        int run = ++_run;
 
-        WindowSummary before = Windows.Summarize(ServerId, beforeFrom, beforeTo);
-        WindowSummary after = Windows.Summarize(ServerId, afterFrom, afterTo);
+        _working = true;
+        _message = null;
+        StateHasChanged();
+
+        try
+        {
+            // Reading long stretches takes memory, so it's limited the same way as the charts and runs off the page's thread.
+            Comparison? result = await Task.Run(() => BoardRequest.Limited(beforeFrom < afterFrom ? beforeFrom : afterFrom, beforeTo > afterTo ? beforeTo : afterTo, () => Compare(server, beforeFrom, beforeTo, afterFrom, afterTo)));
+
+            // Another server was picked while this worked, so its figures don't belong on this tab.
+            if (run != _run)
+                return;
+
+            if (result == null)
+            {
+                _message = "Busy with other long ranges. Try again in a moment.";
+                return;
+            }
+
+            if (!result.Before.HasData || !result.After.HasData)
+            {
+                _message = "There's no history for " + (result.Before.HasData ? "the second" : "the first") + " stretch.";
+                return;
+            }
+
+            _before = result.Before;
+            _after = result.After;
+            _parts = RunComparison.Join(Parts(result.Before), Parts(result.After));
+            _lists = result.Lists;
+        }
+        finally
+        {
+            if (run == _run)
+                _working = false;
+        }
+    }
+
+    private sealed record Comparison(WindowSummary Before, WindowSummary After, List<(string Title, List<ComparedRow> Rows)> Lists);
+
+    private Comparison Compare(string server, DateTime beforeFrom, DateTime beforeTo, DateTime afterFrom, DateTime afterTo)
+    {
+        WindowSummary before = Windows.Summarize(server, beforeFrom, beforeTo);
+        WindowSummary after = Windows.Summarize(server, afterFrom, afterTo);
 
         if (!before.HasData || !after.HasData)
-        {
-            _message = "There's no history for " + (before.HasData ? "the second" : "the first") + " stretch.";
-            return;
-        }
+            return new Comparison(before, after, []);
 
-        _message = null;
-        _before = before;
-        _after = after;
-
-        _parts = RunComparison.Join(Parts(before), Parts(after));
-        _lists = s_lists
-            .Select(list => (list.Name, HistoryWindows.Compare(Windows.List(ServerId, list.List, beforeFrom, beforeTo), Windows.List(ServerId, list.List, afterFrom, afterTo)).Take(RowsPerList).ToList()))
+        List<(string Title, List<ComparedRow> Rows)> lists = s_lists
+            .Select(list => (list.Name, HistoryWindows.Compare(Windows.List(server, list.List, beforeFrom, beforeTo), Windows.List(server, list.List, afterFrom, afterTo)).Take(RowsPerList).ToList()))
             .Where(list => list.Item2.Count > 0)
             .ToList();
+
+        return new Comparison(before, after, lists);
     }
 
     private static Dictionary<string, double> Parts(WindowSummary window)
@@ -148,7 +254,32 @@
         return parts;
     }
 
+    /// <summary>
+    /// A tile's change, such as "+0.05 (+6%), better". It's worked out from the two figures as the tile shows them, so
+    /// "33 to 34" is never "No change" and "34 to 34" always is.
+    /// </summary>
+    public static string Change(double before, double after, bool higherIsBetter, string format)
+    {
+        double shownBefore = Shown(before, format);
+        double change = Shown(after, format) - shownBefore;
+
+        // Not "change < 0.0005", so a figure that isn't a number is no change too.
+        if (!(Math.Abs(change) >= 0.0005d))
+            return "No change";
+
+        string amount = Math.Abs(change).ToString(format, CultureInfo.InvariantCulture);
+        string sign = change > 0d ? "+" : "-";
+        string percent = shownBefore != 0d ? " (" + sign + Math.Abs(change / shownBefore * 100d).ToString("0", CultureInfo.InvariantCulture) + "%)" : string.Empty;
+        bool better = change > 0d == higherIsBetter;
+
+        return sign + amount + percent + ", " + (better ? "better" : "worse");
+    }
+
     private static string Num(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
+
+    // A figure rounded the way its tile shows it.
+    private static double Shown(double value, string format) =>
+        double.Parse(Num(value, format), NumberStyles.Float, CultureInfo.InvariantCulture);
 
     // Frame first, then each list, in two stacks. Mods sit above entity types when both are there.
     private List<PanelGrid.PanelItem> Panels()

@@ -1,5 +1,7 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,10 +66,10 @@ public static class ToolBuilder
             return NeedsAName;
 
         if (seconds < 1 || seconds > mostSeconds)
-            return "Seconds must be from 1 to " + mostSeconds + ".";
+            return "Seconds must be from 1 to " + mostSeconds.ToString(CultureInfo.InvariantCulture) + ".";
 
         if (now < nextAllowed)
-            return "Plugins can only do this once a minute. Try again in " + Math.Ceiling((nextAllowed - now).TotalSeconds) + " s.";
+            return "Plugins can only do this once a minute. Try again in " + Math.Ceiling((nextAllowed - now).TotalSeconds).ToString(CultureInfo.InvariantCulture) + " s.";
 
         return null;
     }
@@ -92,11 +94,11 @@ public static class ToolBuilder
         TimingMsPerFrame = result.TimingMsPerFrame,
         EndedEarly = result.EndedEarly,
         Inflated = result.Inflated,
-        Rows = result.Rows.Select(row => new MonitorInsideRow(row.Id, row.Name, row.Owner, row.CallsPerFrame, row.MainMs, row.WorkerMs, row.PeakMs)).ToList(),
+        Rows = result.Rows.ConvertAll(row => new MonitorInsideRow(row.Id, row.Name, row.Owner, row.CallsPerFrame, row.MainMs, row.WorkerMs, row.PeakMs)),
     };
 
     public static MonitorPatchedMethod ToPatched(PatchedMethodRow row) =>
-        new(row.Method, row.Patches.Select(patch => new MonitorPatchEntry(patch.Kind, patch.Plugin, patch.Patch, patch.Priority)).ToList());
+        new(row.Method, row.Patches.ConvertAll(patch => new MonitorPatchEntry(patch.Kind, patch.Plugin, patch.Patch, patch.Priority)));
 
     public static MonitorAudit AuditRefused(string message) => new() { State = MonitorReplyState.Refused, Message = message };
 
@@ -106,7 +108,7 @@ public static class ToolBuilder
     {
         State = result.State == RunState.Finished ? MonitorReplyState.Finished : MonitorReplyState.Failed,
         Seconds = result.Seconds,
-        Rows = result.Rows.Select(row => new MonitorAuditRow(row.Method, row.Plugins, row.CallsPerFrame, row.PrefixMs, row.OriginalMs, row.PostfixMs, row.Transpiled, row.Problem)).ToList(),
+        Rows = result.Rows.ConvertAll(row => new MonitorAuditRow(row.Method, row.Plugins, row.CallsPerFrame, row.PrefixMs, row.OriginalMs, row.PostfixMs, row.Transpiled, row.Problem)),
     };
 
     /// <summary>Two replies for the same lists, joined by name, so it works the same from any host.</summary>

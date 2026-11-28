@@ -1,4 +1,6 @@
+#nullable enable
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace SenX.Monitor.Core;
 
@@ -26,7 +28,7 @@ public struct ThreadJump
 /// can't flap. Runs on the low priority thread inside a sweep, so the game thread does nothing new, and a jump
 /// never sets anything off. Allocates only once, the first time each list is seen.
 /// </summary>
-public static unsafe class ThreadJumps
+public static class ThreadJumps
 {
     /// <summary>How many totals in a row a new answer has to hold for.</summary>
     public const int SweepsToSettle = 2;
@@ -56,22 +58,33 @@ public static unsafe class ThreadJumps
     private static readonly System.Action<RollupRow> s_follow = Follow;
     private static readonly Tracker?[] s_trackers = new Tracker?[Followed.Length];
 
-    private static ThreadJump* s_found;
+    private static readonly ThreadJump[] s_found = new ThreadJump[MostPerSweep];
     private static int s_count;
     private static int s_total;
 
     // Set for each list while it's visited, because a visitor takes only the row.
     private static Tracker? s_tracker;
-    private static CaptureResult? s_result;
+    private static double s_frames;
     private static GroupDimension s_dimension;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Slot
+    private struct Slot : ITableSlot
     {
         public long Key;
         public ThreadUse Settled;
         public ThreadUse Candidate;
         public int Held;
+
+        long ITableSlot.TableKey { readonly get => Key; set => Key = value; }
+
+        long ITableSlot.CompareExchangeKey(long value, long comparand) => Interlocked.CompareExchange(ref Key, value, comparand);
+
+#if NETCOREAPP
+        // .NET 10's Volatile.Read takes a read-only reference, so this can be a readonly member there.
+        readonly long ITableSlot.VolatileKey() => Volatile.Read(in Key);
+#else
+        long ITableSlot.VolatileKey() => Volatile.Read(ref Key);
+#endif
     }
 
     private sealed class Tracker
@@ -91,12 +104,9 @@ public static unsafe class ThreadJumps
     /// <summary>Compares a total with the ones before. Called by the sweep on the low priority thread.</summary>
     internal static void Update(CaptureResult result)
     {
-        if (s_found == null)
-            s_found = Native.Allocate<ThreadJump>(MostPerSweep);
-
         s_count = 0;
         s_total = 0;
-        s_result = result;
+        s_frames = System.Math.Max(result.SimulatedFrames, 1L);
 
         for (int i = 0; i < Followed.Length; i++)
         {
@@ -113,95 +123,99 @@ public static unsafe class ThreadJumps
         }
 
         s_tracker = null;
-        s_result = null;
     }
+
+    // The same sum as CaptureResult.PerFrame, from the frame count of the total being compared.
+    private static double PerFrame(long units) => units / s_frames;
 
     private static Tracker NewTracker(int capacity) => new()
     {
-        Last = OpenTable<Slot>.Allocate(capacity),
-        Next = OpenTable<Slot>.Allocate(capacity),
+        Last = new OpenTable<Slot>(capacity),
+        Next = new OpenTable<Slot>(capacity),
     };
 
     private static void Follow(RollupRow row)
     {
         Tracker tracker = s_tracker!;
-        Slot* slot = tracker.Next.Claim(row.Key, out _);
+        int index = tracker.Next.Claim(row.Key, out _);
 
         // A full table only means this one isn't followed this time.
-        if (slot == null)
+        if (index < 0)
             return;
 
-        Slot* last = tracker.Last.Find(row.Key);
-        double main = s_result!.PerFrame(row.MainUnits);
-        double worker = s_result.PerFrame(row.WorkerUnits);
+        ref Slot slot = ref tracker.Next.At(index);
+        int last = tracker.Last.Find(row.Key);
+        double main = PerFrame(row.MainUnits);
+        double worker = PerFrame(row.WorkerUnits);
         ThreadUse now = main + worker < LeastUnitsPerFrame ? ThreadUse.None : ThreadUses.Of(row.MainUnits, row.WorkerUnits);
 
-        if (last == null)
+        if (last < 0)
         {
-            slot->Settled = now;
-            slot->Candidate = ThreadUse.None;
-            slot->Held = 0;
+            slot.Settled = now;
+            slot.Candidate = ThreadUse.None;
+            slot.Held = 0;
             return;
         }
 
-        *slot = *last;
+        slot = tracker.Last.At(last);
 
         // Too little time to say breaks a run of totals, so a change still needs two in a row after it.
         if (now == ThreadUse.None)
         {
-            slot->Candidate = ThreadUse.None;
-            slot->Held = 0;
+            slot.Candidate = ThreadUse.None;
+            slot.Held = 0;
             return;
         }
 
-        if (slot->Settled == ThreadUse.None)
+        if (slot.Settled == ThreadUse.None)
         {
-            slot->Settled = now;
+            slot.Settled = now;
             return;
         }
 
-        if (now == slot->Settled)
+        if (now == slot.Settled)
         {
-            slot->Candidate = ThreadUse.None;
-            slot->Held = 0;
+            slot.Candidate = ThreadUse.None;
+            slot.Held = 0;
             return;
         }
 
-        if (now == slot->Candidate)
+        if (now == slot.Candidate)
         {
-            slot->Held++;
+            slot.Held++;
         }
         else
         {
-            slot->Candidate = now;
-            slot->Held = 1;
+            slot.Candidate = now;
+            slot.Held = 1;
         }
 
-        if (slot->Held < SweepsToSettle)
+        if (slot.Held < SweepsToSettle)
             return;
 
-        Found(row, slot->Settled, now, main, worker);
-        slot->Settled = now;
-        slot->Candidate = ThreadUse.None;
-        slot->Held = 0;
+        Found(ref row, slot.Settled, now, main, worker);
+        slot.Settled = now;
+        slot.Candidate = ThreadUse.None;
+        slot.Held = 0;
     }
 
-    private static void Found(in RollupRow row, ThreadUse from, ThreadUse to, double main, double worker)
+    private static void Found(ref RollupRow row, ThreadUse from, ThreadUse to, double main, double worker)
     {
         s_total++;
 
+        ThreadJump[] found = s_found;
         long cost = (long)(main + worker);
-        if (s_count == MostPerSweep && cost <= s_found[s_count - 1].MainUnits + s_found[s_count - 1].WorkerUnits)
+        if (s_count == MostPerSweep && cost <= found[s_count - 1].MainUnits + found[s_count - 1].WorkerUnits)
             return;
 
         int at = s_count < MostPerSweep ? s_count++ : s_count - 1;
-        while (at > 0 && s_found[at - 1].MainUnits + s_found[at - 1].WorkerUnits < cost)
+        while (at > 0 && found[at - 1].MainUnits + found[at - 1].WorkerUnits < cost)
         {
-            s_found[at] = s_found[at - 1];
+            found[at] = found[at - 1];
             at--;
         }
 
-        s_found[at] = new ThreadJump
+        found[at] = new ThreadJump
         {
             Key = row.Key,
             Representative = row.Representative,
@@ -210,7 +224,7 @@ public static unsafe class ThreadJumps
             To = to,
             MainUnits = (long)main,
             WorkerUnits = (long)worker,
-            CentiCallsPerFrame = (long)s_result!.PerFrame(row.Calls * 100L),
+            CentiCallsPerFrame = (long)PerFrame(row.Calls * 100L),
             MaxUnits = row.MaxUnits,
         };
     }

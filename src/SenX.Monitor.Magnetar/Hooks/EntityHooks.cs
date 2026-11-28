@@ -1,3 +1,4 @@
+#nullable enable
 using System.Runtime.CompilerServices;
 using SenX.Monitor.Core;
 using VRage.Game.Entity;
@@ -98,12 +99,12 @@ public readonly struct OnceCall : IEntityCall
 /// Stands in for an entity update inside the orchestrator's loops. Closed, it costs a byte read
 /// and a branch. The open path stays out of line, so the closed path stays small.
 /// </summary>
-public static unsafe class EntityHooks
+public static class EntityHooks
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Run<T>(MyEntity entity) where T : struct, IEntityCall
     {
-        byte gate = Gates.Ptr[default(T).Site];
+        byte gate = Gates.Table![default(T).Site];
         if (gate == Gates.Closed)
         {
             default(T).Invoke(entity);
@@ -123,12 +124,14 @@ public static unsafe class EntityHooks
             return;
         }
 
+        long allocated = Allocations.Before();
         long started = Clock.Now();
         default(T).Invoke(entity);
         long elapsed = Clock.Now() - started;
+        long bytes = Allocations.Since(allocated);
 
-        EntitySlot* created = Recorder.AddEntity(default(T).Site, default(T).Phase, id, elapsed, shift);
-        if (created != null)
-            SlotMeta.Fill(created, entity);
+        ref EntitySlot slot = ref Recorder.AddEntity(default(T).Site, default(T).Phase, id, elapsed, shift, out bool created, bytes);
+        if (created)
+            SlotMeta.Fill(ref slot, entity);
     }
 }

@@ -1,3 +1,4 @@
+#nullable enable
 using SenX.Monitor.Contracts;
 
 namespace SenX.Monitor.Services;
@@ -18,6 +19,12 @@ public interface IHistoryReads
     List<StoredGroup> LatestGroups(string serverId, HistoryDimension list);
 
     List<StoredMarker> Markers(string serverId, DateTime from, DateTime to);
+
+    /// <summary>Every block type of each census pass, a row per type.</summary>
+    List<StoredBlockType> BlockTypes(string serverId, DateTime from, DateTime to);
+
+    /// <summary>The rest of one list over time, which is never in <see cref="Groups"/>.</summary>
+    List<StoredGroup> Remainders(string serverId, HistoryDimension list, DateTime from, DateTime to);
 }
 
 /// <summary>
@@ -74,6 +81,10 @@ public sealed class BoardReads(HistoryStore store, IReadOnlyCollection<HistoryDi
     public List<StoredGroup> LatestGroups(string serverId, HistoryDimension list) => store.LatestGroups(serverId, list);
 
     public List<StoredMarker> Markers(string serverId, DateTime from, DateTime to) => store.Markers(serverId, from, to);
+
+    public List<StoredBlockType> BlockTypes(string serverId, DateTime from, DateTime to) => store.BlockTypes(serverId, from, to);
+
+    public List<StoredGroup> Remainders(string serverId, HistoryDimension list, DateTime from, DateTime to) => store.Remainders(serverId, list, from, to);
 
     private static TValue Once<TKey, TValue>(Dictionary<TKey, TValue> held, TKey key, Func<TValue> read)
         where TKey : notnull

@@ -2,14 +2,14 @@
 @using SenX.Monitor.Contracts
 
 <table class="monitor-table">
-    <thead><tr><th>Call</th><th>Kind</th><th>Thread</th><th>ms</th></tr></thead>
+    <thead><tr><th>Call</th><th class="monitor-text">Kind</th><th class="monitor-text">Thread</th><th>ms</th></tr></thead>
     <tbody>
         @foreach (SlowCallRow call in Calls.Take(MaxRows))
         {
             <tr>
-                <td>@call.Name</td>
-                <td>@call.Where</td>
-                <td>@(call.MainThread ? "Main" : "Worker")</td>
+                <td title="@call.Name">@call.Name</td>
+                <td class="monitor-text">@call.Where</td>
+                <td class="monitor-text">@(call.MainThread ? "Main" : "Work")</td>
                 <td>@call.Ms.ToString("0.0", CultureInfo.InvariantCulture)</td>
             </tr>
         }

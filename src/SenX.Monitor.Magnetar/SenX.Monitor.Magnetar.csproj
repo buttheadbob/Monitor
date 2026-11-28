@@ -4,14 +4,11 @@
     <!-- Magnetar's two launchers: MagnetarLegacy on .NET Framework 4.8, Windows only, and MagnetarInterim on .NET 10. -->
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">net48;net10.0</TargetFrameworks>
     <TargetFramework Condition="!$([MSBuild]::IsOSPlatform('Windows'))">net10.0</TargetFramework>
-    <!-- The game's assemblies are .NET Framework ones, which is only noise when compiling against them from net10. -->
-    <NoWarn>$(NoWarn);NU1701;MSB3277</NoWarn>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <AssemblyName>SenX.Monitor.Magnetar</AssemblyName>
     <RootNamespace>SenX.Monitor.Magnetar</RootNamespace>
     <ImplicitUsings>disable</ImplicitUsings>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <OutputType>Library</OutputType>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <Platforms>x64</Platforms>
@@ -30,7 +27,16 @@
 
     <!-- The access attribute is defined in source, so the publicizer must not inject a second copy. -->
     <PublicizerRuntimeStrategies>Unsafe</PublicizerRuntimeStrategies>
+
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="Sandbox.Game" HintPath="$(DS64)\Sandbox.Game.dll" Private="False" />
@@ -52,10 +58,13 @@
          skipping that file removes the wrong path in 2.3.2. -->
     <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" ExcludeAssets="contentFiles" />
     <Publicize Include="Sandbox.Game" />
+    <!-- Span for .NET Framework, which .NET 10 has built in. The dedicated server ships System.Memory.dll 4.0.1.2,
+         the assembly this package holds, so nothing is copied. -->
+    <PackageReference Include="System.Memory" Version="4.5.5" ExcludeAssets="runtime" PrivateAssets="all" Condition="'$(TargetFramework)' == 'net48'" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="SenX.Monitor.Verify" />
+    <InternalsVisibleTo Include="SenX.Monitor.Checks" />
     <InternalsVisibleTo Include="SenX.Monitor.Magnetar.Tests" />
   </ItemGroup>
 

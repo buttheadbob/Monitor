@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -34,15 +35,7 @@ internal static partial class ServerInventory
             if (loaded == null)
                 return false;
 
-            var mods = new List<RuntimeItem>(loaded.Count);
-
-            foreach (MyObjectBuilder_Checkpoint.ModItem mod in loaded)
-            {
-                string id = mod.PublishedFileId.ToString(CultureInfo.InvariantCulture);
-                mods.Add(new RuntimeItem { Id = id, Name = string.IsNullOrEmpty(mod.FriendlyName) ? id : mod.FriendlyName });
-            }
-
-            s_mods = mods;
+            s_mods = ItemsOf(loaded);
         }
         catch (Exception exception)
         {
@@ -50,5 +43,19 @@ internal static partial class ServerInventory
         }
 
         return true;
+    }
+
+    // Once per session: the list other code reads, built from the game's own.
+    private static List<RuntimeItem> ItemsOf(List<MyObjectBuilder_Checkpoint.ModItem> loaded)
+    {
+        var mods = new List<RuntimeItem>(loaded.Count);
+
+        foreach (MyObjectBuilder_Checkpoint.ModItem mod in loaded)
+        {
+            string id = mod.PublishedFileId.ToString(CultureInfo.InvariantCulture);
+            mods.Add(new RuntimeItem { Id = id, Name = string.IsNullOrEmpty(mod.FriendlyName) ? id : mod.FriendlyName });
+        }
+
+        return mods;
     }
 }

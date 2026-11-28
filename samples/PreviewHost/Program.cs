@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using PreviewHost;
 using PreviewHost.Components;
@@ -6,6 +5,10 @@ using SenX.Monitor.Pages;
 using SenX.Monitor.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Everything here is open to whoever can reach it, so unless an address is given it listens on this computer only.
+if (string.IsNullOrEmpty(builder.Configuration["urls"]) && string.IsNullOrEmpty(builder.Configuration["http_ports"]))
+    builder.WebHost.UseUrls("http://127.0.0.1:5188");
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
@@ -39,10 +42,4 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(MonitorPage).Assembly);
 
-app.Run();
-
-internal sealed class PreviewAuthentication : AuthenticationStateProvider
-{
-    public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
-        Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity("preview"))));
-}
+await app.RunAsync();

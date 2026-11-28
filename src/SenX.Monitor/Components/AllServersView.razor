@@ -6,11 +6,13 @@
 @inject MonitorIncidents Incidents
 @inject MonitorCollector Collector
 
-@* Every connected server on one page: a gauge each, then charts with a line each. It reads only Quasar's own history. *@
+@* Every connected server on one page: a gauge each, a table of the latest figures, then charts with a line each. It reads only Quasar's own history. *@
 <ClientCharts View="all" ServerId="" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@ChartRefreshMs">
     <p class="monitor-hint">
         Every connected server. The dial is sim speed over the last 30 seconds. Click a server to open its own pages.
-        @(Fresh ? "These servers are kept up to date each second." : "With more than " + MostKeptFresh + " servers, these figures are up to 30 seconds old.")
+        @(Fresh
+            ? "The dials and the table refresh every 2 seconds, and the charts every 5 seconds."
+            : "With more than " + MostKeptFresh + " servers, these figures can be up to 30 seconds old, and the charts refresh every 30 seconds.")
         @(_cards.Count == 1 ? "With one server, its own pages show more: pick it in the list above." : null)
     </p>
 
@@ -49,6 +51,34 @@
         </div>
     }
 
+    <h2>Latest figures</h2>
+    <table class="monitor-table">
+        <thead><tr><th>Server</th><th>Sim speed</th><th>Available</th><th>Frame p99</th><th>Players</th><th>Ping</th><th>Grids</th><th>Blocks</th><th>PCU</th></tr></thead>
+        <tbody>
+            @foreach (Card card in _cards)
+            {
+                <tr>
+                    <td title="@card.Server.Name"><button type="button" class="monitor-entity-action" @onclick="() => OnPick.InvokeAsync(card.Server.HistoryId)">@card.Server.Name</button></td>
+                    @if (card.Latest == null)
+                    {
+                        <td colspan="8" class="monitor-text">@(Collector.Problem(card.Server.HistoryId) ?? "Nothing collected yet.")</td>
+                    }
+                    else
+                    {
+                        <td>@card.Latest.SimSpeed.ToString("0.00", CultureInfo.InvariantCulture)</td>
+                        <td>@FrameParts.Available(card.Latest).ToString("0.0", CultureInfo.InvariantCulture) ms</td>
+                        <td>@card.Latest.FrameP99.ToString("0.0", CultureInfo.InvariantCulture) ms</td>
+                        <td>@Count(card.Census?.OnlinePlayers)</td>
+                        <td>@(card.Census is { OnlinePlayers: > 0U } census ? census.PingMean.ToString("0.0", CultureInfo.InvariantCulture) + " ms" : "-")</td>
+                        <td>@Count(card.Census?.Grids)</td>
+                        <td>@Count(card.Census?.Blocks)</td>
+                        <td>@Count(card.Census?.Pcu)</td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+
     <div class="monitor-charts">
         <ChartBox Id="allSim" Title="Sim speed" />
         <ChartBox Id="allAvailable" Title="Available frame time, worst 1%" />
@@ -64,7 +94,7 @@
         <ChartBox Id="allPcu" Title="PCU" />
     </div>
 
-    <p class="monitor-hint">Click a server's name under a chart to hide or show its line. Lines after the eighth reuse the colours, dashed and then dotted.</p>
+    <p class="monitor-hint">Click a server's name under a chart to hide or show its line. Each server keeps its colour on every chart. Lines after the eighth reuse the colours, dashed and then dotted.</p>
 </ClientCharts>
 
 @code {
@@ -77,7 +107,7 @@
 
     private List<Card> _cards = [];
 
-    private sealed record Card(MonitorServer Server, double? Sim, bool Lag, string Facts);
+    private sealed record Card(MonitorServer Server, double? Sim, bool Lag, string Facts, HistoryPoint? Latest, HistoryCensus? Census);
 
     [Parameter, EditorRequired] public int RangeMinutes { get; set; }
 
@@ -96,6 +126,8 @@
 
     private static string OpenTitle(Card card) => "Open " + card.Server.Name;
 
+    private static string Count(double? value) => value is { } count ? PageText.Count(count) : "-";
+
     private int ChartRefreshMs => Fresh ? FreshRefreshMs : SlowRefreshMs;
 
     protected override void OnParametersSet()
@@ -107,14 +139,15 @@
         {
             List<HistoryPoint> last = Store.Points(server.HistoryId, now - s_recent, now, 60);
             HistoryCensus? census = Store.LatestCensus(server.HistoryId);
+            HistoryPoint? latest = Store.Latest(server.HistoryId);
             bool lag = Incidents.OpenSince(server.HistoryId) != null;
 
             if (last.Count == 0)
-                return new Card(server, null, lag, Collector.Problem(server.HistoryId) ?? "Nothing collected yet");
+                return new Card(server, null, lag, Collector.Problem(server.HistoryId) ?? "Nothing collected yet", latest, census);
 
             double worst = last.Min(FrameParts.AvailableAtWorst);
             string players = census == null ? string.Empty : census.OnlinePlayers.ToString(CultureInfo.InvariantCulture) + (census.OnlinePlayers == 1 ? " player, " : " players, ");
-            return new Card(server, last.Average(point => point.SimSpeed), lag, players + worst.ToString("0.0", CultureInfo.InvariantCulture) + " ms free at worst");
+            return new Card(server, last.Average(point => point.SimSpeed), lag, players + worst.ToString("0.0", CultureInfo.InvariantCulture) + " ms free at worst", latest, census);
         }).ToList();
 
         // A few servers stay as fresh as one server's page keeps its own. Answered off the game thread, by the companion.

@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Reflection;
 using Torch.Managers.PatchManager;
@@ -7,13 +8,13 @@ namespace SenX.Monitor.Magnetar.Patching;
 
 /// <summary>
 /// Reading a method through Torch, for the fingerprint. This build's table comes from Torch's own
-/// reader, through tools/SenX.Monitor.Torch.Lock, and it's separate from Magnetar's.
+/// reader, through PatchCheck's lock with Torch's reader, and it's separate from Magnetar's.
 /// </summary>
 internal static partial class IlFingerprint
 {
     public static string Compute(MethodBase method) => Compute(PatchUtilities.ReadInstructions(method).ToList());
 
-    public static string Compute(IReadOnlyList<MsilInstruction> instructions)
+    public static string Compute(List<MsilInstruction> instructions)
     {
         var labels = new Dictionary<MsilLabel, int>();
 

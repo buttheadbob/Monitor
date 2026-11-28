@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -9,9 +10,11 @@ using SenX.Monitor.Contracts;
 using SenX.Monitor.Core;
 using SenX.Monitor.Magnetar.Patching;
 using SenX.Monitor.Magnetar.Hooks;
+using SenX.Monitor.Magnetar.World;
 using VRage.Game;
 using VRage.Game.Entity;
 using VRage.ModAPI;
+using VRage.Utils;
 using static SenX.Monitor.Contracts.ChatFigure;
 
 namespace SenX.Monitor.Magnetar.Reporting;
@@ -46,46 +49,51 @@ internal static class LagReport
     private const int DrillRowsInChat = 15;
     private const int ModPartsInRun = 30;
 
+    // The mods list opens up its top few, so it shows where inside a mod the time goes.
+    private const int ModsOpened = 3;
+    private const int PartsPerMod = 3;
+
     private static string Ms(double units) => (units / 10000d).ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string N(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 
-    public static ChatReport Build(LagView view, CaptureArgs args, CaptureResult result, string? clusterProblem)
+    /// <summary>A run's chat report. <paramref name="caller"/> keeps any clusters as that caller's last result.</summary>
+    public static ChatReport Build(LagView view, CaptureArgs args, CaptureResult result, string? clusterProblem, ulong caller = 0UL)
     {
         var report = new ChatReport().Title(TitleOf(view));
-        AddHeader(report, result);
+        AddHeader(report, result, args.Alloc);
 
         switch (view)
         {
             case LagView.Grids:
-                AddRows(report, "Grid", result, result.Grids, args.Top, row => GridName(row.Key, args.Details));
+                AddRows(report, "Grid", result, result.Grids, args.Top, row => GridName(row.Key, args.Details, withId: args.Details), args.Alloc);
                 break;
             case LagView.BlockTypes:
-                AddRows(report, "Block type", result, result.BlockTypes, args.Top, TypeName);
+                AddRows(report, "Block type", result, result.BlockTypes, args.Top, TypeName, args.Alloc);
                 break;
             case LagView.Blocks:
-                AddRows(report, "Block", result, result.Definitions, args.Top, DefinitionName);
+                AddRows(report, "Block", result, result.Definitions, args.Top, DefinitionName, args.Alloc);
                 break;
             case LagView.Players:
-                AddRows(report, "Player", result, result.Owners, args.Top, row => OwnerName(row.Key));
+                AddRows(report, "Player", result, result.Owners, args.Top, row => OwnerName(row.Key), args.Alloc);
                 break;
             case LagView.Factions:
-                AddFactions(report, result, args.Top);
+                AddFactions(report, result, args.Top, byAlloc: args.Alloc);
                 break;
             case LagView.Scripts:
-                AddRows(report, "Script", result, result.Scripts, args.Top, row => ScriptName(row.Key));
+                AddRows(report, "Script", result, result.Scripts, args.Top, row => ScriptName(row.Key), args.Alloc);
                 break;
             case LagView.Session:
-                AddRows(report, "Component", result, result.Session, args.Top, row => KeyNames.Describe(row.Key));
+                AddRows(report, "Component", result, result.Session, args.Top, row => KeyNames.Describe(row.Key), args.Alloc);
                 break;
             case LagView.Entities:
-                AddRows(report, "Entity type", result, result.EntityTypes, args.Top, TypeName);
+                AddRows(report, "Entity type", result, result.EntityTypes, args.Top, TypeName, args.Alloc);
                 break;
             case LagView.Logic:
-                AddRows(report, "Game logic", result, result.Logic, args.Top, row => KeyNames.Describe(row.Key));
+                AddRows(report, "Game logic", result, result.Logic, args.Top, row => KeyNames.Describe(row.Key), args.Alloc);
                 break;
             case LagView.Callbacks:
-                AddRows(report, "Callback", result, result.Callbacks, args.Top, row => KeyNames.Describe(row.Key));
+                AddRows(report, "Callback", result, result.Callbacks, args.Top, row => KeyNames.Describe(row.Key), args.Alloc);
                 break;
             case LagView.Rpcs:
                 report.Section("Received");
@@ -94,14 +102,14 @@ internal static class LagReport
                 AddSent(report, result, args.Top);
                 break;
             case LagView.Mods:
-                AddCodeOwners(report, result, args.Top);
+                AddCodeOwners(report, result, args.Top, args.Alloc, withParts: true);
                 break;
             case LagView.Physics:
                 AddPhysicsStages(report, result);
-                AddClusters(report, result, args, clusterProblem);
+                AddClusters(report, result, args, clusterProblem, caller);
                 break;
             default:
-                AddDiagnosis(report, result, args, clusterProblem);
+                AddDiagnosis(report, result, args, clusterProblem, caller);
                 break;
         }
 
@@ -160,6 +168,18 @@ internal static class LagReport
         }
     }
 
+    /// <summary>
+    /// Why a drill-down's figures read high. The warning comes when timing passes a share of the method's own main thread
+    /// time, so it gives that share. A figure in ms/f would read 0.00 for a method that takes almost nothing.
+    /// </summary>
+    internal static string InflatedText(double timingMsPerFrame, double mainMsPerFrame)
+    {
+        if (mainMsPerFrame <= 0d || timingMsPerFrame >= mainMsPerFrame)
+            return "Timing cost as much as the method's own time, or more, so these read high.";
+
+        return string.Create(CultureInfo.InvariantCulture, $"Timing added about {timingMsPerFrame / mainMsPerFrame * 100d:0}% to its time, so these read high.");
+    }
+
     /// <summary>A drill-down, numbered so the next can pick a row.</summary>
     public static ChatReport Drill(DrillResultResponse result)
     {
@@ -170,7 +190,7 @@ internal static class LagReport
                 Fig("Over", N(result.Seconds, "0"), "s"),
                 Fig("Calls", N(result.CallsPerFrame, "0.##"), "/f"),
                 Fig("Main", N(result.MainMs, "0.00"), "ms/f"),
-                Fig("Workers", N(result.WorkerMs, "0.00"), "ms/f"),
+                Fig("Work", N(result.WorkerMs, "0.00"), "ms/f"),
                 Fig("Own work", N(result.SelfMs, "0.00"), "ms/f"));
 
         if (result.CallsPerFrame == 0d)
@@ -179,7 +199,7 @@ internal static class LagReport
         if (result.EndedEarly)
             report.Warning("Stopped early, because timing this was costing the server too much.");
         else if (result.Inflated)
-            report.Warning(FormattableString.Invariant($"Timing added about {result.TimingMsPerFrame:0.00} ms/f, so these read high."));
+            report.Warning(InflatedText(result.TimingMsPerFrame, result.MainMs));
 
         ChatTable table = report.Table("Call", "Calls/f", "Main", "Work", "Peak", ThreadTags.Header);
 
@@ -188,7 +208,7 @@ internal static class LagReport
             DrillRow call = result.Rows[row];
 
             table.Row(
-                FormattableString.Invariant($"[{row}] {call.Name} ({call.Owner})"),
+                string.Create(CultureInfo.InvariantCulture, $"[{row}] {call.Name} ({call.Owner})"),
                 N(call.CallsPerFrame, "0.##"),
                 N(call.MainMs, "0.00"),
                 N(call.WorkerMs, "0.00"),
@@ -196,7 +216,7 @@ internal static class LagReport
                 ThreadTags.Tag(call.MainMs, call.WorkerMs));
         }
 
-        return report.Note("Main and Work are ms/f, Peak is ms. " + ThreadTags.Note + " !monitor drill N looks inside row N.");
+        return report.Note("Main and Work are ms/f, Peak is ms. " + ThreadTags.Note + " !monitor drill N looks inside row N. The Inside tab shows the same.");
     }
 
     /// <summary>What a player sees after testing their grid. The run was limited to it, so nobody else's rows are here.</summary>
@@ -204,8 +224,8 @@ internal static class LagReport
     {
         double seconds = result.ElapsedUnits / (double)Clock.UnitsPerSecond;
         var report = new ChatReport()
-            .Title("'" + name + "'")
-            .Facts(Fig("Measured", N(seconds, "0.0"), "s"), Fig("Server sim", N(result.SimSpeed, "0.00")));
+            .Title("Test of '" + name + "'")
+            .Facts(Fig("Measured", N(seconds, "0.0"), "s"), Fig("Sim speed", N(result.SimSpeed, "0.00")));
 
         RollupRow[] grid = result.Grids.Top(1);
 
@@ -227,7 +247,7 @@ internal static class LagReport
         return report.Note("Main and Work are ms/f, Peak is ms. " + ThreadTags.Note);
     }
 
-    private static void AddHeader(ChatReport report, CaptureResult result)
+    private static void AddHeader(ChatReport report, CaptureResult result, bool byAlloc = false)
     {
         double seconds = result.ElapsedUnits / (double)Clock.UnitsPerSecond;
 
@@ -241,6 +261,9 @@ internal static class LagReport
             Fig("Main waiting", Ms(result.PerFrame(result.MainWaitUnits)), "ms/f on workers"),
             Fig("Parallel work", Ms(result.PerFrame(result.ParallelWorkerUnits)), "ms/f across workers"));
 
+        if (result.NotRunningFrames > 0L)
+            report.Facts(Fig("Not running", Ms(result.NotRunningPerFrame), "ms/f"));
+
         if (result.EndedEarly)
             report.Warning("The server paused, so the run stopped early.");
 
@@ -248,16 +271,23 @@ internal static class LagReport
             report.Warning(lost + ".");
 
         if (result.Coverage < 0.999d)
-            report.Warning(FormattableString.Invariant($"Only {result.Coverage * 100d:0.0}% of measured time fitted in the tables, so some rows read low."));
+            report.Warning(string.Create(CultureInfo.InvariantCulture, $"Only {result.Coverage * 100d:0.0}% of measured time fitted in the tables, so some rows read low."));
 
         if (result.UnattachedCalls > 0L)
-            report.Warning(FormattableString.Invariant($"{result.UnattachedCalls} calls ran on threads with no block, and aren't counted."));
+            report.Warning(string.Create(CultureInfo.InvariantCulture, $"{result.UnattachedCalls} calls ran on threads with no block, and aren't counted."));
 
-        report.Note("Every call was timed. Main and Work are ms/f, Peak is ms. " + ThreadTags.Note);
+        // A list ranked by memory has its own columns and says what they are under it.
+        report.Note(byAlloc ? "Every call was timed." : "Every call was timed. Main and Work are ms/f, Peak is ms. " + ThreadTags.Note);
     }
 
-    private static void AddRows(ChatReport report, string header, CaptureResult result, RollupTable table, int top, Func<RollupRow, string> name)
+    private static void AddRows(ChatReport report, string header, CaptureResult result, RollupTable table, int top, Func<RollupRow, string> name, bool byAlloc = false)
     {
+        if (byAlloc)
+        {
+            AddAllocators(report, header, result, table, top, name);
+            return;
+        }
+
         RollupRow[] rows = table.Top(top);
 
         if (rows.Length == 0)
@@ -272,23 +302,136 @@ internal static class LagReport
             AddRow(lines, result, name(row), row);
     }
 
-    private static void AddRow(ChatTable table, CaptureResult result, string name, in RollupRow row)
+    private const string AllocsWereOff = "Who allocates was off. Turn it on with !monitor advanced allocs on.";
+
+    /// <summary>What a run says when it has no allocation figures, though it was asked for them.</summary>
+    internal const string AllocsNotWholeRun = "Who allocates is on, but it wasn't measuring for the whole run, so this run has no allocation figures. Run it again.";
+
+    // Why there are no allocation figures, as the admin can act on it. On a runtime that can't count each thread's bytes,
+    // or where its memory couldn't be set up, turning it on wouldn't help, so the reply says so. Otherwise it's on but
+    // started part way through: turned on during the run, or its memory was still being set up.
+    private static string AllocsOff => AllocsNotMeasured(AllocsNotWholeRun);
+
+    internal static string AllocsNotMeasured(string whenOn)
+    {
+        if (!GcProbe.CanReadThreadAllocation)
+            return AdminActions.AllocsUnavailable;
+
+        if (Allocations.Fault != null)
+            return AdminActions.AllocsNoMemory;
+
+        return Allocations.Enabled ? whenOn : AllocsWereOff;
+    }
+
+    private static void AddAllocators(ChatReport report, string header, CaptureResult result, RollupTable table, int top, Func<RollupRow, string> name)
+    {
+        if (!result.AllocationsMeasured)
+        {
+            report.Text(AllocsOff);
+            return;
+        }
+
+        AddAllocatorRows(report, header, result, table.Top(top, row => row.AllocBytes).Select(row => (name(row), row)));
+    }
+
+    private static void AddAllocatorRows(ChatReport report, string header, CaptureResult result, IEnumerable<(string Name, RollupRow Row)> rows)
+    {
+        if (!result.AllocationsMeasured)
+        {
+            report.Text(AllocsOff);
+            return;
+        }
+
+        ChatTable lines = report.Table(header, AllocHeader, "Main", "Work");
+        int shown = 0;
+
+        foreach ((string name, RollupRow row) in rows)
+        {
+            if (row.AllocBytes <= 0L)
+                continue;
+
+            lines.Row(name, N(result.PerFrame(row.AllocBytes) / 1024d, "0.0"), Ms(result.PerFrame(row.MainUnits)), Ms(result.PerFrame(row.WorkerUnits)));
+            shown++;
+        }
+
+        if (shown == 0)
+            report.Text("Nothing allocated.");
+        else
+            report.Note(AllocNote);
+    }
+
+    private const string AllocHeader = "Alloc KB/f";
+    private const string AllocNote = "Alloc KB/f is KB allocated per frame. Main and Work are ms/f.";
+
+    private static readonly GroupDimension[] s_allocatorLists =
+    {
+        GroupDimension.Grids, GroupDimension.BlockTypes, GroupDimension.Scripts, GroupDimension.Session,
+        GroupDimension.Logic, GroupDimension.Callbacks, GroupDimension.Mods,
+    };
+
+    /// <summary>The code that allocated most in the latest background total, a few rows from each list.</summary>
+    public static ChatReport BackgroundAllocators()
+    {
+        const int most = 5;
+        var report = new ChatReport().Title("Background allocations");
+        bool measured = false;
+        bool any = false;
+
+        foreach (GroupDimension list in s_allocatorLists)
+        {
+            if (!(LatestSweep(list, out long latest) is { } rows))
+                return "No background totals yet. They arrive every 30 seconds while detail is on.";
+
+            measured |= rows.Exists(row => row.AllocStored != 0U);
+            var top = rows.Where(row => row.AllocStored > 1U).OrderByDescending(row => row.AllocStored).Take(most).ToList();
+            if (top.Count == 0)
+                continue;
+
+            if (!any)
+                report.Note(TakenAgo(latest) + " A run with --alloc gives accurate numbers.");
+
+            any = true;
+            report.Section(TitleOf(list));
+            ChatTable table = report.Table("Name", AllocHeader, "Main", "Work");
+
+            foreach (GroupRecord row in top)
+                table.Row(BackgroundName(list, row), N((row.AllocStored - 1U) / 1024d, "0.0"), Ms(row.MainUnits), Ms(row.WorkerUnits));
+        }
+
+        // The first total after turning it on was only partly measured, so it counts as not measured.
+        if (!measured)
+            return AllocsNotMeasured("Who allocates is on. The first total that measures it arrives within a minute.");
+
+        if (!any)
+            return report.Text("Nothing allocated.");
+
+        report.Note(AllocNote);
+        return report;
+    }
+
+    private static void AddRow(ChatTable table, CaptureResult result, string name, RollupRow row, int depth = 0)
     {
         double main = result.PerFrame(row.MainUnits);
         double worker = result.PerFrame(row.WorkerUnits);
 
-        table.Row(name, Ms(main), ShareOf(main, result.AverageFrameUnits), Ms(worker), Ms(row.MaxUnits), ThreadTags.Tag(main, worker));
+        table.Nested(depth, name, Ms(main), ShareOf(main, result.AverageFrameUnits), Ms(worker), Ms(row.MaxUnits), ThreadTags.Tag(main, worker));
     }
 
     private static string ShareOf(double part, double frame) => N(frame > 0d ? part / frame * 100d : 0d, "0.0") + "%";
 
-    private static void AddFactions(ChatReport report, CaptureResult result, int top, Dictionary<long, int>? gridsOwned = null)
+    private static void AddFactions(ChatReport report, CaptureResult result, int top, Dictionary<long, int>? gridsOwned = null, bool byAlloc = false)
     {
         var rows = FactionRows(result);
 
         if (rows.Count == 0)
         {
             report.Text("Nothing recorded.");
+            return;
+        }
+
+        if (byAlloc)
+        {
+            AddAllocatorRows(report, "Faction", result, rows.OrderByDescending(r => r.Value.AllocBytes).Take(top).Select(r => (r.Key, r.Value)));
             return;
         }
 
@@ -299,9 +442,9 @@ internal static class LagReport
     }
 
     private static string BlocksOf(long gridId) =>
-        Find(gridId) is MyCubeGrid grid ? FormattableString.Invariant($" ({grid.BlocksCount} blocks)") : string.Empty;
+        Find(gridId) is MyCubeGrid grid ? string.Create(CultureInfo.InvariantCulture, $" ({grid.BlocksCount} blocks)") : string.Empty;
 
-    private static string GridCount(int count) => FormattableString.Invariant($" ({count} grids)");
+    private static string GridCount(int count) => string.Create(CultureInfo.InvariantCulture, $" ({count} grids)");
 
     // Who owns how many, walking the world once. Only diagnose asks for this.
     private static Dictionary<long, int> GridsByOwner()
@@ -334,26 +477,28 @@ internal static class LagReport
         return count;
     }
 
-    private static string FactionOfOwner(long owner) => MySession.Static.Factions.TryGetPlayerFaction(owner)?.Tag ?? "<no faction>";
+    // Null while the session loads or unloads, and a report can be built then.
+    internal static string FactionOfOwner(long owner) => MySession.Static?.Factions?.TryGetPlayerFaction(owner)?.Tag ?? "<no faction>";
 
     private static Dictionary<string, RollupRow> FactionRows(CaptureResult result)
     {
-        var rows = new Dictionary<string, RollupRow>();
+        var rows = new Dictionary<string, RollupRow>(StringComparer.Ordinal);
         result.Owners.Visit(owner => Merge(rows, FactionOfOwner(owner.Key), owner));
         return rows;
     }
 
-    private static void Merge(Dictionary<string, RollupRow> rows, string name, in RollupRow row)
+    private static void Merge(Dictionary<string, RollupRow> rows, string name, RollupRow row)
     {
         rows.TryGetValue(name, out RollupRow total);
         total.MainUnits += row.MainUnits;
         total.WorkerUnits += row.WorkerUnits;
         total.Calls += row.Calls;
+        total.AllocBytes += row.AllocBytes;
         total.MaxUnits = Math.Max(total.MaxUnits, row.MaxUnits);
         rows[name] = total;
     }
 
-    private static void AddCodeOwners(ChatReport report, CaptureResult result, int top)
+    private static void AddCodeOwners(ChatReport report, CaptureResult result, int top, bool byAlloc = false, bool withParts = false)
     {
         Dictionary<string, RollupRow> rows = CodeOwnerRows(result);
 
@@ -363,16 +508,62 @@ internal static class LagReport
             return;
         }
 
+        if (byAlloc)
+        {
+            AddAllocatorRows(report, "Mod or plugin", result, rows.OrderByDescending(r => r.Value.AllocBytes).Take(top).Select(r => (r.Key, r.Value)));
+            return;
+        }
+
         ChatTable table = report.Table("Mod or plugin", s_columns);
+        Dictionary<string, Dictionary<string, RollupRow>>? parts = withParts ? CodeOwnerParts(result) : null;
+        int opened = 0;
 
         foreach (KeyValuePair<string, RollupRow> owner in rows.OrderByDescending(r => r.Value.TotalUnits).Take(top))
+        {
             AddRow(table, result, owner.Key, owner.Value);
+
+            if (parts == null || opened >= ModsOpened || !parts.TryGetValue(owner.Key, out Dictionary<string, RollupRow>? inside))
+                continue;
+
+            opened++;
+
+            foreach (KeyValuePair<string, RollupRow> part in inside.OrderByDescending(r => r.Value.TotalUnits).Take(PartsPerMod))
+                AddRow(table, result, part.Key, part.Value, depth: 1);
+        }
+
+        if (parts != null)
+            report.Note("!monitor drill NAME looks inside one part.");
+    }
+
+    // What's inside each mod or plugin, by part name, for the rows under it.
+    private static Dictionary<string, Dictionary<string, RollupRow>> CodeOwnerParts(CaptureResult result)
+    {
+        var parts = new Dictionary<string, Dictionary<string, RollupRow>>(StringComparer.Ordinal);
+
+        void Add(RollupRow row)
+        {
+            string owner = CodeOwner(row.Key);
+
+            if (!parts.TryGetValue(owner, out Dictionary<string, RollupRow>? inside))
+            {
+                inside = new Dictionary<string, RollupRow>(StringComparer.Ordinal);
+                parts[owner] = inside;
+            }
+
+            Merge(inside, KeyNames.Describe(row.Key), row);
+        }
+
+        result.Session.Visit(Add);
+        result.Logic.Visit(Add);
+        result.Callbacks.Visit(Add);
+        result.Plugins.Visit(Add);
+        return parts;
     }
 
     // Session components, game logic and callbacks, all by whose code they are.
     private static Dictionary<string, RollupRow> CodeOwnerRows(CaptureResult result)
     {
-        var rows = new Dictionary<string, RollupRow>();
+        var rows = new Dictionary<string, RollupRow>(StringComparer.Ordinal);
 
         void Add(RollupRow row) => Merge(rows, CodeOwner(row.Key), row);
 
@@ -392,15 +583,80 @@ internal static class LagReport
     /// <summary>Whose code a type is: the game, a mod or a plugin.</summary>
     public static string CodeOwner(Type type)
     {
-        if (MyScriptManager.Static != null && MyScriptManager.Static.TypeToModMap.TryGetValue(type, out var mod))
-            return "Mod: " + (mod.ModName ?? mod.ModId ?? "unnamed");
-
         string assembly = type.Assembly.GetName().Name ?? string.Empty;
         bool game = assembly.StartsWith("Sandbox.", StringComparison.Ordinal)
                     || assembly.StartsWith("VRage", StringComparison.Ordinal)
                     || assembly.StartsWith("SpaceEngineers", StringComparison.Ordinal);
 
-        return game ? "Game" : "Plugin: " + ModNames.PluginName(assembly);
+        // Only entity component scripts are mapped by type. The game maps some of its own components that way too, as scripts of no
+        // mod, and they keep the name "unnamed", so that a part running inside another part of the game is not added to the game's own total.
+        if (MyScriptManager.Static != null && MyScriptManager.Static.TypeToModMap.TryGetValue(type, out MyModContext? mapped))
+            return "Mod: " + (mapped.ModName ?? mapped.ModId ?? "unnamed");
+
+        if (game)
+            return "Game";
+
+        // A mod's other scripts, such as its session components, are found by the assembly they were compiled into, so they carry the
+        // mod's own name and not the number in its assembly's name.
+        if (MyScriptManager.Static != null && ModOfAssembly(type.Assembly) is { } named)
+            return "Mod: " + named;
+
+        return "Plugin: " + ModNames.PluginName(assembly);
+    }
+
+    private static MyScriptManager? s_modsOf;
+    private static readonly Dictionary<System.Reflection.Assembly, string?> s_modOfAssembly = new();
+
+    /// <summary>The name of the mod whose scripts were compiled into this assembly, or null if no mod's were.</summary>
+    private static string? ModOfAssembly(System.Reflection.Assembly assembly)
+    {
+        MyScriptManager manager = MyScriptManager.Static;
+
+        lock (s_modOfAssembly)
+        {
+            // Scripts load when a world loads, so what was found for an earlier world is forgotten.
+            if (!ReferenceEquals(s_modsOf, manager))
+            {
+                s_modOfAssembly.Clear();
+                s_modsOf = manager;
+            }
+
+            if (s_modOfAssembly.TryGetValue(assembly, out string? known))
+                return known;
+
+            string? found = null;
+
+            try
+            {
+                foreach (KeyValuePair<MyModContext, HashSet<MyStringId>> script in manager.ScriptsPerMod)
+                {
+                    string? name = script.Key.ModName ?? script.Key.ModId;
+
+                    if (name == null)
+                        continue;
+
+                    foreach (MyStringId id in script.Value)
+                    {
+                        if (manager.Scripts.TryGetValue(id, out System.Reflection.Assembly? compiled) && ReferenceEquals(compiled, assembly))
+                        {
+                            found = name;
+                            break;
+                        }
+                    }
+
+                    if (found != null)
+                        break;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The game changed the lists while they were read. The next call reads them again.
+                return null;
+            }
+
+            s_modOfAssembly[assembly] = found;
+            return found;
+        }
     }
 
     /// <summary>The latest background total for one list. Names come from the live game.</summary>
@@ -411,12 +667,12 @@ internal static class LagReport
 
         var report = new ChatReport()
             .Title("Background " + TitleOf(list))
-            .Note(FormattableString.Invariant($"From {latest / (double)Clock.UnitsPerSecond:0} s after start. A run gives accurate numbers."));
+            .Note(TakenAgo(latest) + " A run gives accurate numbers.");
 
         if (rows.Count == 0)
             return report.Text("Nothing recorded.");
 
-        AddBackgroundRows(report, list, rows);
+        AddBackgroundRows(report, list, rows.Take(Sweep.RowsFor(list)));
         return report;
     }
 
@@ -431,9 +687,9 @@ internal static class LagReport
     }
 
     // Null until there's been a sweep. Every list of one sweep shares its time, so this stops at the first row of an older one.
-    internal static unsafe List<GroupRecord>? LatestSweep(GroupDimension list, out long latest)
+    internal static List<GroupRecord>? LatestSweep(GroupDimension list, out long latest)
     {
-        RecordRing ring = Sweep.Rows;
+        var ring = Sweep.Rows;
         long oldest = ring.Oldest;
         var rows = new List<GroupRecord>();
 
@@ -443,7 +699,7 @@ internal static class LagReport
         for (long sequence = Sweep.WholeRows - 1L; sequence >= oldest; sequence--)
         {
             GroupRecord row = default;
-            if (!ring.TryCopy(sequence, (byte*)&row))
+            if (!ring.TryCopy(sequence, out row))
                 break;
 
             if (latest < 0L)
@@ -451,7 +707,8 @@ internal static class LagReport
             else if (row.UnitsSinceStart != latest)
                 break;
 
-            if (row.Dimension == list)
+            // The rest of a list isn't a row of its own, so nothing that lists rows gets it.
+            if (row.Dimension == list && !row.IsAllOther)
                 rows.Add(row);
         }
 
@@ -482,14 +739,26 @@ internal static class LagReport
         report.Note("Main and Work are ms/f, Peak is ms. " + ThreadTags.Note);
     }
 
-    private static string BackgroundName(GroupDimension list, in GroupRecord row) =>
+    private static string TakenAgo(long unitsSinceStart) => "Taken " + Ago(unitsSinceStart) + " ago.";
+
+    /// <summary>How long ago a background total was taken, such as "25 s" or "3 min".</summary>
+    public static string Ago(long unitsSinceStart) =>
+        RunWords.Ago(Math.Max(0L, (FrameEngine.UnitsSinceStartNow() - unitsSinceStart) / Clock.UnitsPerSecond));
+
+    private static string BackgroundName(GroupDimension list, GroupRecord row) =>
         NameFor((HistoryDimension)list, row.Key, row.Representative);
 
     /// <summary>A readable name for anything in history. Game thread only.</summary>
     public static string NameFor(HistoryDimension kind, long key, long representative)
     {
+        // Quasar never asks about the rest of a list, but a plugin could, and it has no entity to look for.
+        if (key == RollupTable.AllOtherKey && kind != HistoryDimension.ThreadJumps)
+            return "All other";
+
         switch (kind)
         {
+            case HistoryDimension.BlockCounts:
+                return CensusTypes.NameOf(key);
             case HistoryDimension.Grids:
                 return GridName(key, details: false);
             case HistoryDimension.Owners:
@@ -508,7 +777,7 @@ internal static class LagReport
             case HistoryDimension.Factions:
                 return key == SenX.Monitor.Core.Census.NoFaction
                     ? "<no faction>"
-                    : MySession.Static.Factions.TryGetFactionById(key)?.Tag ?? "(faction " + key.ToString(CultureInfo.InvariantCulture) + ")";
+                    : MySession.Static?.Factions?.TryGetFactionById(key)?.Tag ?? "(faction " + key.ToString(CultureInfo.InvariantCulture) + ")";
             default:
                 return KeyNames.Describe(key);
         }
@@ -528,6 +797,7 @@ internal static class LagReport
             TimingMsPerFrame = result.TimingNanosPerFrame / 1000000d,
             MainWaitMsPerFrame = result.PerFrame(result.MainWaitUnits) / 10000d,
             ParallelWorkerMsPerFrame = result.PerFrame(result.ParallelWorkerUnits) / 10000d,
+            NotRunningMsPerFrame = result.NotRunningFrames > 0L ? result.NotRunningPerFrame / 10000d : null,
             Coverage = result.Coverage,
             EndedEarly = result.EndedEarly,
             ClusterProblem = clusterProblem,
@@ -571,7 +841,7 @@ internal static class LagReport
             }
             else if (row.List == RunLists.Factions)
             {
-                row.Key = MySession.Static.Factions.TryGetFactionByTag(row.Name)?.FactionId ?? 0L;
+                row.Key = MySession.Static?.Factions?.TryGetFactionByTag(row.Name)?.FactionId ?? 0L;
                 Size(row, Census.CountOf(row.Key == 0L ? Census.NoFaction : row.Key));
             }
         }
@@ -607,7 +877,7 @@ internal static class LagReport
     // Each mod's row lists what's inside it, so a run can be opened up the same way history can.
     private static void AddModParts(RunResultResponse response, CaptureResult result)
     {
-        var parts = new Dictionary<string, List<(string Name, double Ms)>>();
+        var parts = new Dictionary<string, List<(string Name, double Ms)>>(StringComparer.Ordinal);
 
         void Add(RollupRow row)
         {
@@ -632,11 +902,11 @@ internal static class LagReport
             if (parts.TryGetValue(row.Name, out List<(string Name, double Ms)>? list))
             {
                 row.Members = list
-                    .GroupBy(part => part.Name)
+                    .GroupBy(part => part.Name, StringComparer.Ordinal)
                     .Select(part => (Name: part.Key, Ms: part.Sum(entry => entry.Ms)))
                     .OrderByDescending(part => part.Ms)
                     .Take(ModPartsInRun)
-                    .Select(part => FormattableString.Invariant($"{part.Name}: {part.Ms:0.00} ms/f"))
+                    .Select(part => string.Create(CultureInfo.InvariantCulture, $"{part.Name}: {part.Ms:0.00} ms/f"))
                     .ToList();
             }
         }
@@ -665,7 +935,7 @@ internal static class LagReport
     }
 
     // A parallel updater that's an entity is recorded by its id, and only anything else by a key.
-    private static string SlowCallName(in SlowCall call)
+    private static string SlowCallName(SlowCall call)
     {
         long value = SiteKeys.ValueOf(call.Id);
         bool parallel = call.Site == Site.ParallelBefore || call.Site == Site.ParallelAfter;
@@ -692,7 +962,7 @@ internal static class LagReport
         }
     }
 
-    private static void Size(RunRow row, in CensusCount counted)
+    private static void Size(RunRow row, CensusCount counted)
     {
         row.Blocks = counted.Blocks;
         row.Grids = counted.Grids;
@@ -701,7 +971,7 @@ internal static class LagReport
     private static Dictionary<string, double> PartsOf(CaptureResult result)
     {
         double[] split = FrameSplit.Of(scope => result.PerFrame(result.ScopeUnits(scope)) / 10000d);
-        var parts = new Dictionary<string, double>(split.Length);
+        var parts = new Dictionary<string, double>(split.Length, StringComparer.Ordinal);
 
         for (int part = 0; part < split.Length; part++)
             parts[FrameSplit.Names[part]] = split[part];
@@ -709,7 +979,7 @@ internal static class LagReport
         return parts;
     }
 
-    private static RunRow RunRowFor(CaptureResult result, string list, string name, in RollupRow row) => new()
+    private static RunRow RunRowFor(CaptureResult result, string list, string name, RollupRow row) => new()
     {
         List = list,
         Name = name,
@@ -718,6 +988,7 @@ internal static class LagReport
         WorkerMsPerFrame = result.PerFrame(row.WorkerUnits) / 10000d,
         PeakMs = row.MaxUnits / 10000d,
         CallsPerFrame = result.PerFrame(row.Calls),
+        AllocKbPerFrame = result.AllocationsMeasured ? result.PerFrame(row.AllocBytes) / 1024d : null,
     };
 
     private static string? GpsLine(long gridId)
@@ -726,9 +997,9 @@ internal static class LagReport
             return null;
 
         var center = grid.PositionComp.WorldAABB.Center;
-        string name = grid.DisplayName.Replace(":", " ");
+        string name = grid.DisplayName.Replace(':', ' ');
 
-        return FormattableString.Invariant($"GPS:{name}:{center.X:0.00}:{center.Y:0.00}:{center.Z:0.00}:#FF75C9F1:");
+        return string.Create(CultureInfo.InvariantCulture, $"GPS:{name}:{center.X:0.00}:{center.Y:0.00}:{center.Z:0.00}:#FF75C9F1:");
     }
 
     private static void AddPhysicsStages(ChatReport report, CaptureResult result)
@@ -746,15 +1017,15 @@ internal static class LagReport
         }
     }
 
-    private static void AddClusters(ChatReport report, CaptureResult result, CaptureArgs args, string? problem)
+    private static void AddClusters(ChatReport report, CaptureResult result, CaptureArgs args, string? problem, ulong caller)
     {
         if (result.ClustersTimed)
-            ClusterReport.Add(report, result, args.Top);
+            ClusterReport.Add(report, result, args.Top, caller);
         else
             report.Text("Clusters weren't timed, because " + (problem ?? "the run didn't ask for them") + ".");
     }
 
-    private static void AddDiagnosis(ChatReport report, CaptureResult result, CaptureArgs args, string? clusterProblem)
+    private static void AddDiagnosis(ChatReport report, CaptureResult result, CaptureArgs args, string? clusterProblem, ulong caller)
     {
         report.Section("Frame");
         ChatTable parts = report.Table("Part", "ms/f", "Frame");
@@ -767,7 +1038,7 @@ internal static class LagReport
         }
 
         report.Section("Top grids");
-        AddRows(report, "Grid", result, result.Grids, args.Top, row => GridName(row.Key, args.Details) + BlocksOf(row.Key));
+        AddRows(report, "Grid", result, result.Grids, args.Top, row => GridName(row.Key, args.Details, withId: args.Details) + BlocksOf(row.Key));
         report.Section("Top block types");
         AddRows(report, "Block type", result, result.BlockTypes, args.Top, TypeName);
         Dictionary<long, int> gridsOwned = GridsByOwner();
@@ -787,7 +1058,7 @@ internal static class LagReport
         report.Section("Top mods and plugins");
         AddCodeOwners(report, result, args.Top);
         report.Section("Top clusters");
-        AddClusters(report, result, args, clusterProblem);
+        AddClusters(report, result, args, clusterProblem, caller);
     }
 
     // The biggest senders, in bytes across everyone who got them.
@@ -824,23 +1095,26 @@ internal static class LagReport
         }
     }
 
-    private static string GridName(long id, bool details)
+    // With the id, an admin can copy it into --grid=ID.
+    private static string GridName(long id, bool details, bool withId = false)
     {
+        string number = withId ? " #" + id.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
         if (!(Find(id) is MyCubeGrid grid))
-            return s_removedGrids.Find(id) is { } name ? name + " (removed)" : "(removed grid " + id.ToString(CultureInfo.InvariantCulture) + ")";
+            return s_removedGrids.Find(id) is { } name ? name + number + " (removed)" : "(removed grid " + id.ToString(CultureInfo.InvariantCulture) + ")";
 
         if (!details)
-            return grid.DisplayName;
+            return grid.DisplayName + number;
 
         var owners = grid.BigOwners;
         return owners.Count == 0
-            ? grid.DisplayName + " (no owners)"
-            : grid.DisplayName + " (" + string.Join(", ", owners.Select(OwnerWithFaction)) + ")";
+            ? grid.DisplayName + number + " (no owners)"
+            : grid.DisplayName + number + " (" + string.Join(", ", owners.Select(OwnerWithFaction)) + ")";
     }
 
     private static string OwnerWithFaction(long owner)
     {
-        string tag = MySession.Static.Factions.TryGetPlayerFaction(owner)?.Tag ?? "<single>";
+        string tag = FactionOfOwner(owner);
         return OwnerName(owner) + " [" + tag + "]";
     }
 
@@ -850,7 +1124,7 @@ internal static class LagReport
         if (key == RollupTable.NoKey)
             return "Nobody";
 
-        return MySession.Static.Players.TryGetIdentity(key)?.DisplayName
+        return MySession.Static?.Players?.TryGetIdentity(key)?.DisplayName
                ?? "(identity " + key.ToString(CultureInfo.InvariantCulture) + ")";
     }
 

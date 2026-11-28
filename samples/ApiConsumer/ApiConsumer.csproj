@@ -19,7 +19,15 @@
     <ProjectReference Include="..\..\src\SenX.Monitor.Api\SenX.Monitor.Api.csproj" Private="false" ExcludeAssets="runtime" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('$(QuasarPluginAbstractionsProject)')">
+  <!-- Quasar's own build passes the assembly. A local build uses a quasar checkout next to this repository. -->
+  <ItemGroup Condition="'$(QuasarPluginAbstractionsAssembly)' != '' and Exists('$(QuasarPluginAbstractionsAssembly)')">
+    <Reference Include="Quasar.Plugin.Abstractions">
+      <HintPath>$(QuasarPluginAbstractionsAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="('$(QuasarPluginAbstractionsAssembly)' == '' or !Exists('$(QuasarPluginAbstractionsAssembly)')) and Exists('$(QuasarPluginAbstractionsProject)')">
     <ProjectReference Include="$(QuasarPluginAbstractionsProject)" Private="false" />
   </ItemGroup>
 

@@ -11,6 +11,7 @@
   <Folder Name="/samples/">
     <Project Path="samples/PreviewHost/PreviewHost.csproj" />
     <Project Path="samples/ApiConsumer/ApiConsumer.csproj" />
+    <Project Path="samples/ServerApiConsumer/ServerApiConsumer.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SenX.Monitor.Core.Tests/SenX.Monitor.Core.Tests.csproj" />
@@ -18,7 +19,7 @@
     <Project Path="tests/SenX.Monitor.Ui.Tests/SenX.Monitor.Ui.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
-    <Project Path="tools/SenX.Monitor.Verify/SenX.Monitor.Verify.csproj" />
+    <Project Path="tools/SenX.Monitor.Checks/SenX.Monitor.Checks.csproj" />
   </Folder>
   <Folder Name="/bench/">
     <Project Path="bench/SenX.Monitor.Benchmarks/SenX.Monitor.Benchmarks.csproj" />

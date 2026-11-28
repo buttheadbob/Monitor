@@ -22,7 +22,7 @@ Type:
 !monitor diagnose
 ```
 
-Monitor times every call on the server for 10 seconds. Then it lists the top of every list: grids, block types, blocks, players, factions, scripts, session components, game logic, callbacks, mods, RPCs and slow calls.
+Monitor times every call on the server for 10 seconds. Then it shows the frame and the top of every list: grids, block types, players, factions, scripts, session components, RPCs received and sent, mods and plugins, and physics clusters.
 
 Look at the **Main** column first. It is time on the game thread, and only that time slows a frame. See [Thread tracking](Thread-tracking).
 
@@ -39,7 +39,7 @@ Use the list that pointed at the cause:
 | A script at the top | `!monitor scripts` | Which programmable blocks |
 | Physics at the top | `!monitor physics` | The costliest physics clusters |
 
-All commands are on the [Commands](Commands) page.
+All commands are on the [Commands](Commands) page. For a step-by-step walk through each kind of lag, with real replies, see [Find lag](Find-lag).
 
 ### 4. Look back in time
 
@@ -47,7 +47,7 @@ The Monitor page in Quasar shows what happened while you were away:
 
 - **Overview** shows charts for the time span you pick.
 - **Incidents** shows every lag event, with its evidence.
-- **Runs** shows every run, also the ones from chat commands.
+- **Runs** shows every run, also the ones admins start from chat. Players' tests aren't kept.
 
 See [Reading the pages](Reading-the-pages).
 
@@ -61,7 +61,7 @@ Type:
 !monitor mine
 ```
 
-You see each of your grids, what it costs, and its rank among all grids, for example "12 of 340". This costs the server nothing. It reads the latest background total.
+You see your 10 costliest grids, what each costs, and its rank among all grids, for example "12/340", which means 11 grids cost more. This costs the server nothing. It reads the latest background total.
 
 ### Test one grid
 

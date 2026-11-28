@@ -1,3 +1,4 @@
+#nullable enable
 namespace SenX.Monitor.Core;
 
 /// <summary>
@@ -59,8 +60,22 @@ public static class Scope
     /// <summary>Monitor's own cost, so it is visible in the tree like everything else.</summary>
     public const int Monitor = 42;
 
+    /// <summary>
+    /// Time in a frame's busy part when the game thread was off its core for any reason: its wall time less its own CPU
+    /// time. That's waiting on its own worker threads, on locks, disk or garbage collection, as well as the machine being
+    /// busy. Only with the Advanced "Not running" setting. It overlaps the parts it happened inside, so it is never
+    /// added to them.
+    /// </summary>
+    public const int NotRunning = 43;
+
+    /// <summary>
+    /// Of that, the time the thread was ready but waiting for a core: the part where the machine was busy. Per second
+    /// only, where the system gives it (Linux), and never more than the second's not-running time.
+    /// </summary>
+    public const int WaitingForCore = 44;
+
     /// <summary>One past the last tree scope. Sizes per-frame records.</summary>
-    public const int Count = 43;
+    public const int Count = 45;
 }
 
 /// <summary>Ids of the gated detail sites. They share the id space with the tree, above it.</summary>
@@ -173,5 +188,7 @@ public static class ScopeTable
         new(Scope.EntitiesSimulate, Scope.Components, "Entities simulate"),
         new(Scope.EntitiesOnce, Scope.Components, "Entities once"),
         new(Scope.Monitor, Scope.None, "Monitor"),
+        new(Scope.NotRunning, Scope.None, "Game thread not running"),
+        new(Scope.WaitingForCore, Scope.NotRunning, "Waiting for a core"),
     };
 }
