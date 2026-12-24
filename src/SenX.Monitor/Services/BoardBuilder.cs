@@ -77,7 +77,7 @@ public sealed record BoardResponse(string Title, string Server, IReadOnlyList<Bo
 /// Builds the full boards that open in their own window: one server's, or every server's together. It
 /// reads the same history as the charts on the plugin page, and only ever runs while one is open.
 /// </summary>
-public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, MonitorSettings settings)
+public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, MonitorSettings settings, MonitorCollector? collector = null)
 {
     private const int StatPoints = 120;
     private const int HeatRows = 20;
@@ -212,7 +212,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
             Stat("statSim", "Sim speed", sim, string.Empty, 2, Spark(byId, "sim", 0), s_simBands),
             Stat("statAvailable", "Available, worst 1%", available, " ms", 1, Spark(byId, "headroom", 1), s_availableBands),
             Stat("statP99", "Frame p99", p99, " ms", 1, Spark(byId, "frames", 0), s_frameBands),
-            Stat("statPlayers", "Players online", census?.OnlinePlayers, string.Empty, 0, Spark(byId, "players", 0), null),
+            Stat("statPlayers", "Players online", census?.KnownPlayers, string.Empty, 0, Spark(byId, "players", 0), null),
             Stat("statGrids", "Grids", census?.Grids, string.Empty, 0, Spark(byId, "objects", 0), null),
             Stat("statPcu", "PCU", census?.Pcu, string.Empty, 0, Spark(byId, "pcu", 0), null),
 
@@ -378,8 +378,9 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
     {
         List<IReadOnlyList<BoardCell>> rows = connected.ConvertAll(server =>
         {
-            HistoryPoint? point = store.Latest(server.HistoryId);
-            HistoryCensus? census = store.LatestCensus(server.HistoryId);
+            bool old = collector?.OutOfDate(server) == true;
+            HistoryPoint? point = old ? null : store.CurrentPoint(server.HistoryId);
+            HistoryCensus? census = old ? null : store.CurrentCensus(server.HistoryId);
 
             return (IReadOnlyList<BoardCell>)
             [
@@ -387,7 +388,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
                 Coloured(point?.SimSpeed, "0.00", s_simBands),
                 Coloured(point == null ? null : FrameParts.AvailableAtWorst(point), "0.0", s_availableBands),
                 Coloured(point?.FrameP99, "0.0", s_frameBands),
-                Plain(census?.OnlinePlayers),
+                Plain(census?.KnownPlayers),
                 Plain(census?.Grids),
                 Plain(census?.Pcu),
                 Coloured(census?.CpuPercent, "0", s_shareBands),

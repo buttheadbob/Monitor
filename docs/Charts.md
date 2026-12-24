@@ -126,6 +126,6 @@ Up to an hour comes from memory. Past that it reads files, once per board howeve
 
 - Legends sort by current value, highest first.
 - Series under 0.1 ms are hidden, so a donut shows what matters.
-- A series keeps one color everywhere: physics red, network orange, replication magenta, session components blue, other purple, idle green.
+- Each part of the frame keeps one color everywhere: physics red, network amber, replication magenta, session components blue, other gray, idle green. Anything else gets its color from its name. Where two names on one chart would share a color, one of them gets the next free one, and a name has the same color in a donut and the chart beside it.
 - Time range presets, auto refresh and a server selector on every dashboard.
 - Dashed lines on the timeline for restarts, saves and plugin or mod changes, listed in words on the Overview tab.

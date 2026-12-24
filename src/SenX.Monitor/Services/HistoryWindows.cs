@@ -53,7 +53,8 @@ public sealed record BlockTypeChange(string Name, long Now, long Change);
 
 /// <summary>
 /// How frame time has moved with players. <see cref="PlayersAtBudget"/> is where a straight line through
-/// that history reaches the 16.67 ms budget, and it's null unless the fit is good enough to be worth saying.
+/// that history reaches the 16.67 ms budget, and it's null unless the fit is good enough to be worth saying. It's zero
+/// when frames are over budget with nobody on.
 /// </summary>
 public sealed record CapacityReport(IReadOnlyList<CapacityRow> Rows, int? PlayersAtBudget);
 
@@ -338,13 +339,24 @@ public sealed class HistoryWindows(HistoryStore store)
 
         foreach (StoredCensus row in census)
         {
+            if (row.Row.KnownPlayers is not { } players)
+                continue;
+
             while (index + 1 < points.Count && points[index + 1].Time <= row.Time)
                 index++;
 
             HistoryPoint point = points[index];
+
+            // An idle cluster node counts but sends no seconds, so the last one before it says nothing about this moment.
+            if ((row.Time - point.Time).Duration() > s_mostApart)
+                continue;
+
             double frame = HistoryScopes.Frame < point.Scopes.Length ? point.Scopes[HistoryScopes.Frame] : 0d;
-            samples.Add(((int)row.Row.OnlinePlayers, frame, point.FrameP99));
+            samples.Add(((int)players, frame, point.FrameP99));
         }
+
+        if (samples.Count == 0)
+            return new CapacityReport([], null);
 
         int most = samples.Max(sample => sample.Players);
         int step = Math.Max(1, (int)Math.Ceiling((most + 1) / (double)CapacityBands));
@@ -357,6 +369,9 @@ public sealed class HistoryWindows(HistoryStore store)
 
         return new CapacityReport(rows, PlayersAtBudget(samples));
     }
+
+    // Long ranges have a row a minute, dated from the minute's start.
+    private static readonly TimeSpan s_mostApart = TimeSpan.FromSeconds(90);
 
     private static int PlayerLevels(List<(int Players, double FrameMs, double WorstMs)> samples)
     {
@@ -389,7 +404,8 @@ public sealed class HistoryWindows(HistoryStore store)
         if (slope <= 0d || fit < LeastFit)
             return null;
 
-        return (int)((FrameParts.BudgetMs - (meanY - (slope * meanX))) / slope);
+        // Over budget with nobody on would put the limit below zero.
+        return Math.Max(0, (int)((FrameParts.BudgetMs - (meanY - (slope * meanX))) / slope));
     }
 
     /// <summary>One list from two stretches, biggest change first. A row only one has comes last, with no change.</summary>

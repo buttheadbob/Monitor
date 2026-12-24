@@ -1,0 +1,46 @@
+@* A sim speed dial for each server, which opens that server's own pages. *@
+<div class="monitor-gauges">
+    @foreach (FleetServer server in Servers)
+    {
+        <button type="button" class="@CardClass(server)" title="@("Open " + server.Name)" @onclick="@(() => OnPick.InvokeAsync(server.Id))">
+            @if (server.RecentSim is { } sim)
+            {
+                <Gauge Title="@server.Name" Value="@sim" />
+            }
+            else
+            {
+                <figure class="monitor-chart monitor-gauge">
+                    <figcaption>@server.Name</figcaption>
+                    <div class="monitor-gauge-none">@(server.Idle ? "Idle" : "No data")</div>
+                </figure>
+            }
+
+            <span class="monitor-gauge-facts">
+                @if (server.Lag)
+                {
+                    <b class="monitor-gauge-lag-word">Lag</b>
+                }
+                @Facts(server)
+            </span>
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<FleetServer> Servers { get; set; } = [];
+
+    /// <summary>Told which server was clicked, by its id.</summary>
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+
+    private static string CardClass(FleetServer server) =>
+        "monitor-gauge-card" + (server.Lag ? " monitor-gauge-lag" : string.Empty) + (server.RecentSim == null ? " monitor-gauge-empty" : string.Empty);
+
+    private static string Facts(FleetServer server)
+    {
+        if (server.FreeAtWorstMs is not { } free)
+            return server.Problem ?? (server.Idle ? "Runs no part of the world now" : "Nothing collected yet");
+
+        string players = server.Players is { } count ? PageText.Count(count) + (count == 1L ? " player, " : " players, ") : string.Empty;
+        return players + PageText.Num(free, "0.0") + " ms free at worst";
+    }
+}

@@ -1,0 +1,46 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+
+<QuasarTableCell Label="@EntityCostHeader.Heading">@(_ms is { } ms ? PageText.Num(ms, "0.00") : "-")</QuasarTableCell>
+
+@code {
+    private readonly CancellationTokenSource _closing = new();
+    private double? _ms;
+    private (string? Agent, long Entity) _shown;
+
+    [Parameter] public string? AgentId { get; set; }
+
+    [Parameter] public long EntityId { get; set; }
+
+    [Parameter] public string? EntityType { get; set; }
+
+    // Quasar passes every entity detail to every contribution, and a component must accept them all.
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object> Other { get; set; } = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        (string? Agent, long Entity) wanted = (AgentId, EntityId);
+
+        // The table can use this cell for another entity, whose cost isn't this one's.
+        if (_shown != wanted)
+        {
+            _shown = wanted;
+            _ms = null;
+        }
+
+        if (string.IsNullOrEmpty(AgentId) || EntityType is not (null or "Grid"))
+            return;
+
+        double? ms = await EntityCosts.OfAsync(JS, AgentId, EntityId, _closing.Token);
+
+        if (_shown == wanted)
+            _ms = ms;
+    }
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

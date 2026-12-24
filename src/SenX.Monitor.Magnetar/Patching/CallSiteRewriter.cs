@@ -16,7 +16,8 @@ namespace SenX.Monitor.Magnetar.Patching;
 /// after it. Both leave the evaluation stack as they found it, so arguments and return values are
 /// never touched. Labels and exception blocks move to the first new instruction, so a branch to the
 /// call can't skip the clock read.</item>
-/// <item>Substitute: the call becomes a call to a hook with the same stack shape, one for one.</item>
+/// <item>Substitute: the call becomes a call to a hook with the same stack shape, one for one. Where another plugin already
+/// put a stand-in of its own there, the hook calls that, so the plugin's part still runs.</item>
 /// <item>Tally: a hook runs just before the call, which stays as it was. What's added takes off the stack
 /// what it put on, so the call's own arguments below it are never touched.</item>
 /// </list>
@@ -44,7 +45,15 @@ internal static class CallSiteRewriter
         foreach (CodeInstruction instruction in source)
         {
             CallTarget? target = targets.FirstOrDefault(candidate => Matches(instruction, candidate));
+            MethodInfo? standInHook = null;
+
             if (target == null)
+            {
+                target = targets.FirstOrDefault(candidate => CallMatch.IsStandIn(instruction.opcode, instruction.operand, candidate));
+                standInHook = target?.StandIn?.Invoke((MethodInfo)instruction.operand);
+            }
+
+            if (target == null || (standInHook == null && !Matches(instruction, target)))
             {
                 output.Add(instruction);
                 continue;
@@ -58,7 +67,7 @@ internal static class CallSiteRewriter
 
             bool done = target.Kind switch
             {
-                CallSiteKind.Substitute or CallSiteKind.Counter => Substitute(instruction, target, output),
+                CallSiteKind.Substitute or CallSiteKind.Counter => Substitute(instruction, standInHook ?? target.Hook, output),
                 CallSiteKind.Tally => Tally(instruction, target, output),
                 _ => Bracket(instruction, target, generator, output),
             };
@@ -138,21 +147,21 @@ internal static class CallSiteRewriter
         return true;
     }
 
-    private static bool Substitute(CodeInstruction call, CallTarget target, List<CodeInstruction> output)
+    private static bool Substitute(CodeInstruction call, MethodInfo? hook, List<CodeInstruction> output)
     {
         var method = (MethodInfo)call.operand;
 
         bool hasPrefix = output.Count > 0 && output[output.Count - 1].opcode.OpCodeType == OpCodeType.Prefix;
         bool isBaseCall = call.opcode == OpCodes.Call && method.IsVirtual;
 
-        if (hasPrefix || isBaseCall || target.Hook == null || !Fits(target.Hook, method))
+        if (hasPrefix || isBaseCall || hook == null || !Fits(hook, method))
         {
             output.Add(call);
             return false;
         }
 
         call.opcode = OpCodes.Call;
-        call.operand = target.Hook;
+        call.operand = hook;
         output.Add(call);
         return true;
     }

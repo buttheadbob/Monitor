@@ -343,8 +343,16 @@ public sealed record MonitorPoint(DateTime Time, double SimSpeed, double FrameP5
     public double ReceivedKb { get; init; }
 }
 
+/// <summary>What the world held at one census. A node of a Quasar cluster counts only the players, grids, blocks and PCU it runs itself, not its copies of other nodes'.</summary>
 public sealed record MonitorWorldPoint(DateTime Time, long Players, long Grids, long Blocks, long Pcu, double PingMs)
 {
+    /// <summary>
+    /// True when a cluster node couldn't tell what's its own, so <see cref="Grids"/>, <see cref="Blocks"/>,
+    /// <see cref="Pcu"/> or <see cref="Players"/> can hold other nodes' too. Leave these out when adding nodes up. A count from
+    /// longer ago than Monitor keeps in memory only says so when the players are what it couldn't tell.
+    /// </summary>
+    public bool MayHoldCopies { get; init; }
+
     /// <summary>Grids a concealment plugin has stopped. These are counted in <see cref="Grids"/> too.</summary>
     public long ConcealedGrids { get; init; }
 

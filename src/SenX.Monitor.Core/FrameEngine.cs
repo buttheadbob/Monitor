@@ -102,6 +102,9 @@ public static class FrameEngine
     // This many frames without simulation means the server is really paused, not just between frames.
     private const int PausedAfterFrames = 30;
 
+    // Steps a second. A node with nothing to run makes about 4, against the usual 60.
+    private const double RestingBelow = 30d;
+
     private static RecordRing<FrameRecord>? s_flight;
     private static RecordRing<RollupRecord>? s_rollups;
     private static LogHistogram? s_histogram;
@@ -140,6 +143,12 @@ public static class FrameEngine
 
     /// <summary>True when frames are running but the simulation is not.</summary>
     public static bool Paused => s_idleFrames >= PausedAfterFrames;
+
+    /// <summary>
+    /// Set by a host whose server has nothing to run, such as a cluster node that owns no part of the world. Such a node
+    /// steps a few times a second on purpose, so its slow seconds aren't kept and aren't lag. Its census carries on.
+    /// </summary>
+    public static bool Idle { get; set; }
 
     public static void Initialize()
     {
@@ -394,8 +403,14 @@ public static class FrameEngine
     private static void CommitSecond(long now)
     {
         // A paused server can sit for hours, and empty rows would push real history out of the ring.
-        if (Paused)
+        // A server at full speed isn't resting, whatever the host says, and its seconds are worth keeping.
+        bool resting = Idle && s_simulated < Clock.ToUnits(now - s_windowStart) / (double)Clock.UnitsPerSecond * RestingBelow;
+
+        if (Paused || resting)
         {
+            if (resting)
+                LagWatch.OnIdle();
+
             s_afterGap = true;
             ClearWindow(now);
             NetTraffic.Skip();

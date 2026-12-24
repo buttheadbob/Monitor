@@ -9,7 +9,7 @@
     <Tooltip>Test helper, not for servers</Tooltip>
     <Description>Makes a test player in the Monitor live test and runs Monitor's player commands as that player.</Description>
     <SourceDirectories>
-        <Directory>src</Directory>
+        <Directory>probe-src</Directory>
     </SourceDirectories>
     <Commit>0000000000000000000000000000000000000000</Commit>
 </PluginData>

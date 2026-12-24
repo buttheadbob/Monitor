@@ -1,10 +1,11 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
-using PluginSdk.Clustering;
 using SenX.Monitor.Api;
+using SenX.Monitor.Magnetar.World;
 
 namespace SenX.Monitor.Magnetar.Reporting;
 
@@ -23,19 +24,27 @@ internal sealed class MessageApi : IDisposable
     private const int UnavailableAfterChecks = 60;
 
     private readonly ApiTopics _topics;
+    private readonly ClusterServices _services;
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<IDisposable> _handlers = [];
     private string? _pluginId;
-    private IPluginClusterProvider? _registeredOn;
+    private object? _registeredOn;
     private int _framesToCheck;
     private int _checksUnavailable;
     private int _registerFailures;
-    private bool _disposed;
+    private bool _stopped;
 
-    public MessageApi(Func<IMonitorServerApi?> api) => _topics = new ApiTopics(api);
+    public MessageApi(Func<IMonitorServerApi?> api, ClusterServices services)
+    {
+        _topics = new ApiTopics(api);
+        _services = services;
+    }
 
     /// <summary>The topics' answers, for a test to shorten how long a run is waited for.</summary>
     internal ApiTopics Topics => _topics;
+
+    /// <summary>PluginSdk's services as Monitor, once <see cref="Start"/> has found the id it was loaded with.</summary>
+    internal object? Client { get; private set; }
 
     /// <summary>
     /// Opts Monitor in to PluginSdk's plugin services, under the id Magnetar loaded it with. That's the id in its hub
@@ -47,7 +56,7 @@ internal sealed class MessageApi : IDisposable
         {
             try
             {
-                PluginCluster.ForPlugin(id);
+                Client = _services.ForPlugin(id);
                 _pluginId = id;
                 break;
             }
@@ -75,12 +84,12 @@ internal sealed class MessageApi : IDisposable
     /// </summary>
     public void Step()
     {
-        if (_pluginId == null || _disposed)
+        if (_pluginId == null || _stopped)
             return;
 
         _topics.Listen();
 
-        IPluginClusterProvider? provider = PluginCluster.Current;
+        object? provider = _services.Current();
 
         if (ReferenceEquals(provider, _registeredOn) && provider != null)
             return;
@@ -92,7 +101,7 @@ internal sealed class MessageApi : IDisposable
 
         try
         {
-            if (provider != null && provider.Context.Available)
+            if (provider != null && _services.Available(provider))
                 Register(provider, _pluginId);
             else
                 NoteUnavailable();
@@ -114,7 +123,7 @@ internal sealed class MessageApi : IDisposable
     }
 
     /// <summary>Registers every topic on <paramref name="provider"/> as <paramref name="pluginId"/>, replacing any registered before.</summary>
-    internal void Register(IPluginClusterProvider provider, string pluginId)
+    internal void Register(object provider, string pluginId)
     {
         Unregister();
         _topics.Listen();
@@ -122,7 +131,7 @@ internal sealed class MessageApi : IDisposable
         foreach (string topic in ApiTopics.Topics)
         {
             string name = topic;
-            _handlers.Add(provider.RegisterHandler(pluginId, name, message => Answer(name, message)));
+            _handlers.Add(_services.Register(provider, pluginId, name, payload => Answer(name, payload)));
         }
 
         _registeredOn = provider;
@@ -131,31 +140,66 @@ internal sealed class MessageApi : IDisposable
     }
 
     // The handler starts on the game thread, so the work and the JSON go to the thread pool at once.
-    private Task<byte[]> Answer(string topic, PluginMessage message)
+    private Task<byte[]> Answer(string topic, byte[]? payload)
     {
-        byte[]? payload = message.Payload;
         CancellationToken token = _stopping.Token;
         return Task.Run(() => _topics.AnswerAsync(topic, payload, token), token);
     }
 
     private void Unregister()
     {
-        foreach (IDisposable handler in _handlers)
-            handler.Dispose();
-
-        _handlers.Clear();
         _registeredOn = null;
+
+        Exception? failure = null;
+
+        // Each is off the list before it's asked to go, so one that fails isn't asked again, and keeps none of the others.
+        while (_handlers.Count > 0)
+        {
+            IDisposable handler = _handlers[_handlers.Count - 1];
+            _handlers.RemoveAt(_handlers.Count - 1);
+
+            try
+            {
+                handler.Dispose();
+            }
+            catch (Exception exception)
+            {
+                failure ??= exception;
+            }
+        }
+
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>Takes the topics off the channel for good. Throws what a provider throws, once all of them have been asked to go.</summary>
+    public void Stop()
+    {
+        if (_stopped)
+            return;
+
+        _stopped = true;
+
+        try
+        {
+            Unregister();
+        }
+        finally
+        {
+            _topics.StopListening();
+            _stopping.Cancel();
+        }
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        Unregister();
-        _topics.StopListening();
-        _stopping.Cancel();
-        _stopping.Dispose();
+        try
+        {
+            Stop();
+        }
+        finally
+        {
+            _stopping.Dispose();
+        }
     }
 }

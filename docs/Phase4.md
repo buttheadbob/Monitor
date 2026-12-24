@@ -37,7 +37,7 @@ Retention is 3 days unless changed, and 7 at most. It's set on the page and need
 
 **Available frame time** shows how much of the 16.67 ms is left, which is the warning sim speed can't give: sim stays at 1.00 until the room has run out. It has two lines, because an average hides spikes. The worst 1% line is the one to plan from. It's main thread time, so treat it as a guide when weighing up a feature or a player limit, not a promise: load doesn't always grow in a straight line with players.
 
-Charts follow the old dashboards: legends sort by current value, series under 0.1 ms are hidden, and a series keeps one colour everywhere. Colours come from Quasar's palette, so charts follow its theme.
+Charts follow the old dashboards: legends sort by current value, series under 0.1 ms are hidden, and each part of the frame keeps one colour everywhere. Colours are Monitor's own, one set for light themes and one for dark, and don't come from Quasar's theme.
 
 **Game loop time** shows update time against what's left of the frame, as two plain lines.
 
@@ -47,19 +47,19 @@ Charts follow the old dashboards: legends sort by current value, series under 0.
 
 | Event | Colour | Where it comes from |
 |---|---|---|
-| World saved, or the save failed | Purple | The worker, from `MySession.OnSaved`, at the end of the part of a save that holds up the game |
+| World saved, or the save failed | Grey | The worker, from `MySession.OnSaved`, at the end of the part of a save that holds up the game |
 | Server started | Blue | Quasar, when a server's start time changes |
-| Plugin or mod added, removed or changed | Orange | Quasar, comparing what a server says it started with against its last start |
+| Plugin or mod added, removed or changed | Amber | Quasar, comparing what a server says it started with against its last start |
 
 Saves aren't drawn on ranges over 6 hours, where they'd hide the chart. A mod updating on the Workshop doesn't show, because the game keeps no version for it, and a plugin update only shows if its version number changed.
 
-**The Servers tab, now the All servers view,** uses what the collector gathers every 30 seconds, so it can be that far behind. Pulling every server each second for one open tab isn't worth it. Servers don't tick together, so their rows are put in shared steps of time: at least 5 seconds for timings, and 60 for players. A step keeps a server's lowest sim speed and available time and highest frame p99, because a dip is what someone is comparing. Colours go by position in name order here, not by name, so two servers can't share one.
+**The Servers tab, now the All servers view,** keeps every server fresh each second while there are 5 or fewer. With more, it uses what the collector gathers every 30 seconds, so it can be that far behind: pulling that many servers each second for one open page isn't worth it. Servers don't tick together, so their rows are put in shared steps of time: at least 5 seconds for timings, and 60 for players. A step keeps a server's lowest sim speed and available time and highest frame p99, because a dip is what someone is comparing. Colours go by position in name order here, not by name, so two servers can't share one.
 
-**Runs** are followed by Quasar itself, so closing the page doesn't lose one. The newest result opens by itself when it finishes. Comparing two sorts each list by what changed most. Lists hold each run's top 20, so a row in only one run shows a dash and no change, because missing isn't the same as zero. Runs started by chat commands are saved here too, once Quasar next pulls from that server.
+**Runs** are followed by Quasar itself, so closing the page doesn't lose one. A run opens by itself when it finishes for the reader who started it. Anyone else's just joins the list, and the newest saved run shows only when no run is open. Comparing two sorts each list by what changed most. Lists hold each run's top 20, so a row in only one run shows a dash and no change, because missing isn't the same as zero. Runs started by chat commands are saved here too, once Quasar next pulls from that server.
 
 ## Preview host
 
-`samples/PreviewHost` runs the pages with no Quasar and no game. Its server is simulated, but its numbers go through the real worker code: frame engine, sweep, census, runs, markers and history pull. There's only one server, because the worker code is process-wide, so the Servers tab shows one line and clusters can't be seen here.
+`samples/PreviewHost` runs the pages with no Quasar and no game. Its server is simulated, but its numbers go through the real worker code: frame engine, sweep, census, runs, markers and history pull. There's only one server, because the worker code is process-wide, so its other servers show the same numbers. Start it with `--previewCluster` to see a cluster's nodes and its Universe view.
 
 ```bash
 dotnet run --project samples/PreviewHost/PreviewHost.csproj

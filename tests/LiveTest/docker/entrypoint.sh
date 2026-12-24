@@ -15,7 +15,8 @@ tar -C /src \
 cd /plugins/Monitor
 
 dotnet build src/SenX.Monitor.Quasar/SenX.Monitor.Quasar.csproj -c Release -v:minimal \
-    -p:QuasarPluginAbstractionsAssembly=/opt/quasar/Quasar.Plugin.Abstractions.dll -p:DeployToQuasar=false
+    -p:QuasarPluginAbstractionsAssembly=/opt/quasar/Quasar.Plugin.Abstractions.dll \
+    -p:QuasarUiAbstractionsAssembly=/opt/quasar/Quasar.Ui.Abstractions.dll
 
 dotnet build src/SenX.Monitor.QuasarCompanion/SenX.Monitor.QuasarCompanion.csproj -c Release -v:minimal \
     -o .quasar/companions/senx.monitor -p:Platform=x64 -p:CopyLocalLockFileAssemblies=true \

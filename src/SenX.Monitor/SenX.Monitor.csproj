@@ -22,6 +22,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SenX.Monitor.Ui.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\SenX.Monitor.Browser\SenX.Monitor.Browser.csproj" />
     <ProjectReference Include="..\SenX.Monitor.Contracts\SenX.Monitor.Contracts.csproj" />
     <ProjectReference Include="..\SenX.Monitor.Api\SenX.Monitor.Api.csproj" />
   </ItemGroup>

@@ -2,7 +2,7 @@
 
 What changed in each release, for server admins and plugin authors. The wiki has the details.
 
-## 0.1.0
+## 0.1.0.1
 
 ### Update both parts together
 
@@ -10,9 +10,11 @@ What changed in each release, for server admins and plugin authors. The wiki has
 
 ### For admins
 
-- **Monitor needs Magnetar 2.4.2.1 or newer,** because it uses Magnetar's plugin services.
+- **Monitor needs Quasar 1.8.22 or newer.** Since 1.7, Quasar shows a plugin's pages from the browser, and Monitor's old pages didn't load there. All of Monitor's pages are rebuilt for it, with Quasar's own buttons, tables, fields and notices, so they follow Quasar's theme.
+- **Clusters: one world on several servers.** The server list has the cluster under **Universes**, with its totals, its nodes, the costliest grids of all nodes, who is on which node, and the latest lag. Each node now counts only the grids and players it runs itself, not its copies of other nodes'. A node with nothing to run shows as **Idle**, not as lag. If a cluster update changes something Monitor uses, only the part that used it stops. A node that can't tell which players are its own shows a dash, not a number. The nodes need Monitor installed from QuasarHub, and it isn't there yet. See the wiki pages Universe view and Install.
+- **Monitor needs Magnetar 2.4.2.3 or newer,** because it uses Magnetar's plugin services.
 - **Lag has to recover before it can trip again.** A new setting, **Recovered above** on the Incidents tab (0.95 by default): after a trip on sim speed or frame time, lag can't trip again until sim speed is back over it, whatever the cooldown. So one long stretch of lag is one alert. An incident closes after 60 seconds in a row above it, with frames under their limit.
-- **The lag cooldown is now 300 seconds by default, down from 900.** The cooldown (**At most every** on the Incidents tab) is the least time between two lag trips, spikes included, whether or not a run follows. Saved settings that had a cooldown of 900, the old default, move to 300 by themselves. Any other value stays.
+- **The lag cooldown is now 300 seconds by default, down from 900.** The cooldown (**At most every this many seconds** on the Incidents tab) is the least time between two lag trips, spikes included, whether or not a run follows. Saved settings that had a cooldown of 900, the old default, move to 300 by themselves. Any other value stays.
 - **Two Advanced measurements, both off by default.** **Not running** shows how long the game thread was off its CPU core in the middle of a frame, for any reason. **Who allocates** shows which code makes the memory garbage that leads to garbage collection pauses. Turn them on under **Advanced** on the Incidents tab, or with `!monitor advanced`. See the wiki page Advanced.
 - **A mod's code shows under the mod's name.** A mod whose scripts are session components, which is most script mods, showed as `Plugin: 3154371364.sbm_CoreSystems`, with the mod's Workshop number in the name. It now shows as `Mod: WeaponCore - 3.0`, in every list, in chat and on the Mods tab. History kept before the update keeps the old name for those rows.
 - **Scripts and plugins now show what they allocate.** With Who allocates on, the script list shows each script's own allocated memory, and each plugin's Update is counted for that plugin. `--alloc` and `!monitor top allocs` include scripts. A script's memory is also part of whatever ran it, so don't add the script list to the grid list.
@@ -32,26 +34,29 @@ What changed in each release, for server admins and plugin authors. The wiki has
 - **A settings file that can't be read falls back to the defaults,** with 7 days of history, and the damaged file is kept beside it as `settings.json.damaged-` and the time.
 - **"Sim speed under" tops out at 0.98.**
 - **The Monitor page has an Open incident button,** and Discord gets a post when lag is still going and one for a freeze.
-- **The board's tables can be reached with the keyboard,** the confirm dialog opens over the page with Cancel focused, and the "No data in this range" text is easier to read.
+- **The board's tables can be reached with the keyboard,** and the "No data in this range" text is easier to read.
 - **Garbage collection and allocation charts show the same units on every range.** Long ranges used to show the total for each minute beside per-second figures on short ones, so the same server read up to 60 times higher. Every range now shows per second.
 - **Charts and the board send less.** Chart values are rounded to three decimals, which makes the data about 60% smaller, and the board's tables, legends, gauges and tiles are only redrawn when their figures change, so a selection or a focused link is kept.
 - **A history file that can't be read for a moment is no longer replaced by a fresh start.** If where collection got to can't be read, nothing is stored until it can, so rows aren't collected and stored twice. A batch whose rows had impossible times is passed over, so the next pull starts after it.
-- **Cancel on the shorter-history question puts the page back,** the question is named for screen readers, and Cancel has the focus. Save with an empty webhook box no longer deletes the webhook.
+- **Cancel on the shorter-history question puts the page back,** and the question is named for screen readers. The questions before a delete open with the focus on **Close dialog**, which deletes nothing. Save with an empty webhook box no longer deletes the webhook.
 - **The board and the pages read out what the keyboard chooses.** Choosing a heatmap row or a treemap box from the keyboard is announced, status messages are announced when they change, help links and row buttons say what they are for, and a stale server address on the board offers a link to every server.
 - **Names in Discord alerts are plain text.** A grid, player, script, server or cluster name shows as it was typed: links, formatting, and channel or role syntax in a name no longer work inside an alert.
-- **The wiki has a guide to finding lag.** Find lag walks from the frame to the cause with real replies, ten guides cover scripts, grids and players, mods and plugins, physics, the network, memory, lag that comes and goes, looking inside a method, the full charts and a player's own grids, and five example pages show every option, every setting and every tab.
+- **The wiki is rewritten for people who are new to this.** It starts from "my server is slow", explains each word it uses, and shows every page with pictures from a running server. It has a page for every feature, a glossary, step-by-step examples, a list of messages with what to do about each, and an API page for plugin authors.
 - **Heatmaps and treemaps on the full board.** Dragging across a heatmap zooms the whole board. Clicking a heatmap row, or choosing it with Up, Down and Enter, shows only that row. Clicking a treemap box that holds parts, or choosing it with the arrow keys and Enter, opens it, and Escape goes back.
 - **One drag, one request.** Zooming a time chart used to ask for the whole board once for each chart on the page. It asks once, and a zoom that fails is tried again.
 - **Server ids with capital letters get their own folder name.** A hash is added, as for ids with other characters, so `EU` and `eu` can't share history on Windows. Existing folders are renamed the next time Quasar starts.
 - **A server whose clock is far ahead no longer breaks collection.** Rows dated more than a day ahead are skipped, with one warning in ten minutes. A pull ends after ten seconds, and a batch over 128 KB is refused.
 - **Settings and saved runs are readable by their owner alone on Linux,** because the settings hold the Discord webhook. Treat `settings.json`, and every copy Monitor keeps of it, as a secret.
+- **A start that gets no answer no longer says it didn't start.** When a server doesn't answer in time, a run, an audit or a look inside can have begun anyway, and the page now says so. **Patches** and **Inside** ask again by themselves once the server answers.
 - **The board page has a Content-Security-Policy.** It loads only its own files, and its colours are set from script.
 - **Things to know about, not changed:** on the Torch build the board's address, which holds its secret, is on the browser's command line while it opens, so another user of the same machine can read it. Every Quasar viewer sees every server, because Quasar has no per-server access. A player's `!monitor test` starts a timed run, limited by a cooldown for the player and a gap for the server.
 
 ### For plugin authors
 
+- **A Quasar plugin's page can't use `IMonitorApi` itself any more,** because since Quasar 1.7 it runs in the browser. Ask Monitor from an operation of your own plugin. `samples/ApiConsumer` and `samples/ApiConsumer.Browser` show how. The API's own types and members all stay.
 - **Server plugins on Magnetar now reach Monitor through Magnetar's plugin message channel** (PluginSdk's `PluginCluster`), by topic, with JSON in and out. Nothing of Monitor's loads into your plugin, so it still loads when Monitor isn't installed. **`MonitorServerApi.Current` is now always null on Magnetar**, so a Magnetar plugin that used it must move to the topics. See `docs/PublicApi.md` and `samples/ServerApiConsumer`.
-- API version 6: `IMonitorApi` stays at 5, and `IMonitorServerApi` is now 5. Adds `MonitorTopics`, `MonitorMessageReply<T>`, the request records and `MonitorServerApi.Unregister`. No type or member was removed. Quasar plugins are unchanged.
+- API version 6: `IMonitorApi` is now 6, and `IMonitorServerApi` is now 5. Adds `MonitorWorldPoint.MayHoldCopies`, which is true when a cluster node couldn't tell which grids or players are its own, `MonitorTopics`, `MonitorMessageReply<T>`, the request records and `MonitorServerApi.Unregister`. No type or member was removed.
+- Rows from `TopAsync` and `SamplesAsync` in Quasar now say in `Thread` which threads they ran on. It was always `Unknown` there.
 - API version 5 added `NotRunningMs` on runs and `AllocKb` on rows. Both are null when their Advanced setting was off.
 
 ### For developers
@@ -60,4 +65,5 @@ What changed in each release, for server admins and plugin authors. The wiki has
 - Chart building, history reads and the board's browser code allocate less: group totals are summed in one pass, a frame's parts are split into buffers the caller owns, history rows share their names, files are pre-sized, and the heatmap and treemap are drawn into a kept layer so a pointer move only draws the outline. No unsafe code is used.
 - `tools/Package-Local.ps1` builds into a temporary folder and replaces the package only when everything has built, so a failed build leaves the installed package as it was. It refuses a destination that is the repository, a folder holding it, or a link.
 - `tools/BoardCheck` drives the full board in headless Chrome against a host that serves it, such as `samples/PreviewHost`: zoom, row focus, opening a treemap box, the keyboard, and the page's Content-Security-Policy.
-- The offline tools that checked Monitor's patch sites and wrote its fingerprints (`SenX.Monitor.Verify` and `SenX.Monitor.Torch.Lock`) are gone. PatchCheck, a separate project, does that now, and Monitor's own offline checks run through it. See "After a game update" on the wiki's Install page.
+- The offline tools that checked Monitor's patch sites and wrote its fingerprints (`SenX.Monitor.Verify` and `SenX.Monitor.Torch.Lock`) are gone. PatchCheck, a separate project, does that now, and Monitor's own offline checks run through it. See "After a game update" on the wiki's Build from source page.
+- `tests/Test-All.ps1` runs every test that needs no server: the C# tests, the browser scripts' and the live test tool's own. `-Torch` adds the Torch build's.

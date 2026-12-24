@@ -125,7 +125,7 @@ internal static class RunService
         catch (Exception exception)
         {
             MonitorLog.Error("Monitor could not pack a finished run.", exception);
-            response = new RunResultResponse { State = RunState.Failed, Problem = "The run couldn't be totalled: " + exception.Message };
+            response = new RunResultResponse { State = RunState.Failed, Problem = "The run couldn't be totalled. The details are in the server log." };
         }
 
         ServerApi.Instance.OnRunFinished(id, response);
@@ -141,6 +141,6 @@ internal static class RunService
 
         MonitorLog.Error("Monitor's measurement failed.", fault);
 
-        return new RunResultResponse { State = RunState.Failed, Problem = "The run failed: " + fault.Message };
+        return new RunResultResponse { State = RunState.Failed, Problem = "The run failed. The details are in the server log." };
     }
 }

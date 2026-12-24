@@ -1,0 +1,286 @@
+@using Microsoft.JSInterop
+@inherits TimedTab<PatchesMemory>
+
+@* Which plugins change the game's methods, and what that costs. *@
+<div class="monitor-notices">@Notices</div>
+
+<p class="monitor-hint">Which plugins change the game's own methods. An audit measures what those changes cost, by splitting a call into plugin prefixes, the original and plugin postfixes.</p>
+
+@if (Now.Message != null)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Warning">
+        <ChildContent>@Now.Message</ChildContent>
+        <ActionContent>
+            @if (Now.View == null && !_loading)
+            {
+                <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="LoadAsync">Try again</QuasarButton>
+            }
+        </ActionContent>
+    </QuasarInlineNotice>
+}
+else if (Now.View == null)
+{
+    <QuasarInlineNotice>Loading...</QuasarInlineNotice>
+}
+
+@if (Now.Read is { } read)
+{
+    <div class="monitor-row">
+        <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Loading="@_loading" Disabled="@(_loading || Now.Busy)" OnClick="LoadAsync">Refresh</QuasarButton>
+        <span class="monitor-hint">Read at @Zone.ClockOrDate(read). If the server has restarted since, refresh this.</span>
+    </div>
+}
+
+@if (Now.Until != null)
+{
+    <p class="monitor-caption">Auditing, @Left left.</p>
+}
+
+@* The count changes every second, so it isn't a status. This says once that it started and once that it ended. *@
+<span class="monitor-visually-hidden" role="status">@(Now.Until != null ? "Auditing." : Now.Audit.Seconds > 0 ? "Finished." : string.Empty)</span>
+
+@if (Now.Audit.Seconds > 0)
+{
+    <section>
+        <h2>Last audit, over @PageText.Count(Now.Audit.Seconds) s</h2>
+        <p class="monitor-hint">Times are per frame, added up across threads. A method with several plugins has their time together, because Monitor can't tell one plugin's prefix from another's. A transpiler's changes are inside the original, so they can't be split out.</p>
+        <QuasarTable T="AuditedMethod" Items="@Now.Audit.Rows" Label="Last audit" ShowPager="false" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="AuditedMethod" Title="Method" SortBy="@(row => row.Method)" CellText="@(row => row.Method)" CellClass="@(_ => "monitor-wrap")" />
+                <QuasarTableColumn T="AuditedMethod" Title="Plugins" SortBy="@(row => row.Plugins)" CellText="@(row => row.Plugins)" CellClass="@(_ => "monitor-wrap")" />
+                <QuasarTableColumn T="AuditedMethod" Title="Calls/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.CallsPerFrame)" CellText="@(row => PageText.Num(row.CallsPerFrame, "0.#"))" />
+                <QuasarTableColumn T="AuditedMethod" Title="Prefixes ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PrefixMs)" CellText="@(row => PageText.Num(row.PrefixMs, "0.000"))" />
+                <QuasarTableColumn T="AuditedMethod" Title="Original ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.OriginalMs)" CellText="@(row => PageText.Num(row.OriginalMs, "0.000"))" />
+                <QuasarTableColumn T="AuditedMethod" Title="Postfixes ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PostfixMs)" CellText="@(row => PageText.Num(row.PostfixMs, "0.000"))" />
+            </HeaderContent>
+        </QuasarTable>
+    </section>
+}
+
+@if (Now.View is { } view)
+{
+    @if (view.Lost.Count > 0)
+    {
+        <section>
+            <h2>Calls Monitor can't time</h2>
+            <p class="monitor-hint">These calls have gone from methods another plugin rewrote, so Monitor can't see them, and what runs there reads low or empty on every chart and run. The server isn't affected.</p>
+            <QuasarTable T="LostCall" Items="@view.Lost" Label="Calls Monitor can't time" ShowPager="false" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="LostCall" Title="Call" SortBy="@(row => row.Call)" CellText="@(row => row.Call)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Call))" />
+                    <QuasarTableColumn T="LostCall" Title="In" SortBy="@(row => row.Method)" CellText="@(row => row.Method)" CellClass="@(_ => "monitor-wrap")" />
+                    <QuasarTableColumn T="LostCall" Title="Timed" Align="QuasarAlign.End" SortBy="@(row => row.Timed)" CellText="@(row => PageText.Count(row.Timed) + " of " + PageText.Count(row.Expected))" />
+                    <QuasarTableColumn T="LostCall" Title="Method rewritten by" SortBy="@(row => row.TakenBy)" CellText="@(row => row.TakenBy)" />
+                </HeaderContent>
+            </QuasarTable>
+        </section>
+    }
+
+    @if (view.Methods.Count == 0)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">No other plugin has patched anything on this server.</QuasarInlineNotice>
+    }
+    else
+    {
+        <section>
+            <h2>By plugin</h2>
+            <QuasarTable T="PluginPatches" Items="@_plugins" Label="Patches by plugin" ShowPager="false" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="PluginPatches" Title="Plugin" SortBy="@(row => row.Plugin)" CellText="@(row => row.Plugin)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Plugin))" />
+                    <QuasarTableColumn T="PluginPatches" Title="Methods" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Methods)" CellText="@(row => PageText.Count(row.Methods))" />
+                    <QuasarTableColumn T="PluginPatches" Title="Prefixes" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Prefixes)" CellText="@(row => PageText.Count(row.Prefixes))" />
+                    <QuasarTableColumn T="PluginPatches" Title="Postfixes" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Postfixes)" CellText="@(row => PageText.Count(row.Postfixes))" />
+                    <QuasarTableColumn T="PluginPatches" Title="Transpilers" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Transpilers)" CellText="@(row => PageText.Count(row.Transpilers))" />
+                </HeaderContent>
+            </QuasarTable>
+        </section>
+
+        <section>
+            <h2>Patched methods</h2>
+            <div class="monitor-fields">
+                <QuasarTextField Label="Find" InputType="QuasarTextInputType.Search" Hint="Part of a method's or a plugin's name" Autocomplete="off" Immediate="true" Value="@Now.Filter" ValueChanged="Find" />
+                @if (Rights.Control)
+                {
+                    <QuasarNumberField T="int" Label="Audit for this many seconds" Hint="@("Pick up to " + PageText.Count(MostChosen) + " methods below")" Min="1" Max="120" @bind-Value="Now.Seconds" />
+                }
+            </div>
+            @if (Rights.Control)
+            {
+                <QuasarButton Loading="@Now.Starting" Disabled="@(Now.Busy || _loading || Now.Chosen.Count == 0)" OnClick="AuditAsync">@(Now.Until != null ? "Auditing…" : "Audit " + PageText.Count(Now.Chosen.Count) + " chosen")</QuasarButton>
+            }
+            <QuasarTable T="PatchedMethod" Items="@_matching" RowKey="@(row => row.Method)" Label="Patched methods" Dense="true" ShowPager="@(_matching.Count > RowsShown)" RowsPerPage="@RowsShown">
+                <HeaderContent>
+                    @if (Rights.Control)
+                    {
+                        <QuasarTableColumn T="PatchedMethod" Title="Audit" Sortable="false">
+                            <CellTemplate Context="row">
+                                <input type="checkbox" aria-label="@("Audit " + row.Method)" checked="@Now.Chosen.Contains(row.Method)" disabled="@(!Now.Chosen.Contains(row.Method) && Now.Chosen.Count >= MostChosen)" @onchange="@(() => Toggle(row.Method))" />
+                            </CellTemplate>
+                        </QuasarTableColumn>
+                    }
+                    <QuasarTableColumn T="PatchedMethod" Title="Method" SortBy="@(row => row.Method)" CellText="@(row => row.Method)" CellClass="@(_ => "monitor-wrap")" />
+                    <QuasarTableColumn T="PatchedMethod" Title="Patched by" SortBy="@PatchedBy" CellText="@PatchedBy" CellClass="@(_ => "monitor-wrap")" />
+                </HeaderContent>
+                <EmptyContent>Nothing matches that.</EmptyContent>
+            </QuasarTable>
+        </section>
+    }
+}
+
+@code {
+    private const int MostChosen = 8;
+    private const int RowsShown = 50;
+
+    private bool _loading;
+    private List<PluginPatches> _plugins = [];
+    private List<PatchedMethod> _matching = [];
+
+    [Parameter] public ReaderClock Zone { get; set; } = new();
+
+    private sealed record PluginPatches(string Plugin, int Methods, int Prefixes, int Postfixes, int Transpilers);
+
+    protected override PatchesMemory MemoryOf(string server) => Memory.Patches(server);
+
+    // What was found last stays while the tabs change.
+    protected override async Task OnParametersSetAsync()
+    {
+        bool other = TakeUp();
+        bool again = ShouldAskAgain(other);
+
+        if (other)
+        {
+            _loading = false;
+            Arrange();
+        }
+
+        // What the server couldn't answer before is asked once it can.
+        if ((other && Now.View == null) || (again && !ReadAgain()))
+            await LoadAsync();
+    }
+
+    internal async Task LoadAsync()
+    {
+        if (_loading)
+            return;
+
+        // The page can move to another server while this reads, so it keeps to the one it started on.
+        PatchesMemory memory = Now;
+        string server = ServerId;
+        string? message = memory.Message;
+        DateTime? unanswered = memory.Unanswered;
+        _loading = true;
+        memory.ResultLeft = false;
+        memory.Message = null;
+        memory.Unanswered = null;
+
+        try
+        {
+            PatchesView view = await AskAsync<PatchesView>(MonitorOperations.PatchesRead, new ServerRequest(server), Closing);
+
+            if (view.Problem is { } problem)
+            {
+                memory.Unanswered = DateTime.UtcNow;
+                memory.Message = problem;
+                return;
+            }
+
+            memory.View = view;
+            memory.Read = DateTime.UtcNow;
+
+            // One that's no longer patched has no box to clear.
+            memory.Chosen.IntersectWith(view.Methods.Select(method => method.Method));
+
+            // Someone else's may be going on, or one from before this page was opened again.
+            if (view.Audit.Running)
+            {
+                memory.FailedReads = 0;
+                memory.Until ??= DateTime.UtcNow;
+                _ = FollowAsync(memory, server);
+            }
+            else
+            {
+                memory.Audit = view.Audit;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed before the answer, so it asks again when it opens.
+            memory.Message = message;
+            memory.Unanswered = unanswered;
+        }
+        catch (JSException problem)
+        {
+            memory.Unanswered = DateTime.UtcNow;
+            memory.Message = "The patches couldn't be read. " + MonitorClient.Reason(problem);
+        }
+        finally
+        {
+            if (ReferenceEquals(memory, Now))
+            {
+                _loading = false;
+                Arrange();
+            }
+        }
+    }
+
+    protected override async Task<bool> ReadResultAsync(PatchesMemory memory, string server)
+    {
+        AuditView audit = await AskAsync<AuditView>(MonitorOperations.AuditRead, new ServerRequest(server), Closing);
+
+        if (audit.Running)
+        {
+            memory.FailedReads = 0;
+            return false;
+        }
+
+        // The server not answering comes this way too, and the audit's result is still there.
+        if (audit.Problem != null && TryAgain(memory))
+            return false;
+
+        if (audit.Problem != null)
+            LeaveResult(memory, audit.Problem);
+        else
+            memory.Audit = audit;
+
+        return true;
+    }
+
+    private void Arrange()
+    {
+        IReadOnlyList<PatchedMethod> methods = Now.View?.Methods ?? [];
+
+        _plugins = methods
+            .SelectMany(method => method.Patches.Select(patch => (method.Method, patch.Plugin, patch.Kind)))
+            .GroupBy(row => row.Plugin, StringComparer.Ordinal)
+            .OrderByDescending(plugin => plugin.Count())
+            .Select(plugin => new PluginPatches(
+                plugin.Key,
+                plugin.Select(row => row.Method).Distinct(StringComparer.Ordinal).Count(),
+                plugin.Count(row => row.Kind == "Prefix"),
+                plugin.Count(row => row.Kind == "Postfix"),
+                plugin.Count(row => row.Kind == "Transpiler")))
+            .ToList();
+
+        string find = Now.Filter?.Trim() ?? string.Empty;
+        _matching = methods
+            .Where(method => find.Length == 0
+                || method.Method.Contains(find, StringComparison.OrdinalIgnoreCase)
+                || method.Patches.Any(patch => patch.Plugin.Contains(find, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private void Find(string? text)
+    {
+        Now.Filter = text;
+        Arrange();
+    }
+
+    private void Toggle(string method)
+    {
+        if (!Now.Chosen.Remove(method) && Now.Chosen.Count < MostChosen)
+            Now.Chosen.Add(method);
+    }
+
+    internal Task AuditAsync() => BeginAsync(MonitorOperations.AuditBegin, new AuditRequest(ServerId, [.. Now.Chosen], Now.Seconds));
+
+    private static string PatchedBy(PatchedMethod method) => string.Join(", ", method.Patches.Select(patch => patch.Plugin + " " + patch.Kind.ToLowerInvariant()));
+}

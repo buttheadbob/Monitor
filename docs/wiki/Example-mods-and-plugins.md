@@ -1,156 +1,209 @@
 # Example: track a mod or a plugin
 
-Mods and plugins cost time in code that is not in any grid. Monitor groups time by whose code it is, and keeps it, so you can find the slow one and see when it became slow.
+**In short:** this page shows how to find out which mod or plugin costs your server time, when it became slow, and which part of it is slow.
 
-The examples come from a small example server. It runs the Workshop mod WeaponCore, and a plugin called Example plugin that was made to cost 2 ms in every frame, so there is something to find. New to Monitor? Start with [Find lag](Find-lag).
+The replies and pictures come from a small test server. It runs the Workshop mod WeaponCore, and a plugin called Example plugin that was made to cost 2 ms in every [frame](Glossary#frame), so there is something to find.
 
-## What the names mean
+New to Monitor? Start with [Find lag](Find-lag).
 
-Every list that groups by owner uses the same names:
+## On this page
 
-| Name | Whose code |
+- [The plan, in five steps](#the-plan-in-five-steps)
+- [Step 1: find the costliest](#step-1-find-the-costliest)
+- [Step 2: see when it became slow](#step-2-see-when-it-became-slow)
+- [Step 3: see which part is slow](#step-3-see-which-part-is-slow)
+- [Step 4: compare before and after](#step-4-compare-before-and-after)
+- [Step 5: do something about it](#step-5-do-something-about-it)
+- [What the names mean](#what-the-names-mean)
+- [More ways to look](#more-ways-to-look)
+
+## The plan, in five steps
+
+1. Type `!monitor mods`. Find the row with the biggest **Main**, and the row with the biggest **Peak**.
+2. Open the **Mods** tab in Quasar. Find the moment its line stepped up.
+3. Open its row with the arrow. The parts tell you which piece of the mod or plugin it is.
+4. On the **Compare** tab, compare before and after that moment.
+5. Update it, turn it off, or tell its author.
+
+## Step 1: find the costliest
+
+You type:
+
+```text
+!monitor mods --secs=10
+```
+
+Monitor times every call for 10 seconds, then answers. After the facts about the run comes this table:
+
+```text
+> `Main  Frame  Work   Peak  On` Mod or plugin
+> `9.33  62.2%  0.03  46.02   M` Game
+> `5.12  34.1%  0.00  46.02   M`  Sandbox.Game.World.MySector
+> `3.83  25.5%  0.00  33.84   M`  Sandbox.Engine.Physics.MyPhysics
+> `0.21   1.4%  0.00   1.96   M`  VRage.Game.Components.Session.MyEntityComponentUpdater
+> `4.56  30.4%  0.00  45.25   M` Mod: unnamed
+> `4.56  30.4%  0.00  45.25   M`  Sandbox.Game.EntityComponents.MyIngameScriptComponent
+> `2.41  16.1%  0.00  17.16   M` Plugin: Example plugin
+> `2.41  16.1%  0.00  17.16   M`  SenX.Monitor.LiveProbe.LiveProbePlugin
+> `0.05   0.3%  0.00   1.43   M` Mod: WeaponCore - 3.0
+> `0.00   0.0%  0.00   0.05   M` Mod: MagnetarMod
+> `0.00   0.0%  0.00   0.00   M` Plugin: LinuxCompat
+> `0.00   0.0%  0.00   0.00   M` Plugin: Error Reporting
+> `0.00   0.0%  0.00   0.00   M` Plugin: SenX.Monitor.QuasarCompanion
+> `0.00   0.0%  0.00   0.00   M` Plugin: DotNetCompat
+```
+
+Read it row by row:
+
+| Row | What it tells you |
 |---|---|
-| `Game` | The game's own code. |
-| `Mod: NAME` | A Workshop or local mod, under the name the game gives it. |
-| `Plugin: NAME` | A plugin, such as one loaded by Magnetar. |
-| `Mod: unnamed` | Components that the game registers itself, as scripts of no mod. In this example it is the game's component that runs programmable blocks. |
+| `Plugin: Example plugin` | It takes 2.41 ms in every frame, 16.1% of the frame. The row under it is its one part, the plugin's own class. **This is the row to act on.** |
+| `Mod: WeaponCore - 3.0` | It takes 0.05 ms. It is a large mod, but here it costs almost nothing. |
+| `Mod: unnamed` | The game's own part that runs programmable blocks. Its 4.56 ms is the cost of the scripts. See [Lag from a slow script](Lag-slow-script). |
+| `Game` | The game's own code, with its three costliest parts under it. |
+| The rows at 0.00 | They cost nothing you can measure. |
 
-A mod shows under the name the game has for it, for example `Mod: WeaponCore - 3.0`.
+Three things to know:
 
-## Find the costliest, in chat
+- **Main** is time on the game thread. Only this can slow a frame. A frame has 16.67 ms.
+- **Peak** is the slowest single call. A mod with a small Main and a large Peak causes stutters.
+- Rows can overlap. The scripts are counted under `Mod: unnamed` and also inside `MySector`. Don't add the rows up.
 
-```text
-!monitor mods
-```
+> **Tip:** the server is already struggling? Type `!monitor top mods`. It reads the latest background total, so it costs nothing.
 
-This times every call for 10 seconds, then lists every owner of code. The top three show the parts inside them.
-
-```text
-### Mods and plugins
-> `Main Frame Work Peak On` Mod or plugin
-> `6.39 66.1% 0.01 40.86 M` Game
-> `4.41 45.5% 0.00 40.86 M`  Sandbox.Game.World.MySector
-> `1.84 19.1% 0.00 3.56 M`  Sandbox.Engine.Physics.MyPhysics
-> `0.08 0.9% 0.00 0.23 M`  VRage.Game.Components.Session.MyEntityComponentUpdater
-> `4.21 43.5% 0.00 21.51 M` Mod: unnamed
-> `4.21 43.5% 0.00 21.51 M`  Sandbox.Game.EntityComponents.MyIngameScriptComponent
-> `2.01 20.7% 0.00 4.84 M` Plugin: Example plugin
-> `2.01 20.7% 0.00 4.84 M`  SenX.Monitor.LiveProbe.LiveProbePlugin
-> `0.02 0.2% 0.00 0.17 M` Mod: WeaponCore - 3.0
-> `0.00 0.0% 0.00 0.01 M` Mod: MagnetarMod
-> `0.00 0.0% 0.00 0.00 M` Plugin: SenX.Monitor.QuasarCompanion
-> `0.00 0.0% 0.00 0.00 M` Plugin: Error Reporting
-> `0.00 0.0% 0.00 0.00 M` Plugin: DotNetCompat
-> `0.00 0.0% 0.00 0.00 M` Plugin: LinuxCompat
-*!monitor drill NAME looks inside one part.*
-```
-
-Read it from the top:
-
-- **`Plugin: Example plugin`** costs 2.01 ms in every frame, 20.7% of the frame. Its one part is `LiveProbePlugin`, the plugin's own class. This is the row to act on.
-- **`Mod: WeaponCore - 3.0`** costs 0.02 ms. It is a large mod, and on this server it costs almost nothing.
-- **`Mod: unnamed`** is the game's own script component, which runs programmable blocks. Its 4.21 ms is the cost of the scripts. See [Lag from a slow script](Lag-slow-script).
-- **Game** is the game's own code. It is large because it includes the parts under it.
-- The plugins at 0.00, such as `Plugin: LinuxCompat`, cost nothing you can measure.
-
-Rows can overlap, as here: the scripts are counted under `Mod: unnamed` and under `MySector`. Do not add the rows up.
-
-The **Peak** column is the slowest single call. The plugin has a Peak of 4.84 ms, about twice its average. A plugin with a small average and a large Peak is the one that causes stutters.
-
-## Without a run: `!monitor top mods`
-
-```text
-!monitor top mods
-```
+<details><summary>A reply to !monitor top mods</summary>
 
 ```text
 ### Background mods and plugins
-*Taken 104 s ago. A run gives accurate numbers.*
-> `Main Work Peak On` Name
-> `4.16 0.00 13.15 M` Mod: unnamed
-> `2.66 0.00 13.10 M` Plugin: Example plugin
-> `0.02 0.00 0.03 M` Mod: WeaponCore - 3.0
-> `0.00 0.00 0.00 M` Mod: MagnetarMod
+*Taken 20 s ago. A run gives accurate numbers.*
+> `Main  Work   Peak  On` Name
+> `5.31  0.00  32.32   M` Mod: unnamed
+> `4.74  0.00  16.29   M` Plugin: Example plugin
+> `0.06  0.00   3.18   M` Mod: WeaponCore - 3.0
+> `0.00  0.00   1.05   M` Plugin: Error Reporting
+> `0.00  0.00   0.05   M` Mod: MagnetarMod
+> `0.00  0.00   0.00   -` Plugin: LinuxCompat
+> `0.00  0.00   0.00   -` Plugin: SenX.Monitor.QuasarCompanion
+> `0.00  0.00   0.00   -` Plugin: DotNetCompat
+*Main and Work are ms/f, Peak is ms. On is M for the game thread, W for workers, M+W for both, and - where no time was recorded.*
 ```
 
-The same answer from the latest background total. It costs nothing, so it is the one to use on a server that is already struggling. The note says how old the total is. Background totals are good for trends and a first look. A run gives exact numbers: here the plugin reads 2.66 ms/f in the background total and 2.01 ms/f in the run above.
+The first note says how old the total is. These numbers are estimates. This total is from another moment than the run above, so the numbers differ.
 
-## Where a mod's code runs
+</details>
 
-A mod can add session components, which are parts that run on each frame. `!monitor session` lists them, with the game's own:
+## Step 2: see when it became slow
+
+1. Open **Monitor** in Quasar's menu.
+2. Click the **Mods** tab.
+3. Pick a longer time in **Range** if the problem is older than an hour.
+4. Look at the chart. A line that steps up is a mod or plugin that became slower.
+
+![The Mods tab. A line chart of the costliest six, a table of mods and plugins, and below it the parts of the row that is open, Plugin: Example plugin. Its line steps up from 0 to 2 ms at about 13:22, and to 12 ms at 13:30.](images/mods.png)
+
+*A test server. The row Plugin: Example plugin is open, so a second chart below shows the class inside it.*
+
+In this picture:
+
+- The line of `Plugin: Example plugin` is at 0 until about 13:22. Then it steps up to 2 ms. That is when it became slow.
+- At 13:30 it jumps to 12 ms for about a minute. The dashed red line there is **Lag**: Monitor noticed it.
+- The line of `Mod: unnamed` stays the same. So the scripts are not what changed.
+
+The dashed lines mark events, such as a save, a run or lag. If a step lines up with a restart or with a plugin or mod change, an update may be the cause.
+
+## Step 3: see which part is slow
+
+1. In the table on the **Mods** tab, click the small arrow in front of the mod or plugin.
+2. Scroll down to **Where ... spends its time**. It has a chart and a table of its parts.
+3. Click **Look inside** next to a part. This opens the **Inside** tab, which shows what that part calls.
+
+You need the CanControlServers permission for **Look inside**. [Example: which method is slow](Example-method-calls) goes on from here.
+
+## Step 4: compare before and after
+
+You changed something and want to know what it did. The **Compare** tab puts two stretches of time side by side.
+
+1. Click the **Compare** tab.
+2. In **Around**, pick an event, such as a restart. Monitor fills in the times before and after it. **Minutes each side** sets how long each side is.
+3. Or set the four times yourself, from **Before, from** to **After, to**.
+4. Click **Compare**.
+
+![The Compare tab. Four tiles compare before and after: sim speed 1.00 to 0.94, frame average 10.6 to 14.0 ms, frame worst 90 to 79 ms, available 6.2 to 3.8 ms. Below, lists for the frame, grids, players and more.](images/compare.png)
+
+*A test server, 30 minutes before and after an event at 13:30.*
+
+Read it from the top:
+
+- **Sim speed** went from 1.00 to 0.94, which is worse.
+- **Frame average** went from 10.6 to 14.0 ms. The server needs 3.4 ms more for each frame.
+- **Available**, the time left in a frame, went from 6.2 to 3.8 ms.
+- In **Frame**, **Plugins** has the biggest change: +2.80 ms. So a plugin is the cause. The grids, players and block types stayed the same.
+- The list **Mods and plugins**, further down, names the plugin.
+
+A dash means a row was not in the top 20 of that stretch. It doesn't mean it cost nothing.
+
+> **Tip:** click **Same time yesterday** to compare the last minutes with the same minutes a day earlier.
+
+## Step 5: do something about it
+
+| It is | Do this |
+|---|---|
+| A plugin | Look for an update. If there is none, tell its author the row, the Main and the Peak. |
+| A mod | The same, on its Workshop page. If you can't get it fixed, remove it or limit its use. |
+| `Mod: unnamed` | It is the scripts. Go to [Lag from a slow script](Lag-slow-script). |
+| Not clear which | Turn one off, wait, and compare before and after. Then the next one. |
+
+## What the names mean
+
+| Name | Whose code |
+|---|---|
+| `Game` | The game's own code |
+| `Mod: NAME` | A Workshop or local mod, under the name the game has for it |
+| `Plugin: NAME` | A plugin, such as one loaded by Magnetar |
+| `Mod: unnamed` | Code the game runs as a script of no mod. On this server it is the part that runs programmable blocks. |
+
+## More ways to look
+
+### The Costs tab
+
+The **Costs** tab has the same list. Pick **Mods and plugins** in **List**.
+
+![The Costs tab with List set to Mods and plugins. The donut shows Mod: unnamed at 4.27 ms and Plugin: Example plugin at 2.01 ms. The table lists eight owners.](images/costs-mods.png)
+
+*The Costs tab on the same server, with List set to Mods and plugins.*
+
+### By session component
+
+Many mods have a session component, which is code that runs once per frame for the whole world. `!monitor session` lists them by class name, together with the game's own:
 
 ```text
-!monitor top session
+> `Main  Frame  Work   Peak  On` Component
+> `5.28  32.1%  0.00  75.06   M` Sandbox.Game.World.MySector
+> `4.23  25.7%  0.00  77.01   M` Sandbox.Engine.Physics.MyPhysics
+> `0.19   1.2%  0.00   3.30   M` VRage.Game.Components.Session.MyEntityComponentUpdater
+> `0.05   0.3%  0.00   3.55   M` CoreSystems.Session
+> `0.03   0.2%  0.00   7.90   M` Sandbox.Game.SessionComponents.MySessionComponentTrash
+```
+
+`CoreSystems.Session` is WeaponCore. So one mod shows here under its class name, and in `!monitor mods` under its own name. `!monitor logic` and `!monitor callbacks` show other kinds of code that mods use.
+
+### By memory
+
+A mod can be quick and still cause pauses, because it throws away a lot of memory. This orders the list by new memory:
+
+```text
+!monitor mods --secs=8 --alloc
 ```
 
 ```text
-> `Main Work Peak On` Name
-> `4.29 0.00 18.24 M` Sandbox.Game.World.MySector
-> `1.30 0.00 3.39 M` Sandbox.Engine.Physics.MyPhysics
-> `0.07 0.00 0.18 M` VRage.Game.Components.Session.MyEntityComponentUpdater
-> `0.01 0.00 0.14 M` CoreSystems.Session
+> `Alloc KB/f   Main  Work` Mod or plugin
+> `       2.5  10.34  0.03` Game
+> `       1.5   4.67  0.00` Mod: unnamed
+> `       0.3   0.06  0.00` Mod: WeaponCore - 3.0
 ```
 
-`CoreSystems.Session` is WeaponCore's session component, at 0.01 ms. A mod's name in `!monitor mods` and the class names of its parts in `!monitor session`, `!monitor logic` and `!monitor callbacks` are two views of the same cost.
+**Alloc KB/f** is KB of new memory per frame. Turn on [Who allocates](Advanced#who-allocates) first. See [Lag from memory and garbage collection](Lag-memory-and-gc).
 
-## What a mod allocates
+---
 
-```text
-!monitor mods --alloc
-```
-
-```text
-> `Alloc KB/f Main Work` Mod or plugin
-> ` 2.5 5.99 0.01` Game
-> ` 1.5 4.15 0.00` Mod: unnamed
-> ` 0.3 0.01 0.00` Mod: WeaponCore - 3.0
-```
-
-The list is ordered by memory allocated, in KB per frame. A mod with a small time and a large Alloc KB/f makes garbage that causes pauses. It needs the Advanced measurement **Who allocates**. See [Lag from memory and garbage collection](Lag-memory-and-gc).
-
-## Track it over time, in Quasar
-
-The **Mods** tab keeps the same numbers for as long as you keep history. Open a row with its arrow to see the parts inside it.
-
-![The Mods tab, with WeaponCore opened to show its parts](images/example/mods-opened.png)
-
-*The Mods tab. The chart shows each owner's cost over the hour. The line for `Plugin: Example plugin` is flat at 0, then steps up to 2 ms when it was switched on, drops to 0 over a restart, and comes back. `Mod: WeaponCore - 3.0` is opened under the table: its parts are `CoreSystems.Session` and `ShieldAPI.NerdShieldAPI`, each with a **Look inside** button.*
-
-How to use it:
-
-- **Find the step.** A cost that stepped up is a change. The dashed lines are events: saves, restarts, and runs. If the step lines up with a **Plugin or mod changed** marker, an update may be the cause.
-- **Open the row.** The parts say which class of the mod or plugin it is.
-- **Press Look inside.** It sends a part to the [Inside tab](Example-method-calls), which shows what that part calls.
-
-The **Costs** tab has the same, with the list set to **Mods and plugins**:
-
-![The Costs tab, with Mods and plugins](images/example/costs-mods.png)
-
-*The Costs tab with List set to Mods and plugins. The donut shows the shares now: `Mod: unnamed` and `Plugin: Example plugin`. The line chart shows the top 6 over time, and the table below has Main, Work, Peak, Calls per frame and Thread for every row.*
-
-## Compare before and after
-
-When a mod updates, or you add a plugin, ask what changed. The **Compare** tab puts two stretches of history side by side. Here, the stretch before the example plugin was switched on is compared with the stretch after:
-
-![The Compare tab, before and after a plugin was switched on](images/example/compare-plugin.png)
-
-*The Compare tab. The tiles at the top: sim speed 1.00 to 1.00 (no change), frame average 5.9 to 9.4 ms (+59%, worse), and the available time per frame 10.7 to 7.3 ms. In **Frame**, **Plugins** went from 0.14 to 2.05 ms. In **Mods and plugins**, `Plugin: Example plugin` went from 0.00 to 2.01 ms, and every other row stayed where it was.*
-
-Sim speed did not change, but the server lost 3.4 ms of free time in every frame. That time is no longer there for anything else.
-
-To compare around an event, pick one in **Around**. It fills in the stretches before and after it. **Same time yesterday** compares the last minutes with the same minutes a day earlier.
-
-## What to do about a slow mod or plugin
-
-- **A plugin:** ask its author, with the row and the Peak. Turn it off to see the difference: the Compare tab shows it.
-- **A mod:** the author is in the Workshop page. A mod you cannot change can be removed, or its use limited.
-- **Not sure which one:** a run on its own shows only the top rows. Turn the others off one at a time, and compare.
-- **Want the method:** look inside the part. See [Look inside a method](Example-method-calls).
-
-## A plan for a mod or plugin that is slow
-
-1. `!monitor mods` to see the owners, or the **Mods** tab for the history.
-2. Find the owner with the biggest **Main**, and the owner with the biggest **Peak**.
-3. Open its row. The parts tell you which of its classes it is.
-4. `!monitor drill PartName` to look inside. See [Look inside a method](Example-method-calls).
-5. On the **Mods** tab, find when the cost stepped up, and compare around that time.
+**Next:** [Example: which method is slow](Example-method-calls) · **See also:** [Lag from a mod or a plugin](Lag-mod-or-plugin), [Commands](Commands#monitor-mods), [Find lag](Find-lag)

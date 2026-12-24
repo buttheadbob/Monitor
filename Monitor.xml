@@ -21,7 +21,7 @@ It notices lag by itself and gathers the evidence, and players can see what thei
 
 Commands start with !monitor. Add the Monitor Quasar plugin for history, charts, incidents and comparing servers.
 
-Needs Magnetar 2.4.2.1 or newer, because Monitor uses Magnetar's plugin services.
+Needs Magnetar 2.4.2.3 or newer, because Monitor uses Magnetar's plugin services.
 
 A Torch build exists as source code only. It is not supported and is not published.
     </Description>

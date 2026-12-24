@@ -1,0 +1,13 @@
+@* The slowest single calls, slowest first until the reader sorts them. *@
+<QuasarTable T="SlowCall" Items="@Calls" Label="Slowest single calls" ShowPager="false" Dense="true">
+    <HeaderContent>
+        <QuasarTableColumn T="SlowCall" Title="Call" SortBy="@(call => call.Name)" CellText="@(call => call.Name)" CellClass="@TableText.NameClass" CellAttributes="@(call => TableText.Whole(call.Name))" />
+        <QuasarTableColumn T="SlowCall" Title="Kind" SortBy="@(call => call.Kind)" CellText="@(call => call.Kind)" />
+        <QuasarTableColumn T="SlowCall" Title="Thread" SortBy="@(call => call.MainThread)" CellText="@(call => call.MainThread ? "Main" : "Worker")" />
+        <QuasarTableColumn T="SlowCall" Title="ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(call => call.Ms)" CellText="@(call => PageText.Num(call.Ms, "0.0"))" />
+    </HeaderContent>
+</QuasarTable>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SlowCall> Calls { get; set; } = [];
+}

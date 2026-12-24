@@ -3,13 +3,15 @@
   "displayName": "Monitor",
   "version": "0.1.0.1",
   "entryAssembly": "SenX.Monitor.Quasar.dll",
+  "browserAssembly": "SenX.Monitor.Browser.dll",
   "entryType": "SenX.Monitor.Quasar.MonitorQuasarPlugin",
   "projectPath": "src/SenX.Monitor.Quasar/SenX.Monitor.Quasar.csproj",
   "staticAssets": "src/SenX.Monitor/wwwroot",
   "stylesheets": [
     "monitor.css"
   ],
-  "quasarVersion": ">=1.6.0",
+  "browserSdkVersion": 1,
+  "quasarVersion": ">=1.8.22",
   "companionPlugins": [
     {
       "id": "senx.monitor",

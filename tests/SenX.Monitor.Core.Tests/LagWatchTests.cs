@@ -64,6 +64,27 @@ public class LagWatchTests
     }
 
     [Fact]
+    public void Slow_seconds_from_before_an_idle_time_dont_count_after_it()
+    {
+        SlowSeconds(4);
+        LagWatch.OnIdle();
+        SlowSeconds(4);
+
+        Assert.Empty(_trips);
+    }
+
+    [Fact]
+    public void Lag_is_over_once_the_server_has_nothing_to_run()
+    {
+        SlowSeconds(5);
+        Assert.True(LagWatch.AwaitingRecovery);
+
+        LagWatch.OnIdle();
+
+        Assert.False(LagWatch.AwaitingRecovery);
+    }
+
+    [Fact]
     public void A_good_second_starts_the_count_again()
     {
         SlowSeconds(4);

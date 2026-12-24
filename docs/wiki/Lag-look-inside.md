@@ -1,146 +1,129 @@
 # Look inside a method
 
-The lists show who is slow. Sometimes you want to know why. **Look inside** times every call that one method makes, so you can see which of them takes the time. You start at a method that runs on every frame, look at what it calls, and follow the biggest call down.
+**In short:** you know what is slow, and now you want to know why. Look inside times everything that one piece of code calls, so you can follow the time down to the slow part.
 
-It works in chat as `!monitor drill`, and in Quasar on the **Inside** tab. Both do the same thing and need admin rights.
+A **method** is one named piece of code, such as `MyPhysics.Simulate`. Methods call other methods. **Look inside** shows which of those calls takes the time. You don't need to understand the code. You follow the biggest number, and give the name you end up with to the author.
 
-Looking inside rebuilds the method while the server runs, so it takes a moment on the game thread. It is done when you ask, one method at a time, and it takes itself out when it ends. If the timing costs too much, it stops early.
+## On this page
 
-## Find a method to start from
+- [When to use it](#when-to-use-it)
+- [Steps on the page](#steps-on-the-page)
+- [Steps in chat](#steps-in-chat)
+- [What the numbers mean](#what-the-numbers-mean)
+- [What to do with the answer](#what-to-do-with-the-answer)
+- [When it says it never ran](#when-it-says-it-never-ran)
+- [What it costs the server](#what-it-costs-the-server)
 
-Type part of a name:
+## When to use it
+
+Use it when a run already told you who is slow:
+
+| What is slow | Where to start |
+|---|---|
+| A mod or a plugin | Open its row on the **Mods** tab, and click **Look inside** next to its biggest part |
+| A message from players (RPC) | Click **Look inside** in the table **RPCs from clients** on the **Network** tab |
+| A session component, such as `MyPhysics` | Search for its name on the **Inside** tab, or start at `MyPhysics.Simulate` |
+| A game method that a plugin changed | First use the audit on the **Patches** tab. See [Lag from a mod or a plugin](Lag-mod-or-plugin#plugins-that-change-the-game). |
+
+You need permission to control servers. In chat you need to be an admin.
+
+## Steps on the page
+
+1. Open the **Inside** tab. If you came from a **Look inside** button on another tab, the search is already done.
+2. Type part of a name in **Find**, and click **Search**. You see the methods that match.
+
+![The Inside tab after a search. One method was found, LiveProbePlugin.Update, which belongs to Plugin: Example plugin.](images/inside-found.png)
+
+*A search on a test server. One method matches. **Whose** says which plugin it belongs to.*
+
+3. Click **Look inside** next to the method. Monitor times it for 10 seconds. You can change that in **Time for this many seconds**, from 1 to 120.
+
+![The Inside tab while it works. It says: Timing what LiveProbePlugin.Update calls, 7 s left.](images/inside-timing.png)
+
+*While it works, the page counts down.*
+
+4. Read the result. The biggest call is at the top of the table.
+
+![The result for LiveProbePlugin.Update. It takes 2.27 ms per frame, and the call FrameCost.Spend takes all of it.](images/inside-result.png)
+
+*The method takes 2.27 ms per frame. Its call `FrameCost.Spend` takes all of it, so that is where to look next.*
+
+5. Click **Look inside** next to that call. Do this again until you reach the slow part.
+
+![The result one level deeper, for FrameCost.Spend. Above the tiles are two buttons with the path. A notice says that timing added enough here that these figures read high.](images/inside-callee.png)
+
+*One level deeper. The buttons above the result are the path you took. Click one to go back and time that method again.*
+
+## Steps in chat
 
 ```text
 !monitor drill MySector
 ```
 
-```text
-5 matches. Pick one with !monitor drill N:
-> [0] MySector.Simulate (Game)
-> [1] MySector.UpdateAfterSimulation (Game)
-> [2] MySector.UpdateBeforeSimulation (Game)
-> [3] MySectorWeatherComponent.UpdateAfterSimulation (Game)
-> [4] MySectorWeatherComponent.UpdateBeforeSimulation (Game)
-```
+- If one method matches, Monitor starts at once.
+- If more match, you get a list with numbers, 10 at most. Pick one with `!monitor drill 2`.
 
-When a name matches several methods, Monitor lists them. Pick one by its number: `!monitor drill 2`. When it matches one, it starts at once. You can search plugin updates, session components, methods that other plugins patched, and anything Monitor has already timed.
-
-A good place to start is a part that your lists showed as large. If `!monitor session` showed `MyPhysics` as large, start at `MyPhysics.Simulate`.
-
-## Read the answer
-
-```text
-!monitor drill MyPhysics.Simulate
-```
+After 10 seconds you get the answer. This one is from a test server, and shortened:
 
 ```text
 ### MyPhysics.Simulate
-`Owner ` **Game**
-`Over ` **8 s**
-`Calls ` **1 /f**
-`Main ` **1.65 ms/f**
-`Work ` **0.00 ms/f**
+`Owner   ` **Game**
+`Calls   ` **1 /f**
+`Main    ` **1.65 ms/f**
 `Own work` **0.00 ms/f**
 > `Calls/f Main Work Peak On` Call
-> ` 1 1.64 0.00 2.10 M` [0] MyPhysics.SimulateInternal (Game)
-> ` 1 0.00 0.00 0.13 M` [1] MyPhysics.UpdateMemoryStats (Game)
-> ` 1 0.00 0.00 0.01 M` [2] MyPhysics.ProcessCollisionFilterRefreshes (Game)
-> ` 1 0.00 0.00 0.00 M` [3] MyPhysics.AddTimestamp (Game)
+> `      1 1.64 0.00 2.10  M` [0] MyPhysics.SimulateInternal (Game)
+> `      1 0.00 0.00 0.13  M` [1] MyPhysics.UpdateMemoryStats (Game)
 ```
 
-The facts at the top are for the method itself:
+To go deeper, use the number in brackets: `!monitor drill 0` looks inside row 0 of the last answer. To time for longer or shorter, add `--secs=N`, from 1 to 120.
 
-- **Calls** is how many times it ran in each frame. `1 /f` is once a frame.
-- **Main** and **Work** are the time in it on the game thread and on workers, in ms per frame.
-- **Own work** is the time in the method itself, and not in the calls it makes. Here it is 0.00, so everything is in the calls.
+## What the numbers mean
 
-Each row is a call the method makes, biggest first. `MyPhysics.SimulateInternal` has 1.64 of the 1.65 ms, so that is where to look. The number in brackets is the row. `On` is `M` for the game thread and `W` for workers.
+| On the page | In chat | Meaning |
+|---|---|---|
+| **Calls** | `Calls` | How many times the method runs in each frame |
+| **Main** | `Main` | Time on the [game thread](Glossary) in each frame. This is what slows the server. |
+| **Work** | `Work` | Time on helper threads in each frame |
+| **Its own work** | `Own work` | Time in the method itself, and not in what it calls |
+| **Peak** | `Peak` (each row) | The slowest single call |
+| **Timing added** | (not shown) | What this measurement cost |
 
-## Follow it down
+How to go on:
 
-`!monitor drill 0` looks inside row 0 of the last answer. Each answer lists what that method called:
+- **One call has almost all the time:** look inside that call.
+- **Its own work is the biggest:** you are there. This method is the slow part.
+- **Many small calls:** look at **Calls/f**. The method may do something quick, but far too often. In the last picture, `Thread.SpinWait` runs about 1,900 times in each frame.
 
-```text
-!monitor drill 0
-### MyPhysics.SimulateInternal
-> ` 1 1.60 0.00 2.16 M` [0] MyPhysics.StepWorlds (Game)
+## What to do with the answer
 
-!monitor drill 0
-### MyPhysics.StepWorlds
-> ` 1 1.60 0.00 2.22 M` [0] MyPhysics.StepWorldsInternal (Game)
-
-!monitor drill 0
-### MyPhysics.StepWorldsInternal
-> ` 1 1.58 0.00 1.96 M` [0] MyPhysics.StepWorldsParallel (Game)
-```
-
-Each level has the same 1.6 ms, so the time is all inside the physics engine's own step. You stop when the biggest call is the work itself, or when you reach code that is not yours to change.
-
-Do this on a script runner, a mod or a plugin, and you reach the part that is slow. Take that row to the author.
-
-### Start at the whole game update
-
-The widest start is the game's own update:
-
-```text
-!monitor drill Game.UpdateInternal
-```
-
-```text
-### Game.UpdateInternal
-`Calls ` **1 /f**
-`Main ` **7.33 ms/f**
-> `Calls/f Main Work Peak On` Call
-> ` 1 7.32 0.00 19.22 M` [0] Game.Update (Game)
-> ` 2 0.00 0.00 0.00 M` [1] MyStats.Measure (Game)
-> ` 1 0.00 0.00 0.00 M` [3] Game.AfterDraw (Game)
-```
-
-Almost all of it is one call, `Game.Update`. See the note on calls through a base class below before you look inside that row.
-
-## In Quasar
-
-The **Inside** tab does the same with buttons. Type in **Find**, press Enter, pick **Look inside** on a method, and set **Time for** in seconds.
-
-![The Inside tab after looking inside MyPhysics.Simulate](images/example/inside-result.png)
-
-*The Inside tab after looking inside `MyPhysics.Simulate`. Each row has a Look inside button, so you follow the time down by clicking.*
-
-![The Inside tab after looking inside one of its calls](images/example/inside-callee.png)
-
-*Looking inside `MyPhysics.SimulateInternal`, one of the calls in the first result. The path you took is shown above the result, and you can go back to any step.*
+1. Write down the path from the first method to the last one, with the times.
+2. Send it to the author of the mod or plugin, and say what was going on in the world at the time.
+3. If it ends in the game's own code (**Whose** says **Game**), the author can't change that code. Ask why it is called so much. For physics, look for the place in the world. See [Lag from physics](Lag-physics).
 
 ## When it says it never ran
 
-```text
-It never ran, or the compiler built it into its caller. Try the caller.
-```
+The page says "It never ran in that time, or the compiler built it into whatever calls it. Try looking inside the caller." The chat reply is almost the same. There are three common reasons:
 
-This is the reply when no call was counted. There are three common causes:
+- **The method didn't run** in those seconds. Many methods run only now and then. Try a longer time.
+- **It has no call of its own.** .NET can build a small method into the one that calls it. Look inside the caller.
+- **Another version of it runs.** Code can call a method through a base class, and then a replacement in another class does the work. A row can then say it runs in every frame, while looking inside it finds nothing. `Game.Update` is an example. Start from another method.
 
-- The method does not run on this server. `MySector.Simulate` in the list above is one: it exists, but it did not run in 8 seconds.
-- The compiler built the method into the one that calls it, so there is no separate call to count. Look inside the caller.
-- The row is a call made through a base class or an interface. The method that runs is a version of it in another class, so looking inside the row you picked counts nothing. For example, `Game.Update` is a method that another class replaces. If one answer says a row is called once every frame, and looking inside that row says it never ran, this is the reason. Start from a different method.
+If a row has no **Look inside** button, it has no code of its own to look at.
 
-## How much does it cost?
+## What it costs the server
 
-Timing every call costs the server a little, and the answer says when it matters:
+- Monitor rebuilds the method while the server runs. That takes a moment on the game thread. It takes itself out again at the end.
+- If the timing adds more than 3 ms to each frame, it stops early and says so.
+- When timing makes the numbers too high, a notice says "Timing added enough here that these figures read high." The order of the rows is still useful, but the real times are lower.
+- Only one can run at a time on a server.
 
-```text
-Timing cost as much as the method's own time, or more, so these read high.
-```
+<details><summary>What can be searched</summary>
 
-Read the numbers in such an answer as upper limits. A method with almost no time of its own can read like this. Monitor also stops early if timing adds more than 3 ms to every frame, and says so.
+You can find the update methods of plugins, session components, methods that other plugins changed, and everything Monitor has timed since the server started. Time that a method spends on other threads through tasks or timers shows as the call that started them, and not as the work itself.
 
-Use a shorter time to cost less. `--secs=N` sets it, from 1 to 120 seconds.
+</details>
 
-## When to use it
+---
 
-| You know | Look inside |
-|---|---|
-| A session component is large | Its update method, such as `MyPhysics.Simulate` |
-| A mod is large | The mod's own update, from `!monitor mods` |
-| A plugin is large | The plugin's update, or the method it patched |
-| A plugin patches a hot method | The patched method, with the audit on the **Patches** tab for the split |
-
-See [Lag from a mod or a plugin](Lag-mod-or-plugin) and [Lag from physics](Lag-physics).
+**Next:** [Method calls example](Example-method-calls) · **See also:** [Lag from a mod or a plugin](Lag-mod-or-plugin), [Lag from physics](Lag-physics), [Commands](Commands)

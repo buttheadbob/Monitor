@@ -1,0 +1,280 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+@inject IQuasarDialogService Dialogs
+
+@* What counts as lag, what players can run, how long history is kept, and the Advanced measurements. Each part saves on its own. *@
+@if (_failed)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Warning">
+        <ChildContent>@(_now == null ? "Monitor couldn't read its settings." : "Monitor couldn't read its settings again. These are from the last answer, and don't say what this server can't measure.")</ChildContent>
+        <ActionContent><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="LoadAsync">Try again</QuasarButton></ActionContent>
+    </QuasarInlineNotice>
+}
+else if (_now == null)
+{
+    <p class="monitor-hint">Loading the settings...</p>
+}
+
+@if (_now != null)
+{
+    <div class="monitor-settings-list">
+        <QuasarDisclosure Summary="What counts as lag">
+            <p class="monitor-hint">Applies to all servers.</p>
+            <div class="monitor-fields">
+                <QuasarSwitch Label="Watch for lag" @bind-Value="_lag.Enabled" />
+                <QuasarNumberField T="double" Label="Sim speed under" Hint="A second under this counts as slow" Min="0.1" Max="0.98" Step="0.05" @bind-Value="_lag.SimBelow" />
+                <QuasarNumberField T="int" Label="For this many seconds" Hint="Slow seconds in a row it takes" Min="1" Max="600" @bind-Value="_lag.Seconds" />
+                <QuasarNumberField T="double" Label="Or frame p95 over, in ms" Hint="Zero is off. Catches frames slowing first" Min="0" Step="1" @bind-Value="_lag.FrameP95AboveMs" />
+                <QuasarNumberField T="double" Label="Or one frame over, in ms" Hint="Zero is off. Saves don't count" Min="0" Step="100" @bind-Value="_lag.SpikeMs" />
+                <QuasarNumberField T="int" Label="Not within this many seconds of a spawn" Hint="A spawn loads files, which is a join hitch" Min="0" Max="120" @bind-Value="_lag.JoinGraceSeconds" />
+                <QuasarNumberField T="double" Label="Recovered above" Hint="After an alert, sim speed has to get back over this before there can be another" Min="0.11" Max="0.99" Step="0.01" @bind-Value="_lag.RecoverAbove" />
+                <QuasarNumberField T="int" Label="Run for this many seconds" Hint="Zero gathers evidence without a run" Min="0" Max="60" @bind-Value="_lag.RunSeconds" />
+                <QuasarNumberField T="int" Label="At most every this many seconds" Hint="The least time between two alerts, spikes too, whether or not a run follows" Min="60" Max="86400" @bind-Value="_lag.CooldownSeconds" />
+                <QuasarSwitch Label="Also time physics clusters" Hint="@PageWords.PhysicsWarning" @bind-Value="_lag.TimeClusters" />
+                <QuasarSwitch Label="Tell admins in the game" @bind-Value="_lag.TellAdmins" />
+            </div>
+            <QuasarButton Loading="@(_saving == Part.Lag)" Disabled="@(_saving != null)" OnClick="@(() => SaveAsync(Part.Lag))">Save</QuasarButton>
+            <SaveNotes Lines="@NotesOf(Part.Lag)" />
+        </QuasarDisclosure>
+
+        <QuasarDisclosure Summary="What players can run">
+            <div class="monitor-fields">
+                <QuasarSwitch Label="!monitor mine" Hint="Costs the server nothing" @bind-Value="_players.Mine" />
+                <QuasarSwitch Label="!monitor test" Hint="Times every call on the server while it runs" @bind-Value="_players.Test" />
+                <QuasarNumberField T="int" Label="A test lasts, in seconds" Min="1" Max="60" @bind-Value="_players.TestSeconds" />
+                <QuasarNumberField T="int" Label="Seconds between a player's tests" Min="60" Max="86400" @bind-Value="_players.TestCooldownSeconds" />
+                <QuasarNumberField T="double" Label="Not under sim speed" Hint="So players can't add to lag" Min="0" Max="1" Step="0.05" @bind-Value="_players.TestLowestSim" />
+            </div>
+            <QuasarButton Loading="@(_saving == Part.Players)" Disabled="@(_saving != null)" OnClick="@(() => SaveAsync(Part.Players))">Save</QuasarButton>
+            <SaveNotes Lines="@NotesOf(Part.Players)" />
+        </QuasarDisclosure>
+
+        <QuasarDisclosure Summary="History and logs">
+            <div class="monitor-fields">
+                <QuasarSelect T="int" Label="Keep history for" Hint="On all servers. Older history is deleted" Items="@_retentionOptions" @bind-Value="_retentionDays" />
+                <QuasarSwitch Label="Debug logs" Hint="Off: Monitor writes only errors and the notes an admin must always see. Turn it on before you collect logs for a report." @bind-Value="_debugLogs" />
+            </div>
+            <QuasarButton Loading="@(_saving == Part.Logs)" Disabled="@(_saving != null)" OnClick="@(() => SaveAsync(Part.Logs))">Save</QuasarButton>
+            <SaveNotes Lines="@NotesOf(Part.Logs)" />
+        </QuasarDisclosure>
+
+        <QuasarDisclosure Summary="Advanced">
+            <div class="monitor-fields">
+                <div class="monitor-row">
+                    <QuasarSwitch Label="Not running" ShowMessages="@_now.NotRunningUnavailable" Hint="@(_now.NotRunningUnavailable ? "Monitor can't read the game thread's CPU time on this server. Not running measures nothing there." : null)" @bind-Value="_advanced.NotRunning" />
+                    <HelpLink Href="@HelpLinks.NotRunning" Subject="Not running" />
+                    @if (_now.NotRunningUnavailable)
+                    {
+                        <span class="monitor-na">n/a on this server <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></span>
+                    }
+                </div>
+                <div class="monitor-row">
+                    <QuasarSwitch Label="Who allocates" ShowMessages="@_now.AllocationsUnavailable" Hint="@(_now.AllocationsUnavailable ? "This server's .NET version can't count what each call allocates. Who allocates measures nothing there." : null)" @bind-Value="_advanced.Allocations" />
+                    <HelpLink Href="@HelpLinks.WhoAllocates" Subject="Who allocates" />
+                    @if (_now.AllocationsUnavailable)
+                    {
+                        <span class="monitor-na">n/a on this server <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></span>
+                    }
+                </div>
+            </div>
+            <QuasarButton Loading="@(_saving == Part.Advanced)" Disabled="@(_saving != null)" OnClick="@(() => SaveAsync(Part.Advanced))">Save</QuasarButton>
+            <SaveNotes Lines="@NotesOf(Part.Advanced)" />
+        </QuasarDisclosure>
+    </div>
+}
+
+@code {
+    internal enum Part
+    {
+        Lag,
+        Players,
+        Logs,
+        Advanced,
+    }
+
+    private readonly CancellationTokenSource _closing = new();
+
+    // What's saved as far as this page knows, so a part that's been changed and not saved can be told apart.
+    private SettingsView? _now;
+    private LagLimits _lag = new();
+    private PlayerLimits _players = new();
+    private AdvancedLimits _advanced = new();
+    private bool _debugLogs;
+    private int _retentionDays;
+    private List<QuasarOption<int>> _retentionOptions = [];
+    private string? _loadedServer;
+    private bool _failed;
+    private Part? _saving;
+    private Part _noted;
+    private IReadOnlyList<string> _notes = [];
+    private CancellationToken _left;
+
+    [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
+
+    internal LagLimits Lag => _lag;
+
+    // Taken once: Dispose disposes the source, and reading its token after that throws.
+    protected override void OnInitialized() => _left = _closing.Token;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedServer == ServerId)
+            return;
+
+        _loadedServer = ServerId;
+        _failed = false;
+        ForgetServer();
+        await LoadAsync();
+    }
+
+    // The settings are the same for every server, but what can't be measured is the server before's.
+    private void ForgetServer() => _now = _now is { } now ? now with { NotRunningUnavailable = false, AllocationsUnavailable = false } : null;
+
+    private async Task LoadAsync()
+    {
+        string server = ServerId;
+
+        try
+        {
+            SettingsView saved = await new MonitorClient(JS).AskAsync<SettingsView>(MonitorOperations.SettingsRead, new ServerRequest(server), _left);
+
+            // The settings are for all servers, but what can't be measured is this one's.
+            if (server != ServerId)
+                return;
+
+            Take(saved);
+            _failed = false;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException)
+        {
+            if (server == ServerId)
+                _failed = true;
+        }
+    }
+
+    private IReadOnlyList<string> NotesOf(Part part) => part == _noted ? _notes : [];
+
+    // Shows what's saved, so a second admin's newer values aren't put back. What this admin has typed and not saved yet
+    // stays, also in the part that was sent, if they went on typing while it was on its way.
+    private void Take(SettingsView saved, SettingsSaveRequest? sent = null, int? sentDays = null)
+    {
+        SettingsView? before = _now;
+
+        if (before == null || _lag == (sent?.Lag ?? before.Lag))
+            _lag = saved.Lag with { };
+
+        if (before == null || _players == (sent?.Players ?? before.Players))
+            _players = saved.Players with { };
+
+        if (before == null || _advanced == (sent?.Advanced ?? before.Advanced))
+            _advanced = saved.Advanced with { };
+
+        if (before == null || _debugLogs == (sent?.DebugLogs ?? before.DebugLogs))
+            _debugLogs = saved.DebugLogs;
+
+        if (before == null || _retentionDays == (sentDays ?? before.RetentionDays))
+            _retentionDays = saved.RetentionDays;
+
+        if (_retentionOptions.Count != saved.MostRetentionDays)
+            _retentionOptions = Enumerable.Range(1, saved.MostRetentionDays).Select(days => new QuasarOption<int>(days, Days(days))).ToList();
+
+        _now = saved;
+    }
+
+    internal async Task SaveAsync(Part part)
+    {
+        if (_saving != null)
+            return;
+
+        string server = ServerId;
+        _saving = part;
+        _noted = part;
+        _notes = [];
+
+        try
+        {
+            int wantedDays = _retentionDays;
+
+            // Copies, because the form goes on changing its own.
+            SettingsSaveRequest sent = part switch
+            {
+                Part.Lag => new SettingsSaveRequest(server) { Lag = _lag with { } },
+                Part.Players => new SettingsSaveRequest(server) { Players = _players with { } },
+                Part.Advanced => new SettingsSaveRequest(server) { Advanced = _advanced with { } },
+                _ => new SettingsSaveRequest(server) { DebugLogs = _debugLogs },
+            };
+
+            SettingsSaved saved = await new MonitorClient(JS).AskAsync<SettingsSaved>(MonitorOperations.SettingsSave, sent, _left);
+
+            Take(saved.Now, sent, part == Part.Logs ? wantedDays : null);
+            _notes = saved.Notes;
+
+            if (server == ServerId)
+                _failed = false;
+            else
+                ForgetServer();
+
+            if (part == Part.Logs && wantedDays != saved.Now.RetentionDays)
+                await KeepForAsync(wantedDays, saved.Now.RetentionDays);
+
+            // The answer was about the server before, so what this one can't measure is read again.
+            if (server != ServerId)
+                await LoadAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            _notes = ["That wasn't saved. " + MonitorClient.Reason(problem)];
+        }
+        finally
+        {
+            _saving = null;
+        }
+    }
+
+    // Keeping more history deletes nothing. Keeping less deletes history for good, on every server, so it asks first.
+    private async Task KeepForAsync(int days, int now)
+    {
+        if (days < now)
+        {
+            bool? agreed = await Dialogs.ShowMessageBoxAsync(
+                "Delete older history?",
+                "This deletes everything older than " + Days(days) + ", on all servers, now.",
+                yesText: "Delete",
+                cancelText: "Cancel");
+
+            if (agreed != true)
+            {
+                _notes = ["Saved, apart from the history kept. That was left as it was."];
+                return;
+            }
+        }
+
+        try
+        {
+            SettingsSaved saved = await new MonitorClient(JS).AskAsync<SettingsSaved>(MonitorOperations.RetentionSave, new RetentionRequest(ServerId, days, days < now), _left);
+            Take(saved.Now);
+            _notes = saved.Notes;
+        }
+        catch (JSException problem)
+        {
+            _notes = ["Saved, apart from the history kept. " + MonitorClient.Reason(problem)];
+        }
+    }
+
+    private static string Days(int days) => PageText.Count(days) + (days == 1 ? " day" : " days");
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

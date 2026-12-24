@@ -195,7 +195,11 @@ public static class RuntimeChanges
 public sealed record KnownServer(string Id, string Name, string Cluster, DateTime LastSeen);
 
 /// <summary>The players and factions from the latest pass.</summary>
-public sealed record WorldNow(IReadOnlyList<HistoryPlayer> Players, IReadOnlyList<HistoryFaction> Factions);
+public sealed record WorldNow(IReadOnlyList<HistoryPlayer> Players, IReadOnlyList<HistoryFaction> Factions)
+{
+    /// <summary>The same players with their names, and when they were counted.</summary>
+    public IReadOnlyList<StoredPlayer> Online { get; init; } = [];
+}
 
 /// <summary>How far the collector has got with one server. Sequences restart when the server does.</summary>
 public sealed class CollectorPosition
@@ -315,7 +319,10 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
     public event Action<string, DateTime, DateTime>? SampleKept;
 
     // What the newest figures are, for reads that mustn't wait for a batch to be written.
-    private sealed record Newest(HistoryPoint? Point, StoredCensus? Census, long StartedUtcTicks);
+    private sealed record Newest(HistoryPoint? Point, StoredCensus? Census, long StartedUtcTicks)
+    {
+        public bool CensusStopped { get; init; }
+    }
 
     private sealed class ServerHistory(string id, string directory)
     {
@@ -599,10 +606,12 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
     /// <summary>
     /// Keeps a server's files in check when no new data is arriving to do it, and removes a server
     /// nothing has been heard from for longer than history is kept. Without this, one that's gone
-    /// would keep its files forever.
+    /// would keep its files forever. Returns the servers it removed.
     /// </summary>
-    public void PruneQuietServers()
+    public List<string> PruneQuietServers()
     {
+        var removed = new List<string>();
+
         lock (_gate)
         {
             DateTime oldest = DateTime.UtcNow - settings.Retention;
@@ -634,10 +643,13 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
                 _known!.Remove(known.Id);
                 _servers.Remove(known.Id);
                 _newest.TryRemove(known.Id, out _);
+                removed.Add(known.Id);
             }
 
             PruneOrphans(oldest);
         }
+
+        return removed;
     }
 
     // A folder whose server.json is gone or damaged belongs to no known server, so nothing else would ever clear it.
@@ -656,8 +668,12 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
             if (owned.Contains(folder) || !File.Exists(Path.Combine(folder, "position.json")))
                 continue;
 
-            if (Directory.GetFiles(folder, "*", SearchOption.AllDirectories).All(file => File.GetLastWriteTimeUtc(file) < oldest))
-                Guarded(folder, folder, HistoryWork.DeleteFolder, () => Directory.Delete(folder, recursive: true));
+            // One folder that can't even be looked through keeps neither the others nor the rest of the pull waiting.
+            Guarded(folder, folder, HistoryWork.DeleteFolder, () =>
+            {
+                if (Directory.GetFiles(folder, "*", SearchOption.AllDirectories).All(file => File.GetLastWriteTimeUtc(file) < oldest))
+                    Directory.Delete(folder, recursive: true);
+            });
         }
     }
 
@@ -685,11 +701,41 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
             ServerHistory server = Server(serverId);
             server.Position = new CollectorPosition { StartedUtcTicks = startedUtcTicks };
             SavePosition(server);
+            ForgetRowsFrom(server, TimeOf(startedUtcTicks));
 
-            _newest[serverId] = _newest.TryGetValue(serverId, out Newest? newest)
-                ? newest with { StartedUtcTicks = startedUtcTicks }
-                : new Newest(null, null, startedUtcTicks);
+            _newest[serverId] = new Newest(
+                server.Recent.Count > 0 ? server.Recent[server.Recent.Count - 1] : null,
+                server.RecentCensus.Count > 0 ? server.RecentCensus[server.RecentCensus.Count - 1] : null,
+                startedUtcTicks);
         }
+    }
+
+    // The process before can have sent rows from after this one's start: a cluster can run both for a while, and two
+    // machines' clocks can differ. Memory is searched as if it's in time order, so those rows are left to the files, which
+    // are put in order as they're read.
+    private static void ForgetRowsFrom(ServerHistory server, DateTime start)
+    {
+        // Not a time, and nothing is stored from a server that says so.
+        if (start == default)
+            return;
+
+        server.Recent.RemoveAll(row => row.Time >= start);
+        server.RecentGroups.RemoveAll(row => row.Time >= start);
+        server.RecentOthers.RemoveAll(row => row.Time >= start);
+        server.RecentCensus.RemoveAll(row => row.Time >= start);
+        server.RecentPlayers.RemoveAll(row => row.Time >= start);
+        server.RecentFactions.RemoveAll(row => row.Time >= start);
+        server.RecentBlockTypes.RemoveAll(row => row.Time >= start);
+
+        // Each of these waits for a time after the last one kept, so the new process's rows would be left out until then.
+        if (server.LastStoredPlayers >= start)
+            server.LastStoredPlayers = default;
+
+        if (server.LastStoredBlockTypes >= start)
+            server.LastStoredBlockTypes = default;
+
+        if (server.Rate.Last >= start)
+            server.Rate.Restore(default, default, server.Rate.LagUntil);
     }
 
     /// <summary>
@@ -776,11 +822,20 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
 
             if (batch.HasDetail)
             {
-                server.World = new WorldNow(batch.Players, batch.Factions);
-
                 // Players come from the same pass as its census row, which says when that was.
                 DateTime time = batch.Census.Count > 0 ? started.AddTicks(batch.Census[batch.Census.Count - 1].UnitsSinceStart) : DateTime.UtcNow;
-                AddPlayers(server, time, batch.Players, batch.Factions, nameOf);
+
+                List<StoredPlayer> online = batch.Players.ConvertAll(player =>
+                    new StoredPlayer(time, nameOf(HistoryDimension.Owners, player.IdentityId), nameOf(HistoryDimension.Factions, player.FactionId), player.PingMs)
+                    {
+                        SentBytesPerSecond = player.SentBytesPerSecond,
+                        ReceivedBytesPerSecond = player.ReceivedBytesPerSecond,
+                        RpcsPerSecond = player.RpcsPerSecond,
+                        QueuedBytes = player.QueuedBytes,
+                    });
+
+                server.World = new WorldNow(batch.Players, batch.Factions) { Online = online };
+                AddPlayers(server, time, online, batch.Factions, nameOf);
             }
 
             server.Position = new CollectorPosition
@@ -801,13 +856,30 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
             _newest[serverId] = new Newest(
                 server.Recent.Count > 0 ? server.Recent[server.Recent.Count - 1] : null,
                 server.RecentCensus.Count > 0 ? server.RecentCensus[server.RecentCensus.Count - 1] : null,
-                batch.StartedUtcTicks);
+                batch.StartedUtcTicks)
+            {
+                CensusStopped = HasStoppedCounting(server, started),
+            };
 
             SavePosition(server);
             PruneIfDue(server);
         }
 
         return true;
+    }
+
+    // A count comes every 30 seconds, so this many seconds without one means the worker's census failed. A paused server
+    // and an idle node send no seconds, so neither ever looks like that.
+    private const int MostSecondsWithoutCensus = 120;
+
+    private static bool HasStoppedCounting(ServerHistory server, DateTime started)
+    {
+        DateTime counted = server.RecentCensus.Count > 0 ? server.RecentCensus[server.RecentCensus.Count - 1].Time : started;
+
+        if (counted < started)
+            counted = started;
+
+        return server.Recent.Count >= MostSecondsWithoutCensus && server.Recent[server.Recent.Count - MostSecondsWithoutCensus].Time > counted;
     }
 
     // A row more than a day ahead of this machine could never be shown and, being named for its day, would never be pruned.
@@ -1309,6 +1381,34 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
     /// <summary>The same with its time.</summary>
     public StoredCensus? LatestCensusRow(string serverId) => _newest.GetValueOrDefault(serverId)?.Census;
 
+    /// <summary>
+    /// True when a server's newest news is that it's a cluster node with no part of the world to run. It then steps a few
+    /// times a second on purpose and sends no seconds, so its last ones say nothing about now.
+    /// </summary>
+    public bool Idle(string serverId) =>
+        LatestCensusRow(serverId) is { Row.NothingToRun: true } census
+        && census.Time >= StartedUtc(serverId)
+        && !(Latest(serverId)?.Time > census.Time);
+
+    /// <summary>True when a server's seconds keep arriving without the count of grids and players that comes with them.</summary>
+    public bool CensusStopped(string serverId) => _newest.GetValueOrDefault(serverId)?.CensusStopped == true;
+
+    /// <summary>The newest second, or null when it's from before the server last started, or the server has gone idle since.</summary>
+    public HistoryPoint? CurrentPoint(string serverId) =>
+        Latest(serverId) is { } point && point.Time >= StartedUtc(serverId) && !Idle(serverId) ? point : null;
+
+    /// <summary>The newest census, or null when it's from before the server last started, or the server has stopped counting.</summary>
+    public HistoryCensus? CurrentCensus(string serverId) =>
+        LatestCensusRow(serverId) is { } census && census.Time >= StartedUtc(serverId) && !CensusStopped(serverId) ? census.Row : null;
+
+    /// <summary>The latest whole total for one list, or nothing when it's from before the server last started, or the server has gone idle since.</summary>
+    public List<StoredGroup> CurrentGroups(string serverId, HistoryDimension list)
+    {
+        DateTime started = StartedUtc(serverId);
+
+        return Idle(serverId) ? [] : LatestGroups(serverId, list).FindAll(row => row.Time >= started);
+    }
+
     /// <summary>When a server last started, in UTC, or zero ticks if that isn't known. This only waits the first time a server's asked about.</summary>
     public DateTime StartedUtc(string serverId)
     {
@@ -1740,28 +1840,15 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         MarkerAdded?.Invoke(server.Id, row);
     }
 
-    private void AddPlayers(ServerHistory server, DateTime time, List<HistoryPlayer> players, List<HistoryFaction> factions, Func<HistoryDimension, long, string> nameOf)
+    private void AddPlayers(ServerHistory server, DateTime time, List<StoredPlayer> online, List<HistoryFaction> factions, Func<HistoryDimension, long, string> nameOf)
     {
         if (time - server.LastStoredPlayers < s_playerStep)
             return;
 
         server.LastStoredPlayers = time;
 
-        var rows = new List<StoredPlayer>(Math.Max(players.Count, 1));
-
-        foreach (HistoryPlayer player in players)
-        {
-            rows.Add(new StoredPlayer(time, nameOf(HistoryDimension.Owners, player.IdentityId), nameOf(HistoryDimension.Factions, player.FactionId), player.PingMs)
-            {
-                SentBytesPerSecond = player.SentBytesPerSecond,
-                ReceivedBytesPerSecond = player.ReceivedBytesPerSecond,
-                RpcsPerSecond = player.RpcsPerSecond,
-                QueuedBytes = player.QueuedBytes,
-            });
-        }
-
-        if (rows.Count == 0)
-            rows.Add(new StoredPlayer(time, string.Empty, string.Empty, 0U));
+        // A row without a name says nobody was on.
+        List<StoredPlayer> rows = online.Count > 0 ? online : [new StoredPlayer(time, string.Empty, string.Empty, 0U)];
 
         server.RecentPlayers.AddRange(rows);
         Trim(server.RecentPlayers, time - s_recent, row => row.Time);
@@ -1939,7 +2026,8 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
 
     private static readonly TimeSpan s_beingWritten = TimeSpan.FromSeconds(5);
 
-    private static readonly System.Text.UTF8Encoding s_rowEncoding = new(false, true);
+    // A name with half a character in it is written with a stand-in for that half, so it can't cost the server its row.
+    private static readonly System.Text.UTF8Encoding s_rowEncoding = new(false);
 
     // One row is built here at a time, and every write holds the lock, so a thread's own copy is never used by two rows at once.
     [ThreadStatic]
@@ -1982,7 +2070,7 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
                     try
                     {
                         using var stream = new FileStream(where.Path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
-                        stream.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
+                        WriteWhole(stream, buffer);
                         break;
                     }
                     catch (DirectoryNotFoundException) when (attempt == 0)
@@ -1996,6 +2084,25 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             WriteFailed(server.Id, server.Directory, HistoryWork.Write, exception);
+        }
+    }
+
+    /// <summary>
+    /// Writes a row at the end of a file, or none of it. A disk that fills up can take the start of a row, and the next
+    /// row would then be read from the middle of this one, and every row after it too.
+    /// </summary>
+    internal static void WriteWhole(Stream stream, MemoryStream row)
+    {
+        long end = stream.Length;
+
+        try
+        {
+            row.WriteTo(stream);
+        }
+        catch (IOException)
+        {
+            stream.SetLength(end);
+            throw;
         }
     }
 
@@ -2145,7 +2252,7 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         writer.Write(row.Characters);
         writer.Write(row.FloatingObjects);
         writer.Write(row.Voxels);
-        writer.Write(row.OnlinePlayers);
+        writer.Write(row.KnownPlayers ?? (row.OnlinePlayers | PlayersNotKnown));
         writer.Write(row.Factions);
         writer.Write(row.PingMean);
         writer.Write(row.PingWorst);
@@ -2161,11 +2268,14 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         writer.Write(row.UnitsSinceStart);
     }
 
+    // Marks a count a cluster node couldn't tell its own part of. No server has this many players.
+    private const uint PlayersNotKnown = 0x8000_0000U;
+
     private static StoredCensus ReadCensus(BinaryReader reader)
     {
         var time = new DateTime(reader.ReadInt64(), DateTimeKind.Utc);
 
-        return new StoredCensus(time, new HistoryCensus
+        var row = new HistoryCensus
         {
             Entities = reader.ReadUInt32(),
             Grids = reader.ReadUInt32(),
@@ -2188,7 +2298,15 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
             Planets = reader.ReadUInt32(),
             CpuPercent = reader.ReadDouble(),
             UnitsSinceStart = reader.ReadInt64(),
-        });
+        };
+
+        if ((row.OnlinePlayers & PlayersNotKnown) != 0U)
+        {
+            row.OnlinePlayers &= ~PlayersNotKnown;
+            row.PlayersElsewhere = null;
+        }
+
+        return new StoredCensus(time, row);
     }
 
     private static void WriteBlockType(BinaryWriter writer, StoredBlockType row)
@@ -2418,6 +2536,18 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
 
         foreach (string path in paths)
             ReadFile(path, rows, from, to, read, timeOf);
+
+        return InTimeOrder(rows, timeOf);
+    }
+
+    // A restarted server's rows can begin before the last of the process it replaced. See ForgetRowsFrom.
+    private static List<T> InTimeOrder<T>(List<T> rows, Func<T, DateTime> timeOf)
+    {
+        for (int at = 1; at < rows.Count; at++)
+        {
+            if (timeOf(rows[at]) < timeOf(rows[at - 1]))
+                return rows.OrderBy(timeOf).ToList();
+        }
 
         return rows;
     }

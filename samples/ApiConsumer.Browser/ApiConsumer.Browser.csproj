@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- The page, which runs in the reader's browser. Quasar sends the browser this one DLL, so it references neither the
+       plugin nor Monitor: what it shows comes from the plugin's own operations. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ApiConsumer.Browser</AssemblyName>
+    <RootNamespace>ApiConsumer.Browser</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <QuasarUiAbstractionsProject Condition="'$(QuasarUiAbstractionsProject)' == ''">../../../quasar/Quasar.Ui.Abstractions/Quasar.Ui.Abstractions.csproj</QuasarUiAbstractionsProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SupportedPlatform Include="browser" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Quasar's own build passes the assembly. A local build uses a quasar checkout next to this repository. -->
+  <ItemGroup Condition="'$(QuasarUiAbstractionsAssembly)' != '' and Exists('$(QuasarUiAbstractionsAssembly)')">
+    <Reference Include="Quasar.Ui.Abstractions">
+      <HintPath>$(QuasarUiAbstractionsAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="('$(QuasarUiAbstractionsAssembly)' == '' or !Exists('$(QuasarUiAbstractionsAssembly)')) and Exists('$(QuasarUiAbstractionsProject)')">
+    <ProjectReference Include="$(QuasarUiAbstractionsProject)" Private="false" />
+  </ItemGroup>
+
+</Project>

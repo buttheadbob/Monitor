@@ -1,0 +1,26 @@
+@* One figure with its name. *@
+<div class="monitor-stat @(LongText ? "monitor-stat-text" : null)" title="@Hint">
+    <span>@Label @if (Help != null) { <HelpLink Href="@Help" Subject="@Label" /> }</span>
+    <b title="@(LongText ? Value : null)">@Value</b>
+    @if (Note != null)
+    {
+        <small>@Note</small>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+
+    /// <summary>A few words under the figure.</summary>
+    [Parameter] public string? Note { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    /// <summary>For an Advanced figure: one of <see cref="HelpLinks"/>, shown as a "?" by the name.</summary>
+    [Parameter] public string? Help { get; set; }
+
+    /// <summary>Words rather than a number, which wrap rather than being cut off.</summary>
+    [Parameter] public bool LongText { get; set; }
+}

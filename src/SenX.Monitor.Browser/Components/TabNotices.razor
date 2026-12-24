@@ -1,0 +1,22 @@
+@* The page's notices, and whether this tab's own figures are on their way, late or missing. *@
+<div class="monitor-notices">
+    @Page
+
+    @if (Failed)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">@(Loaded ? "These figures are from the last answer. Monitor couldn't read newer ones, and tries again by itself." : "Monitor couldn't read this. It tries again by itself.")</QuasarInlineNotice>
+    }
+    else if (!Loaded)
+    {
+        <QuasarInlineNotice>Loading...</QuasarInlineNotice>
+    }
+</div>
+
+@code {
+    [Parameter] public RenderFragment? Page { get; set; }
+
+    /// <summary>True once there is an answer to show.</summary>
+    [Parameter, EditorRequired] public bool Loaded { get; set; }
+
+    [Parameter, EditorRequired] public bool Failed { get; set; }
+}

@@ -1,0 +1,79 @@
+@page "/monitor-api-sample"
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using Quasar.Ui.Components
+@attribute [Authorize(Policy = SampleOperations.CanView)]
+@inject IJSRuntime JS
+
+<h1>Monitor API sample</h1>
+
+@if (_problem != null)
+{
+    <QuasarInlineNotice>@_problem</QuasarInlineNotice>
+}
+
+@if (_servers is { Installed: false })
+{
+    <p>Monitor isn't installed, so there's nothing to show.</p>
+}
+else if (_servers != null)
+{
+    <ul>
+        @foreach (SampleServer server in _servers.Servers)
+        {
+            <li>
+                @server.Name: sim @(server.SimSpeed?.ToString("0.00", CultureInfo.InvariantCulture) ?? "not collected yet")
+                <QuasarButton Disabled="@_asking" OnClick="@(() => ReadAsync(SampleOperations.Grids, server.Id))">Grids, last hour</QuasarButton>
+                <QuasarButton Disabled="@_asking" OnClick="@(() => ReadAsync(SampleOperations.Measure, server.Id))">Grids, measure now</QuasarButton>
+            </li>
+        }
+    </ul>
+}
+
+@if (_reply is { } reply)
+{
+    <p>@reply.Summary</p>
+    <ul>
+        @foreach (SampleRow row in reply.Rows)
+        {
+            <li>@row.Name: @row.Ms.ToString("0.00", CultureInfo.InvariantCulture) ms/f</li>
+        }
+    </ul>
+}
+
+@code {
+    private SampleServers? _servers;
+    private SampleReply? _reply;
+    private string? _problem;
+    private bool _asking;
+
+    protected override async Task OnInitializedAsync() =>
+        _servers = await AskAsync<SampleServers>(SampleOperations.Servers, new NoInput());
+
+    // The same reply shape from both, so showing it doesn't care which this was.
+    private async Task ReadAsync(string operation, string server)
+    {
+        _asking = true;
+        _reply = await AskAsync<SampleReply>(operation, new SampleAsk(server));
+        _asking = false;
+    }
+
+    private async Task<T?> AskAsync<T>(string operation, object request) where T : class
+    {
+        _problem = null;
+
+        try
+        {
+            return await JS.InvokeAsync<T>("quasarSdk.request", SampleOperations.PluginId, operation, request);
+        }
+        catch (Exception exception) when (exception is JSException or OperationCanceledException)
+        {
+            // Such as Quasar refusing a reader who may not control servers, or a browser that gave up waiting.
+            _problem = "That didn't work. " + exception.Message.Split('\n')[0];
+            return null;
+        }
+    }
+}

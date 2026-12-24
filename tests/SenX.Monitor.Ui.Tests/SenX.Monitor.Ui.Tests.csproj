@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="bunit" Version="2.10.3" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
@@ -15,10 +16,30 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SenX.Monitor\SenX.Monitor.csproj" />
     <ProjectReference Include="..\..\src\SenX.Monitor.Core\SenX.Monitor.Core.csproj" />
+    <ProjectReference Include="..\..\src\SenX.Monitor.Quasar\SenX.Monitor.Quasar.csproj" />
+    <ProjectReference Include="..\..\samples\ApiConsumer.Browser\ApiConsumer.Browser.csproj" />
+  </ItemGroup>
+
+  <!-- A build against Quasar's own DLLs. They aren't passed on by the projects above, and nothing supplies them when this runs. -->
+  <ItemGroup Condition="'$(QuasarPluginAbstractionsAssembly)' != '' and Exists('$(QuasarPluginAbstractionsAssembly)')">
+    <Reference Include="Quasar.Plugin.Abstractions" HintPath="$(QuasarPluginAbstractionsAssembly)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(QuasarUiAbstractionsAssembly)' != '' and Exists('$(QuasarUiAbstractionsAssembly)')">
+    <Reference Include="Quasar.Ui.Abstractions" HintPath="$(QuasarUiAbstractionsAssembly)" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="PublicApi.approved.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\SenX.Monitor\wwwroot\monitor.css" Link="monitor.css" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Quasar's Discord library comes with a source generator, which writes the same internal class into every project it reaches.
+       SenX.Monitor.Quasar already has it, and nothing here makes a Discord command, so it doesn't run for the tests. -->
+  <Target Name="LeaveOutDiscordGenerator" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'SimpleDiscordNet.Generators'" />
+    </ItemGroup>
+  </Target>
 
 </Project>

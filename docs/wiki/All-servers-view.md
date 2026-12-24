@@ -1,72 +1,95 @@
 # All servers view
 
-The All servers view shows every connected server on one page: a gauge for each, a table of the latest figures, and charts with a line for each.
+**In short:** The All servers view shows every connected server on one page: a gauge for each, a table, and charts with one line for each server. Use it to see at once which server needs you.
 
-![All servers view with five gauges and charts below](images/all-servers.png)
+![The All servers view: four gauges with a red ring and the word Lag, a table below them, and charts](images/all-servers.png)
 
-*Five made-up preview servers. Each gauge shows sim speed, with the players and the free frame time under it. All five have a red ring and the word Lag, because an incident is open on each. Below are charts with one line per server. The preview gives every server the same data, so here the lines lie on top of each other.*
+*Four preview servers with made-up data. Each has a red ring and the word **Lag**. The preview gives all four the same data, so their lines lie on top of each other.*
+
+## On this page
+
+- [Open it](#open-it)
+- [The gauges](#the-gauges)
+- [The table](#the-table)
+- [The charts](#the-charts)
+- [How fresh it is](#how-fresh-it-is)
+- [What it costs](#what-it-costs)
 
 ## Open it
 
-On the Monitor page in Quasar, open the server list at the top and pick **All servers**. It is the first entry.
+1. Open the **Monitor** page in Quasar.
+2. Click the **Server** list at the top.
+3. Pick **All servers**. It is the first entry.
 
-The tabs are hidden in this view, because they belong to one server. Click a gauge or a name in the table, or pick a server in the list, to go back to that server's own pages.
+You see it in the list when more than one server is connected. With one server, that server's own pages show more.
 
-The **All servers** pop-out link next to **Full charts** is hidden here, because Full charts already opens every server.
+The tabs are hidden in this view, because they belong to one server. To go back, click a gauge or a server's name, or pick a server in the list.
+
+> **Tip:** **Full charts** opens the charts of all servers in a window of its own. See [The full charts](Lag-full-charts#all-servers-on-one-board).
 
 ## The gauges
 
-Each server has a gauge card:
+Each server has a card with a gauge. Click the card to open that server, on its **Overview** tab.
 
-- **The dial** shows the average sim speed over the last 30 seconds.
-- **A red ring and the word "Lag"** mean an incident is open on that server.
-- **Under the dial**: the players online and the free frame time in the worst 1% of frames, for example "14 players, 2.3 ms free at worst".
-- **"No data"** means nothing has arrived from that server yet. The card says why, for example "Nothing collected yet".
+| You see | What it means |
+|---|---|
+| The number in the gauge | [Sim speed](Glossary#sim-speed), the average of the last 30 seconds. 1.00 is full speed. |
+| A red ring and the word **Lag** | Monitor noticed lag on this server, and it isn't over. |
+| "5 players, 7.2 ms free at worst" | How many players are on, and how much room is left in the slowest 1% of [frames](Glossary#frame). |
+| **Idle** | The server is a [node](Glossary#node) of a cluster, and it runs no part of the world now. This isn't a fault. See [The nodes](Universe-view#the-nodes). |
+| **No data** | Nothing has arrived from this server. The card says why, for example "Nothing collected yet". |
 
-Click a card to open that server.
-
-Servers in a cluster are grouped under the cluster's name.
+Servers of one cluster are grouped under the cluster's name. To see that cluster's world as a whole, open the [Universe view](Universe-view).
 
 ## The table
 
-Under the gauges, **Latest figures** has one row per server: sim speed, available frame time, frame p99, players, ping, grids, blocks and PCU. Click a server's name to open it. A server with nothing collected says why. This table used to be the **Servers** tab.
+**Latest figures** has one row for each server. Click a name to open that server.
+
+| Column | What it means |
+|---|---|
+| **Sim speed** | How fast the game runs, in the latest second. The gauge above is an average of 30 seconds, so the two can differ. |
+| **Available** | Free time in a frame, in ms. |
+| **Frame p99** | 99% of frames were faster than this. |
+| **Players** | Players online. |
+| **Ping** | The delay between the server and its players, on average. |
+| **Grids**, **Blocks**, **PCU** | How big the world is. |
 
 ## The charts
 
-Below the table are 12 charts. Each has one line per server:
+There are 12 charts. Each has one line for each server, and a server keeps its colour on every chart. They follow the **Range** at the top.
 
-| Chart | Shows |
-|---|---|
-| Sim speed | How fast each game runs |
-| Available frame time, worst 1% | Free time left in the slowest 1% of frames |
-| Frame p99 | The frame time that 99% of frames stay under |
-| Game thread busy | How much of each frame the game thread works |
-| Worker time, from background totals | An estimate of worker thread time |
-| Players online | Players on each server |
-| Server ping | Average player ping |
-| Memory | Memory used by each server |
-| Garbage collections, gen 2 | Full garbage collections |
-| Network sent | Data sent to players |
-| RPCs from clients | Network requests from players |
-| PCU | Total PCU on each server |
+| Chart | What it shows | Look for |
+|---|---|---|
+| **Sim speed** | How fast each game runs | A line that falls below 1.00 |
+| **Available frame time, worst 1%** | Free time in the slowest frames | A line close to 0 |
+| **Frame p99** | How long slow frames take | A line over 16.67 ms |
+| **Game thread busy** | How many ms of each frame the game thread works | A line close to 16.67 ms |
+| **Worker time, from background totals** | An estimate of the work on [worker threads](Glossary#worker-thread) | A sudden step |
+| **Players online** | Players on each server | |
+| **Server ping** | The ping of players | One server much higher than the rest |
+| **Memory** | Memory each server uses | A line that never stops rising |
+| **Garbage collections, gen 2** | Full memory clean-ups, which can pause the game | Many in a short time |
+| **Network sent** | Data sent to players | |
+| **RPCs from clients** | Messages from players | A sudden step |
+| **PCU** | How heavy the blocks are in total | |
 
-- Click a server's name under a chart to hide or show its line.
-- Lines 1 to 8 have their own colours, and each server keeps its colour on every chart. After the eighth server, the colours repeat as dashed lines, then as dotted lines.
-- The charts use the **Range** you picked at the top.
+Click a server's name under a chart to hide its line. Drag across a chart to zoom in. [Charts](Reading-the-pages#charts) explains the rest.
+
+With more than 8 servers, the colours start again with dashed lines, and after that with dotted lines.
 
 ## How fresh it is
 
-| Servers | Gauges and table | Charts refresh |
+| Servers | Gauges and table | Charts |
 |---|---|---|
-| 1 to 5 | Refresh every 2 seconds, from data collected each second | Every 5 seconds |
+| 1 to 5 | Every 2 seconds | Every 5 seconds |
 | More than 5 | Up to 30 seconds old | Every 30 seconds |
 
-With more than 5 servers, keeping each one fresh would multiply the work for one browser tab, so the page uses Quasar's normal 30-second collection.
+With many servers, the page uses what Quasar collects every 30 seconds anyway. This keeps the work small.
 
 ## What it costs
 
-Nothing on the game servers. The view reads only Quasar's own history. It asks no server for anything new, and it does nothing on any game thread. With 5 or fewer servers it asks for the same one-second updates that a single server's page asks for.
+The view reads the history that Quasar keeps. With 5 servers or fewer, it also asks each server for the same one-second updates that the server's own page asks for. It doesn't start any measurement.
 
-## With one server
+---
 
-The view works with one server, but that server's own pages show more. The page says so and suggests picking the server in the list.
+**Next:** [Universe view](Universe-view) · **See also:** [Reading the pages](Reading-the-pages), [The full charts](Lag-full-charts), [Lag alerts and incidents](Lag-alerts-and-incidents)

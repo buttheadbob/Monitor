@@ -38,25 +38,20 @@ A Magnetar server plugin that a hub builds works, because it only sends JSON and
 
 ## Monitor might not be there
 
-Nothing in `quasar-plugin.json` can require another plugin, so Monitor might be missing or disabled. Check first, using only its name, and keep everything that names Monitor's types in a component you only use after the check:
+Nothing in `quasar-plugin.json` can require another plugin, so Monitor might be missing or disabled. Check first, using only its name, and keep everything that names Monitor's types in a class you only use after the check:
 
 ```csharp
 private const string ApiType = "SenX.Monitor.Api.IMonitorApi, SenX.Monitor.Api";
 
-protected override void OnInitialized()
-{
-    Type? api = Type.GetType(ApiType, throwOnError: false);
-
-    if (api != null && Services.GetService(api) != null)
-        _panel = Panel();
-}
+private static bool HasMonitor(IServiceProvider services) =>
+    Type.GetType(ApiType, throwOnError: false) is { } api && services.GetService(api) != null;
 
 // Kept apart, so the runtime only loads Monitor's types once they're known to be there.
 [MethodImpl(MethodImplOptions.NoInlining)]
-private static Type Panel() => typeof(MonitorPanel);
+private static SampleServers Servers(IServiceProvider services) => MonitorReads.Servers(services);
 ```
 
-Then show it with `<DynamicComponent Type="@_panel" />`. Inside `MonitorPanel`, `@inject IMonitorApi Monitor` is fine.
+Since Quasar 1.7 a plugin's page runs in the reader's browser, where Monitor's API isn't. So the page asks an operation of your own plugin, registered with `AddQuasarOperation`, and the operation asks Monitor. Quasar checks the operation's policies each time. `samples/ApiConsumer` is the plugin and `samples/ApiConsumer.Browser` its page.
 
 Don't resolve anything in `ConfigureServices`. Plugins register in no fixed order, and services only exist once they've all finished.
 
@@ -77,7 +72,7 @@ PluginResult result = await channel.RequestAsync(
     Guid.NewGuid(),
     TimeSpan.FromSeconds(30),                               // the channel's longest wait
     cancellationToken);
-// result.Code is Success with result.Payload, Unsupported when Monitor isn't installed, or why it failed.
+// result.Code is Success with result.Payload, Unsupported when Monitor isn't installed or the topic is misspelled, or why it failed.
 ```
 
 - **Every reply is a `MonitorMessageReply<T>`:** `Version`, `Ok`, `Pending`, `Error` and `Result`. `Ok` false means Monitor couldn't answer, and `Error` says why in words, for example when the request isn't JSON or the reply would be over the channel's 64 KB. A normal "no", such as a refused run, is in `Result`, as in the typed API.
@@ -85,7 +80,7 @@ PluginResult result = await channel.RequestAsync(
 - **Pending:** the channel waits 30 seconds at most, so Monitor answers a run, a look inside or an audit that takes longer than 25 seconds with `Pending` true. The work goes on: the run's result follows on `saved-run` and `runs-finished`. For a look inside or an audit, ask the same again, with the same `RequestedBy` and the same methods: the answer is `Pending` while it runs, then its result, once. A finished one waits 2 minutes to be asked for. Asking after that, or after its result was given, starts a new one. `!lagnotes inside` in `samples/ServerApiConsumer` does this: run once, it says the look inside is going, and run again after it, it shows the result.
 - **Events:** the channel has no events for other plugins, so they're polled. `runs-finished` takes the cursor from its last answer, and gives the runs that finished since, oldest first. Monitor keeps the last 32, and `Missed` says when a poller fell behind that. Events by time come from `events` with `From` set to the last one you saw, and samples from `samples` the same way. `IncidentChanged` is never raised on Magnetar, because Quasar keeps incidents.
 - **Threads:** handlers start on the game thread, and Monitor moves each answer to the thread pool straight away, so asking never costs a frame. Never wait on a request on the game thread: `await` it.
-- **Before the game is ready**, and after Monitor shuts itself down, every topic answers `Ok` false.
+- **Before the game is ready**, and after Monitor shuts itself down, every topic but `runs-finished` answers `Ok` false.
 - **More than an hour:** a plugin that wants more can poll the `samples` topic and keep what it reads. Samples can be read for about 90 minutes, but timings only go back about an hour, so older ones have no `Frame`, `PartsMs`, `Seconds` or `Frames`.
 - A Monitor loaded from a plain DLL without its `Monitor.xml` has a different plugin id. It writes that id in the server log whatever Debug logs says, and a warning if other plugins can't reach it at all.
 
@@ -161,7 +156,7 @@ The API can't see who's asking, and plugins aren't sandboxed, so it can't be a s
 | Showing anything from Monitor | `CanView` |
 | Asking for a run, looking inside a method, or an audit | `CanControlServers` |
 
-Each of those needs `RequestedBy`, which goes in the log, and on the saved run for a run, so an admin can see who started it.
+Each of those needs `RequestedBy`, which goes in the log, and on the saved run for a run, so an admin can see who started it. Through a topic it's cut to 64 characters.
 
 ## The tools
 
@@ -250,7 +245,7 @@ A status page refreshing every 15 seconds only needs `Latest()` and `Status()`, 
 | Total blocks | `Latest().World.Blocks` |
 | Asteroids | `Latest().World.Asteroids` |
 
-`World` is from the last census, which takes about 30 seconds to come round, and it's null until the first one has finished. On Quasar the frame figures can be 30 seconds old too, unless `KeepFresh` is being called. On a server plugin they're a second or two old.
+`World` is from the last census, which takes about 30 seconds to come round, and it's null until the first one has finished. On a node of a Quasar cluster it counts only the grids and players that node runs, and leaves out its copies of other nodes'. When the cluster can't tell which are copies, they're counted too and `MayHoldCopies` is true, so leave that count out when adding nodes up. On Quasar the frame figures can be 30 seconds old too, unless `KeepFresh` is being called. On a server plugin they're a second or two old.
 
 ### Samples
 
@@ -333,7 +328,7 @@ MonitorReply reply = await monitor.RequestAsync(new MonitorRequest
 | `SavedRuns(server)` | The same as the tool of that name |
 | `KeepFresh(server)` | One-second collection for a few seconds. Call it again to keep going |
 
-None of these reach a game server. Only a run, looking inside, an audit and the patch list do. Detail mode isn't offered, because it changes what a server pays for everyone.
+None of these reach a game server. Only a run, looking inside, searching for a method, an audit and the patch list do. Detail mode isn't offered, because it changes what a server pays for everyone.
 
 ## Events
 
@@ -356,5 +351,5 @@ These arrive on Monitor's own queue, one at a time, so a slow handler holds up o
 - A test pins everything public, in `tests/SenX.Monitor.Ui.Tests/PublicApi.approved.txt`.
 - Version 3 (`IMonitorServerApi` 2) adds `MonitorEventKind.JoinHitch`: one long frame just after a character spawned, while the game loaded voxel files. It's on the charts, and isn't an alert. Code that switches on `MonitorEventKind` should treat a value it doesn't know as information.
 - Version 4 (`IMonitorServerApi` 3) adds which threads a row ran on. `MonitorRow`, `MonitorCostPoint` and `MonitorInsideRow` have `Thread`: `Main`, `Worker`, `Mixed`, or `Unknown` for no time and for clusters. `MonitorThreads.Of` is the rule: a side under 5% of the time doesn't count. `MonitorEventKind.ThreadJump` says something's time moved between the game thread and workers and held for two background totals, and is never an alert. A jump is named only from names Monitor already has, so its text can show `#` and an id. A total with more than 40 jumps adds one event saying how many more weren't listed. `MonitorRunDetails` gains `MainWaitMs`, the game thread's time waiting for workers, which can read slightly high because it includes handing work out, and `ParallelWorkerMs`.
-- Version 5 (`IMonitorApi` 5) adds the two Advanced measurements, for `IMonitorServerApi` too. No build reports `IMonitorServerApi` 4: it goes from 3 to 5 with version 6. `MonitorRunDetails.NotRunningMs` is the game thread's time per frame when it was off its CPU core in the busy part of the frame, for any reason, and `MonitorRow.AllocKb` is KB allocated per frame. Both are null when their setting was off. See the wiki page Advanced.
-- Version 6 (`IMonitorApi` stays at 5, `IMonitorServerApi` 5): on Magnetar, server plugins reach Monitor through PluginSdk's plugin message channel, by topic, with JSON in and out. **On Magnetar, `MonitorServerApi.Current` is now always null**, because Monitor no longer loads the `SenX.Monitor.Api` assembly for other plugins there. A Magnetar plugin that used `Current` must move to the topics. `Current` is for Torch plugins. Adds `MonitorTopics`, `MonitorMessageReply<T>`, the request records in `MonitorMessages.cs`, and `MonitorServerApi.Unregister`. No type or member was removed, and `IMonitorApi` for Quasar plugins is unchanged.
+- Version 5 (`IMonitorApi` 5) adds the two Advanced measurements, for `IMonitorServerApi` too. No build reports `IMonitorServerApi` 4: it goes from 3 to 5 with version 6. `MonitorRunDetails.NotRunningMs` is the game thread's time per frame when it was off its CPU core in the busy part of the frame, for any reason, and `MonitorRow.AllocKb` is KB allocated per frame. Both are null when their setting was off, and `AllocKb` is always null on rows from `TopAsync` and `SamplesAsync`. See the wiki page Advanced.
+- Version 6 (`IMonitorApi` 6, `IMonitorServerApi` 5) adds `MonitorWorldPoint.MayHoldCopies`: true when a cluster node couldn't tell which grids or players are its own, so its counts can hold other nodes' too. On Magnetar, server plugins reach Monitor through PluginSdk's plugin message channel, by topic, with JSON in and out. **On Magnetar, `MonitorServerApi.Current` is now always null**, because Monitor no longer loads the `SenX.Monitor.Api` assembly for other plugins there. A Magnetar plugin that used `Current` must move to the topics. `Current` is for Torch plugins. Adds `MonitorTopics`, `MonitorMessageReply<T>`, the request records in `MonitorMessages.cs`, and `MonitorServerApi.Unregister`. No type or member was removed.

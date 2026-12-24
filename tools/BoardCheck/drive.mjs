@@ -226,7 +226,11 @@ try {
     const focusTip = await evaluate(`(() => { const t = document.querySelector(".tip"); return t && t.style.display === "block" ? t.textContent : ""; })()`);
     check("after a click only the clicked row is hit-tested", /Mod C/.test(focusTip), focusTip.slice(0, 60));
 
+    // Panels above fill in while this runs and push the heatmap down, so it is measured again before each step.
+    const measure = async () => { rect = await rectOf("article.panel.heatmap canvas"); };
+
     // Click again: every row again.
+    await measure();
     await click(cellsX, rect.y + rect.h - 40);
     await sleep(150);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cellsX, y: rect.y + 6 + rowHeight * 5.5 });
@@ -235,6 +239,7 @@ try {
     check("clicking again shows every row", /Mod F/.test(backTip), backTip.slice(0, 60));
 
     // Escape also goes back.
+    await measure();
     await click(cellsX, rect.y + 6 + rowHeight * 0.5);
     await evaluate(`document.querySelector("article.panel.heatmap canvas").focus()`);
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -251,6 +256,7 @@ try {
     };
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
     await sleep(100);
+    await measure();
     await evaluate(`document.querySelector("article.panel.heatmap canvas").focus()`);
     await press("ArrowDown", 40);
     await press("ArrowDown", 40);
@@ -264,6 +270,7 @@ try {
     check("keyboard: Escape shows every row again", /Mod G/.test(keyedAll), keyedAll.slice(0, 60));
 
     // Drag: zooms the board.
+    await measure();
     const before = await evaluate(`window.__requests.length`);
     const y = rect.y + 6 + rowHeight * 3.5;
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: rect.x + rect.w * 0.30, y });

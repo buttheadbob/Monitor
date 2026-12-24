@@ -208,8 +208,8 @@ internal static partial class PatchAudit
         }
         catch (Exception exception)
         {
-            s_problems[index] = exception.Message;
-            MonitorLog.Warning("Monitor could not audit " + PatchList.Describe(s_methods[index]!) + ": " + exception.Message, exception);
+            s_problems[index] = "It could not be timed. The details are in the server log.";
+            MonitorLog.Error("Monitor could not audit " + PatchList.Describe(s_methods[index]!) + ".", exception);
         }
     }
 

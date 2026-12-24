@@ -5,14 +5,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-    <link rel="stylesheet" href="_content/SenX.Monitor/monitor.css" />
+    <link rel="stylesheet" href="quasar/quasar-ui.css" />
+    <link rel="stylesheet" href="_quasar/plugins/senx.monitor/monitor.css" />
     <link rel="stylesheet" href="app.css" />
-    <HeadOutlet @rendermode="InteractiveServer" />
+    <HeadOutlet @rendermode="Interactive" />
 </head>
 
-<body>
-    <Routes @rendermode="InteractiveServer" />
+<body class="quasar-preview" data-theme="dark">
+    @* The browser's theme, named as Quasar names it, because the pages' colours go by the name. *@
+    <script>if (matchMedia("(prefers-color-scheme: light)").matches) document.body.dataset.theme = "light";</script>
+    <Routes @rendermode="Interactive" />
+    <script src="quasar/quasar-ui.js"></script>
+    <script src="preview-sdk.js"></script>
     <script src="_framework/blazor.web.js"></script>
 </body>
 
 </html>
+
+@code {
+    // Quasar draws plugin pages in the browser only, so they are never drawn on the server first here either.
+    private static readonly InteractiveServerRenderMode Interactive = new(prerender: false);
+}

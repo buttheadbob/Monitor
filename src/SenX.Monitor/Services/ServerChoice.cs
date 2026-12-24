@@ -7,6 +7,10 @@ namespace SenX.Monitor.Services;
 /// </summary>
 public static class ServerChoice
 {
+    /// <summary>True when <paramref name="wanted"/> stands for a cluster with a node connected.</summary>
+    public static bool IsUniverse(string? wanted, IReadOnlyList<MonitorServer> connected) =>
+        !string.IsNullOrEmpty(wanted) && connected.Any(server => string.Equals(server.UniverseId, wanted, StringComparison.Ordinal));
+
     /// <summary>
     /// The id as Monitor already holds it, when <paramref name="wanted"/> is a connected server's history id or a known
     /// server's id, or null when it's neither.

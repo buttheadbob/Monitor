@@ -1,11 +1,6 @@
 using System.Globalization;
-using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Web;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.JSInterop;
+using SenX.Monitor.Browser.Data;
 using SenX.Monitor.Components;
-using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -15,8 +10,6 @@ namespace SenX.Monitor.Ui.Tests;
 /// <summary>The Advanced "Not running" measurement in Quasar: history, charts, the Tree tab, runs and the setting.</summary>
 public sealed class NotRunningTests : IDisposable
 {
-    private static readonly ReaderClock Zone = new();
-
     private const string Server = "server-1";
     private const int Scopes = HistoryScopes.WaitingForCore + 1;
 
@@ -132,21 +125,21 @@ public sealed class NotRunningTests : IDisposable
     }
 
     [Fact]
-    public async Task The_tree_shows_it_with_a_help_link_and_marks_an_unavailable_wait()
+    public void The_tree_shows_it_and_marks_an_unavailable_wait()
     {
         _store.Add(Server, Seconds(0, 2, notRunning: true, queueWait: false), Name);
 
-        string html = await RenderAsync<TreeTab>(new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
+        TreePart notRunning = Tree().Single(part => part.Name == "Game thread not running");
+        TreePart waiting = Tree().Single(part => part.Name == "Waiting for a core");
 
-        Assert.Contains("Game thread not running", html, StringComparison.Ordinal);
-        Assert.Contains(HelpLinks.NotRunning, html, StringComparison.Ordinal);
-        Assert.Contains("Waiting for a core", html, StringComparison.Ordinal);
-        Assert.Contains("n/a", html, StringComparison.Ordinal);
-        Assert.Contains(HelpLinks.NotAvailable, html, StringComparison.Ordinal);
+        Assert.Equal(0.5d, notRunning.TotalMs!.Value, 3);
+        Assert.True(notRunning.Advanced);
+        Assert.Null(waiting.TotalMs);
+        Assert.Null(waiting.SharePercent);
     }
 
     [Fact]
-    public async Task A_point_from_before_the_part_existed_isnt_counted_as_measuring_it()
+    public void A_point_from_before_the_part_existed_isnt_counted_as_measuring_it()
     {
         // One measured second, and one from an older worker whose list stops before the Advanced parts.
         HistoryBatch batch = Seconds(0, 2, notRunning: true, queueWait: false);
@@ -154,13 +147,8 @@ public sealed class NotRunningTests : IDisposable
         batch.Rollups[1].NotRunningMeasured = false;
         _store.Add(Server, batch, Name);
 
-        string html = await RenderAsync<TreeTab>(new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
-
         // 0.5 ms/f over the one second that measured it, not 0.25 averaged with the one that couldn't.
-        int row = html.IndexOf("Game thread not running", StringComparison.Ordinal);
-        Assert.True(row >= 0);
-        Assert.Contains("<td>0.50</td>", html[row..], StringComparison.Ordinal);
-        Assert.DoesNotContain("<td>0.25</td>", html[row..], StringComparison.Ordinal);
+        Assert.Equal(0.5d, Tree().Single(part => part.Name == "Game thread not running").TotalMs!.Value, 3);
     }
 
     private static HistoryPoint Point(float frame, float notRunning, float waiting)
@@ -216,27 +204,12 @@ public sealed class NotRunningTests : IDisposable
     }
 
     [Fact]
-    public async Task With_the_setting_off_the_tree_has_no_such_row()
+    public void With_the_setting_off_the_tree_has_no_such_row()
     {
         _store.Add(Server, Seconds(0, 2, notRunning: false, queueWait: false), Name);
 
-        string html = await RenderAsync<TreeTab>(new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
-
-        Assert.Contains(">Frame", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Game thread not running", html, StringComparison.Ordinal);
-        Assert.DoesNotContain(HelpLinks.NotRunning, html, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_run_shows_it_with_a_help_link_only_when_it_was_measured()
-    {
-        string measured = await RenderAsync<RunReport>(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Result"] = new RunResultResponse { NotRunningMsPerFrame = 1.25d } });
-        string off = await RenderAsync<RunReport>(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Result"] = new RunResultResponse() });
-
-        Assert.Contains("Not running", measured, StringComparison.Ordinal);
-        Assert.Contains("1.25 ms/f", measured, StringComparison.Ordinal);
-        Assert.Contains(HelpLinks.NotRunning, measured, StringComparison.Ordinal);
-        Assert.DoesNotContain(HelpLinks.NotRunning, off, StringComparison.Ordinal);
+        Assert.Equal("Frame", Tree()[0].Name);
+        Assert.DoesNotContain(Tree(), part => part.Advanced || part.Name == "Game thread not running");
     }
 
     [Fact]
@@ -256,22 +229,14 @@ public sealed class NotRunningTests : IDisposable
         Assert.True(new MonitorSettings(_directory).Triggers.NotRunning);
     }
 
-    private async Task<string> RenderAsync<T>(Dictionary<string, object?> parameters) where T : IComponent
+    private IReadOnlyList<TreePart> Tree()
     {
-        var services = new ServiceCollection();
-        services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(Microsoft.Extensions.Logging.Abstractions.NullLogger<>));
-        services.AddSingleton<IJSRuntime, NoJs>();
-        services.AddSingleton<NavigationManager, TestNavigation>();
-        services.AddSingleton(new MonitorAssets("_content/SenX.Monitor/"));
-        services.AddSingleton(Zone);
-        services.AddSingleton(_store);
-        services.AddSingleton(_settings);
+        _store.NoteServer(new MonitorServer("node-1", "One", Server));
+        var servers = new ScriptedServers();
+        var incidents = new MonitorIncidents(servers, _directory, _settings, new MonitorBaselines(_store, _settings, NoLog.Instance), NoLog.Instance);
+        using var collector = new MonitorCollector(servers, _store, incidents, new MonitorRuns(servers, _directory, _settings, new NoLifetime(), NoLog.Instance), _settings, NoLog.Instance);
 
-        await using ServiceProvider provider = services.BuildServiceProvider();
-        await using var renderer = new HtmlRenderer(provider, NullLoggerFactory.Instance);
-
-        return await renderer.Dispatcher.InvokeAsync(async () =>
-            (await renderer.RenderComponentAsync<T>(ParameterView.FromDictionary(parameters))).ToHtmlString());
+        return new MonitorHistoryReads(servers, _store, new HistoryWindows(_store), collector, _settings).Tree(new RangeRequest(Server, 5))!.Parts;
     }
 
     private sealed class FakeServers : IMonitorServers
@@ -318,17 +283,5 @@ public sealed class NotRunningTests : IDisposable
 
         public Task<RunResultResponse> RunResultAsync(string serverId, RunResultRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class TestNavigation : NavigationManager
-    {
-        public TestNavigation() => Initialize("http://localhost/", "http://localhost/monitor");
-    }
-
-    private sealed class NoJs : IJSRuntime
-    {
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => default;
-
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => default;
     }
 }

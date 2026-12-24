@@ -21,8 +21,6 @@ public static class MonitorUiServiceCollectionExtensions
         services.AddSingleton<ChartBuilder>();
         services.AddSingleton<BoardBuilder>();
         services.AddSingleton<HistoryWindows>();
-        services.AddScoped<MonitorPageState>();
-        services.AddScoped<ReaderClock>();
         services.AddSingleton(new MonitorSettings(dataDirectory));
         services.AddSingleton(provider => new HistoryStore(dataDirectory, provider.GetRequiredService<MonitorSettings>(), Log<HistoryStore>(provider)));
         services.AddSingleton(provider => ActivatorUtilities.CreateInstance<MonitorBaselines>(provider, Log<MonitorBaselines>(provider)));
@@ -39,6 +37,14 @@ public static class MonitorUiServiceCollectionExtensions
             provider.GetRequiredService<MonitorSettings>(),
             provider.GetRequiredService<IHostApplicationLifetime>(),
             Log<MonitorRuns>(provider)));
+        services.AddSingleton<MonitorPageReads>();
+        services.AddSingleton<MonitorIncidentReads>();
+        services.AddSingleton<MonitorHistoryReads>();
+        services.AddSingleton<MonitorSettingsPage>();
+        services.AddSingleton<MonitorRunReads>();
+        services.AddSingleton<MonitorCompareReads>();
+        services.AddSingleton<MonitorFleetReads>();
+        services.AddSingleton(provider => ActivatorUtilities.CreateInstance<MonitorLiveReads>(provider, Log<MonitorLiveReads>(provider)));
         services.AddHostedService(provider => provider.GetRequiredService<MonitorCollector>());
         services.AddSingleton(provider => new MonitorRequestLog(Log<MonitorRequestLog>(provider)));
 

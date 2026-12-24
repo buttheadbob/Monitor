@@ -10,6 +10,13 @@ namespace SenX.Monitor.Magnetar.Tests;
 /// <summary>The frame tree in !monitor status and frames, where an indented row reads as part of the row above it.</summary>
 public sealed class FrameTreeTests
 {
+    [Fact]
+    public void Players_a_node_couldnt_tell_are_a_dash_and_not_a_number()
+    {
+        Assert.Equal("12", SpikeReport.Players(12U, 3U));
+        Assert.Equal("-", SpikeReport.Players(12U, Census.PlayersUnknown));
+    }
+
     private static List<int> Shown() => SpikeReport.ShownScopes().Select(scope => scope.Id).ToList();
 
     private static int ParentOf(int id) => ScopeTable.All.First(scope => scope.Id == id).Parent;

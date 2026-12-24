@@ -1,0 +1,72 @@
+@inherits PageTab<FleetView>
+
+@* Every connected server: a gauge each, a table of the latest figures, then charts with a line each. *@
+<ClientCharts View="all" ServerId="" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@(Fresh ? FreshRefreshMs : SlowRefreshMs)">
+    <p class="monitor-hint">
+        Every connected server. The dial is sim speed over the last 30 seconds. Click a server to open its own pages.
+        @(Fresh
+            ? "The dials and the table refresh every 2 seconds, and the charts every 5 seconds."
+            : "With more than " + PageText.Count(View?.MostKeptFresh ?? 0) + " servers, these figures can be up to 30 seconds old, and the charts refresh every 30 seconds.")
+        @(View?.Servers.Count == 1 ? "With one server, its own pages show more: pick it in the list above." : null)
+    </p>
+
+    <TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+    @if (View is { } view)
+    {
+        @foreach (IGrouping<string, FleetServer> group in view.Servers.GroupBy(server => server.Cluster))
+        {
+            @if (group.Key.Length > 0)
+            {
+                <h2 class="monitor-gauge-group">@group.Key</h2>
+            }
+
+            <ServerDials Servers="@group.ToList()" OnPick="@OnPick" />
+        }
+
+        <h2>Latest figures</h2>
+        <ServerFigures Servers="@_servers" OnPick="@OnPick" />
+    }
+
+    <div class="monitor-charts">
+        <ChartBox Id="allSim" Title="Sim speed" />
+        <ChartBox Id="allAvailable" Title="Available frame time, worst 1%" />
+        <ChartBox Id="allFrames" Title="Frame p99" />
+        <ChartBox Id="allBusy" Title="Game thread busy" />
+        <ChartBox Id="allWorker" Title="Worker time, from background totals" />
+        <ChartBox Id="allPlayers" Title="Players online" />
+        <ChartBox Id="allPing" Title="Server ping" />
+        <ChartBox Id="allMemory" Title="Memory" />
+        <ChartBox Id="allGc" Title="Garbage collections, gen 2" />
+        <ChartBox Id="allSent" Title="Network sent" />
+        <ChartBox Id="allRpcs" Title="RPCs from clients" />
+        <ChartBox Id="allPcu" Title="PCU" />
+    </div>
+
+    <p class="monitor-hint">Click a server's name under a chart to hide or show its line. Each server keeps its colour on every chart. Lines after the eighth reuse the colours, dashed and then dotted.</p>
+</ClientCharts>
+
+@code {
+    private const int FreshRefreshMs = 5000;
+    private const int SlowRefreshMs = 30000;
+
+    private IReadOnlyList<FleetServer> _servers = [];
+
+    /// <summary>Told which server was clicked, by its id.</summary>
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+
+    private bool Fresh => View?.Fresh ?? true;
+
+    protected override string Operation => MonitorOperations.FleetRead;
+
+    protected override object Request => new FleetRequest();
+
+    // The table draws itself again for a new list, so one that says the same as before is left alone.
+    protected override Task ArrivedAsync(FleetView view)
+    {
+        if (!_servers.SequenceEqual(view.Servers))
+            _servers = view.Servers;
+
+        return Task.CompletedTask;
+    }
+}

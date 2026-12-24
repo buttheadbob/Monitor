@@ -106,8 +106,36 @@ public static class Sample
     public static int TwoOverloads(int a) => Over(a, 1) + Over(a, "xy");
 }
 
+/// <summary>What another plugin puts in place of a call.</summary>
+public static class PluginStandIns
+{
+    public static int Runs;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int Value(Base target)
+    {
+        Runs++;
+        return target.Value();
+    }
+}
+
+/// <summary>The same name and shape, and not the call.</summary>
+public static class PluginOther
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int Value(Base target) => target.GetHashCode() * 0;
+}
+
 public static class SampleHooks
 {
+    public static int StandInRuns;
+
+    public static int StandInValue(Base target)
+    {
+        StandInRuns++;
+        return PluginStandIns.Value(target);
+    }
+
     public static int Runs;
 
     public static int Add(int a, int b)
@@ -286,6 +314,35 @@ public sealed class RewriterTests : IDisposable
 
         Assert.Equal(11, Sample.Virtual(new Derived()));
         Assert.Equal(1, SampleHooks.Runs);
+    }
+
+    private static IEnumerable<CodeInstruction> PutStandIn(IEnumerable<CodeInstruction> instructions) => Put(instructions, typeof(PluginStandIns));
+
+    private static IEnumerable<CodeInstruction> PutOther(IEnumerable<CodeInstruction> instructions) => Put(instructions, typeof(PluginOther));
+
+    private static IEnumerable<CodeInstruction> Put(IEnumerable<CodeInstruction> instructions, Type plugin) =>
+        instructions.Select(instruction => instruction.operand is MethodInfo { Name: "Value" }
+            ? new CodeInstruction(OpCodes.Call, AccessTools.Method(plugin, "Value")) { labels = instruction.labels, blocks = instruction.blocks }
+            : instruction);
+
+    [Theory]
+    [InlineData(nameof(PutStandIn), 1)]
+    [InlineData(nameof(PutOther), 0)]
+    public void Another_plugins_stand_in_is_timed_and_still_runs_and_anything_else_is_left_alone(string put, int timed)
+    {
+        PluginStandIns.Runs = 0;
+        SampleHooks.StandInRuns = 0;
+        CallTarget target = Swap(typeof(Base).FullName!, nameof(Base.Value), 0, nameof(SampleHooks.Value));
+
+        // Offered for any plugin's method, so only reading what the method does can turn one down.
+        target.StandIn = _ => AccessTools.Method(typeof(SampleHooks), nameof(SampleHooks.StandInValue));
+
+        _harmony.Patch(AccessTools.Method(typeof(Sample), nameof(Sample.Virtual)), transpiler: new HarmonyMethod(AccessTools.Method(typeof(RewriterTests), put)));
+        Patch(nameof(Sample.Virtual), target);
+
+        Assert.Equal(timed * 11, Sample.Virtual(new Derived()));
+        Assert.Equal((timed, timed, 0), (SampleHooks.StandInRuns, PluginStandIns.Runs, SampleHooks.Runs));
+        Assert.Equal(timed == 1, s_rewritten.ContainsKey(target));
     }
 
     [Fact]

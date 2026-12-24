@@ -1,0 +1,87 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+@* Quasar shows this only to someone who may control servers, because a run adds cost to a live server. *@
+@if (EntityType == "Grid" && !string.IsNullOrEmpty(AgentId))
+{
+    <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Disabled="@_asking" OnClick="@ProfileAsync"
+                  title="@("Times every call on this grid for " + PageText.Count(Seconds) + " seconds. The result is on Monitor's Runs tab.")">Profile</QuasarButton>
+
+    @if (_note != null)
+    {
+        <span class="monitor-hint monitor-profile-note" role="status">
+            <span>@_note</span>
+            @if (_server != null)
+            {
+                <a class="monitor-link" href="@RunsLink(_server)">Open the Runs tab</a>
+            }
+        </span>
+    }
+}
+
+@code {
+    private const int Seconds = 10;
+
+    private string? _note;
+    private string? _server;
+    private bool _asking;
+    private (string? Agent, long Entity) _shown;
+
+    [Parameter] public string? AgentId { get; set; }
+
+    [Parameter] public long EntityId { get; set; }
+
+    [Parameter] public string? EntityType { get; set; }
+
+    // Quasar passes every entity detail to every contribution, and a component must accept them all.
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object> Other { get; set; } = [];
+
+    protected override void OnParametersSet()
+    {
+        if (_shown == (AgentId, EntityId))
+            return;
+
+        _shown = (AgentId, EntityId);
+        _note = null;
+        _server = null;
+    }
+
+    // Relative, so it follows the page's base address when Quasar is hosted under a path.
+    private static string RunsLink(string server) => "monitor?server=" + Uri.EscapeDataString(server) + "&tab=" + MonitorTabs.Runs;
+
+    private async Task ProfileAsync()
+    {
+        if (_asking || string.IsNullOrEmpty(AgentId))
+            return;
+
+        (string? Agent, long Entity) asked = _shown;
+        _asking = true;
+
+        try
+        {
+            ProfileStarted started = await new MonitorClient(JS).AskAsync<ProfileStarted>(
+                MonitorOperations.GridProfile,
+                new ProfileRequest(AgentId, EntityId.ToString(System.Globalization.CultureInfo.InvariantCulture), Seconds),
+                CancellationToken.None);
+
+            if (_shown != asked)
+                return;
+
+            _note = started.Note;
+            _server = started.Server;
+        }
+        catch (OperationCanceledException)
+        {
+            // The browser is closing the page.
+        }
+        catch (JSException problem)
+        {
+            if (_shown == asked)
+                _note = MonitorClient.NotStarted("The run didn't start.", "The run may have started. Monitor's Runs tab has it when it's done.", problem);
+        }
+        finally
+        {
+            _asking = false;
+        }
+    }
+}

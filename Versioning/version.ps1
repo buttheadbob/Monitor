@@ -1,6 +1,8 @@
 # Run by build.ps1 before every build. Increments the build number (fourth part) of the version in
-# AssemblyVersion.cs, which the Torch, Magnetar and Quasar builds all compile, and copies it into the Torch manifest
-# and the Quasar plugin manifest (quasar-plugin.json), so every build carries the same version.
+# AssemblyVersion.cs, which the Torch, Magnetar and Quasar builds all compile, and copies it everywhere else a version
+# is written: the Torch manifest, the Quasar plugin manifest (quasar-plugin.json), the sample plugin's manifest and the
+# copy of it in the wiki, the live test's probe plugin, and the changelog's heading for this release. So every build
+# carries the same version.
 # MagnetarHub compiles this folder too: it is listed in Monitor.xml's SourceDirectories.
 # To start a new release, edit the first three parts in AssemblyVersion.cs by hand (for example 0.2.0.0).
 # Every file is read and its new text worked out before any is written, and any failure ends with exit code 1,
@@ -10,8 +12,6 @@ Set-StrictMode -Version Latest
 
 try {
     $versionFile = "$PSScriptRoot/AssemblyVersion.cs"
-    $manifestPath = "$PSScriptRoot/../src/SenX.Monitor.Torch/manifest.xml"
-    $quasarManifestPath = "$PSScriptRoot/../quasar-plugin.json"
     $versionPattern = 'AssemblyVersion\("([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)"\)'
 
     $match = [regex]::Match([System.IO.File]::ReadAllText($versionFile), $versionPattern)
@@ -33,17 +33,40 @@ using System.Reflection;
 
 "@
 
-    $manifest = [System.IO.File]::ReadAllText($manifestPath)
-    if ($manifest -notmatch '<Version>.*?</Version>') { throw "No <Version> in $manifestPath" }
-    $manifest = $manifest -replace '<Version>.*?</Version>', "<Version>$infoVersion</Version>"
+    # Where else the version stands. Each has to have it exactly once.
+    $repo = Split-Path $PSScriptRoot
+    $inManifest = '(?<=<Version>)[^<]*(?=</Version>)'
+    $inJson = '(?<="version": ")[^"]*(?=")'
+    $inCode = '(?<=AssemblyVersion\(")[^"]*(?="\))'
+    $places = @(
+        @{ Path = "$repo/src/SenX.Monitor.Torch/manifest.xml"; Pattern = $inManifest; Version = $infoVersion }
+        @{ Path = "$repo/quasar-plugin.json"; Pattern = $inJson; Version = $dotNetVersion }
+        @{ Path = "$repo/samples/ApiConsumer/quasar-plugin.json"; Pattern = $inJson; Version = $dotNetVersion }
+        @{ Path = "$repo/docs/wiki/API.md"; Pattern = $inJson; Version = $dotNetVersion }
+        @{ Path = "$repo/tests/LiveTest/probe/probe-src/LiveProbe.cs"; Pattern = $inCode; Version = $dotNetVersion }
+    )
+    $texts = @{ $versionFile = $versionText }
 
-    $quasarManifest = [System.IO.File]::ReadAllText($quasarManifestPath)
-    if ($quasarManifest -cnotmatch '"version": "[^"]*"') { throw "No version in $quasarManifestPath" }
-    $quasarManifest = $quasarManifest -creplace '"version": "[^"]*"', "`"version`": `"$dotNetVersion`""
+    foreach ($place in $places) {
+        $text = [System.IO.File]::ReadAllText($place.Path)
+        $count = [regex]::Matches($text, $place.Pattern).Count
+        if ($count -ne 1) { throw "Expected one version in $($place.Path), and found $count" }
+        $texts[$place.Path] = [regex]::Replace($text, $place.Pattern, $place.Version)
+    }
 
-    [System.IO.File]::WriteAllText($versionFile, $versionText)
-    [System.IO.File]::WriteAllText($manifestPath, $manifest)
-    [System.IO.File]::WriteAllText($quasarManifestPath, $quasarManifest)
+    # Only this release's own heading, which is the first with its number: an earlier build of it can have one too. The
+    # ones after it keep the version they came out with.
+    $changelogPath = "$repo/CHANGELOG.md"
+    $heading = "(?m)(?<=^## )$major\.$minor\.$patch(\.[0-9]+)?(?=\r?$)"
+    $changelog = [System.IO.File]::ReadAllText($changelogPath)
+    $texts[$changelogPath] = [regex]::new($heading).Replace($changelog, $dotNetVersion, 1)
+
+    # Not a failure: a new release can be built before its changelog is written.
+    if (-not [regex]::IsMatch($changelog, $heading)) {
+        Write-Warning "CHANGELOG.md has no heading for $major.$minor.$patch, so no heading there got $dotNetVersion."
+    }
+
+    foreach ($path in $texts.Keys) { [System.IO.File]::WriteAllText($path, $texts[$path]) }
 
     Write-Output $infoVersion
 }

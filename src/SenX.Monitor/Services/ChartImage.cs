@@ -43,7 +43,7 @@ internal static class ChartImage
         ["monitor-c-4"] = 0xC4D44F,
         ["monitor-c-5"] = 0xA3A9B5,
         ["monitor-c-6"] = 0x6F7FF2,
-        ["monitor-c-7"] = 0xFF7383,
+        ["monitor-c-7"] = 0xC49A6C,
     };
 
     private static readonly double[] s_timeSteps = [10d, 30d, 60d, 300d, 600d, 1800d, 3600d, 10800d, 21600d, 43200d, 86400d, 172800d];

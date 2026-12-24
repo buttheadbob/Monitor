@@ -1,0 +1,116 @@
+@* What things cost, in the order given until the reader sorts them. *@
+@if (Kind == RunListKind.Sent)
+{
+    <QuasarTable T="CostRow" Items="@Rows" Label="@Label" ShowPager="false" Dense="true">
+        <HeaderContent>
+            <QuasarTableColumn T="CostRow" Title="@NameTitle" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+            <QuasarTableColumn T="CostRow" Title="KB/s" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.KbPerSecond)" CellText="@(row => PageText.Num(row.KbPerSecond, "0.0"))" />
+            <QuasarTableColumn T="CostRow" Title="Events/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.CallsPerFrame)" CellText="@(row => PageText.Num(row.CallsPerFrame, "0.#"))" />
+        </HeaderContent>
+    </QuasarTable>
+}
+else
+{
+    <QuasarTable T="CostRow" Items="@Rows" Label="@Label" ShowPager="false" Dense="true" RowClass="@((row, _) => OnOpen.HasDelegate && row.Name == Opened ? "monitor-current" : null)" RowAttributes="@(row => TableText.Current(OnOpen.HasDelegate && row.Name == Opened))">
+        <HeaderContent>
+            <QuasarTableColumn T="CostRow" Title="@NameTitle" SortBy="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))">
+                <CellTemplate Context="row">
+                    @if (OnOpen.HasDelegate)
+                    {
+                        bool open = row.Name == Opened;
+                        <button type="button" class="monitor-tree-toggle" aria-expanded="@(open ? "true" : "false")" aria-label="@("Parts of " + row.Name)" @onclick="@(() => OnOpen.InvokeAsync(row.Name))">@(open ? "▾" : "▸")</button>
+                    }
+
+                    @if (row.Members.Count > 0)
+                    {
+                        <details>
+                            <summary>@row.Name</summary>
+                            @foreach (string member in row.Members)
+                            {
+                                <div title="@member">@member</div>
+                            }
+                        </details>
+                    }
+                    else
+                    {
+                        @row.Name
+                    }
+
+                    @if (row.Gps is { } gps)
+                    {
+                        <CopyButton Text="@gps" Label="GPS" Hint="Copies a GPS line to paste into the game." />
+                    }
+                </CellTemplate>
+            </QuasarTableColumn>
+            <QuasarTableColumn T="CostRow" Title="@(Clusters ? "ms alone" : "Main ms/f")" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.MainMs)" CellText="@(row => PageText.Num(row.MainMs, "0.00"))" />
+            <QuasarTableColumn T="CostRow" Title="Work ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.WorkerMs)" CellText="@(row => PageText.Num(row.WorkerMs, "0.00"))" />
+            <QuasarTableColumn T="CostRow" Title="Peak ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PeakMs)" CellText="@(row => PageText.Num(row.PeakMs, "0.00"))" />
+            @if (ShowCalls)
+            {
+                <QuasarTableColumn T="CostRow" Title="Calls/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.CallsPerFrame)" CellText="@(row => PageText.Num(row.CallsPerFrame, "0.#"))" />
+            }
+            @if (_allocations)
+            {
+                <QuasarTableColumn T="CostRow" Title="Alloc KB/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.AllocKb ?? -1d)" CellText="@(row => row.AllocKb is { } kb ? PageText.Num(kb, "0.0") : "n/a")" />
+            }
+            @if (!Clusters)
+            {
+                <QuasarTableColumn T="CostRow" Title="Thread" SortBy="@(row => row.MainPercent)">
+                    <CellTemplate Context="row"><ThreadTag Thread="@row.Thread" MainPercent="@row.MainPercent" MainMs="@row.MainMs" WorkerMs="@row.WorkerMs" /></CellTemplate>
+                </QuasarTableColumn>
+            }
+            @if (OnLookInside.HasDelegate)
+            {
+                <QuasarTableColumn T="CostRow" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                    <CellTemplate Context="row"><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" aria-label="@("Look inside " + row.Name)" OnClick="@(() => OnLookInside.InvokeAsync(row.Name))">Look inside</QuasarButton></CellTemplate>
+                </QuasarTableColumn>
+            }
+        </HeaderContent>
+    </QuasarTable>
+
+    @if (_allocations)
+    {
+        <p class="monitor-caption">
+            Alloc KB/f is what each allocates per frame. <HelpLink Href="@HelpLinks.WhoAllocates" Subject="Who allocates" />
+            @if (_unmeasured)
+            {
+                <text>Some couldn't be measured, and show n/a. <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" /></text>
+            }
+        </p>
+    }
+}
+
+@code {
+    private bool _allocations;
+    private bool _unmeasured;
+
+    [Parameter, EditorRequired] public IReadOnlyList<CostRow> Rows { get; set; } = [];
+
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+
+    [Parameter] public RunListKind Kind { get; set; }
+
+    [Parameter] public string NameTitle { get; set; } = "Name";
+
+    [Parameter] public bool ShowCalls { get; set; }
+
+    /// <summary>Shows the allocations column even when no row has a figure, because the setting is on and this server can't measure it.</summary>
+    [Parameter] public bool ShowAllocations { get; set; }
+
+    /// <summary>With <see cref="OnOpen"/>, the row that's open.</summary>
+    [Parameter] public string? Opened { get; set; }
+
+    /// <summary>Gives each row a toggle, and is told the row's name.</summary>
+    [Parameter] public EventCallback<string> OnOpen { get; set; }
+
+    /// <summary>Gives each row a "Look inside" button, and is told the row's name.</summary>
+    [Parameter] public EventCallback<string> OnLookInside { get; set; }
+
+    private bool Clusters => Kind == RunListKind.Clusters;
+
+    protected override void OnParametersSet()
+    {
+        _allocations = ShowAllocations || Rows.Any(row => row.AllocKb.HasValue);
+        _unmeasured = Rows.Any(row => row.AllocKb == null);
+    }
+}

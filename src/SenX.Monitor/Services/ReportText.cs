@@ -235,6 +235,7 @@ public static class ReportText
         {
             MonitorIncidents.Recovered => "Recovered after " + length + ".",
             MonitorIncidents.EndedByRestart => "Ended by a server restart after " + length + ".",
+            MonitorIncidents.EndedIdle => "Ended after " + length + ", when the node went idle.",
             MonitorIncidents.EndNotSeen => MonitorIncidents.EndNotSeen + ".",
             _ => incident.ClosedBy + " after " + length + ".",
         };

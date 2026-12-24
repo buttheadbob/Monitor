@@ -81,6 +81,26 @@ public sealed class IncidentTests : IDisposable
         Assert.Equal(incident.Opened, _incidents.OpenSince(Server));
     }
 
+    [Theory]
+    [InlineData(HistoryOwnership.Known, 0U, 120, true)]
+    [InlineData(HistoryOwnership.Known, 3U, 120, false)]
+    [InlineData(HistoryOwnership.Known, 0U, 120, false, 4U)]
+    [InlineData(HistoryOwnership.WorldAuthority, 0U, 120, false)]
+    [InlineData(HistoryOwnership.NotSaid, 0U, 120, false)]
+    [InlineData(HistoryOwnership.Known, 0U, 90, false)]
+    public void It_closes_when_the_node_has_nothing_left_to_run(HistoryOwnership ownership, uint parts, int second, bool closed, uint grids = 0U)
+    {
+        Open();
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
+        batch.Census.Add(new HistoryCensus { UnitsSinceStart = TimeSpan.FromSeconds(second).Ticks, Ownership = ownership, Partitions = parts, Grids = grids });
+
+        _incidents.Apply(Server, batch);
+
+        Assert.Equal(closed ? _started.AddSeconds(second) : null, Only().Closed);
+        Assert.Equal(closed ? "Node went idle" : string.Empty, Only().ClosedBy);
+        Assert.Equal(closed, _incidents.OpenSince(Server) == null);
+    }
+
     [Fact]
     public void Other_markers_dont()
     {
@@ -98,6 +118,19 @@ public sealed class IncidentTests : IDisposable
         Open();
 
         _incidents.Apply(Server, Seconds(100, 5, 30U));
+
+        Assert.Equal(0.5d, Only().LowestSim, 6);
+        Assert.Equal(30d, Only().WorstFrameMs, 6);
+    }
+
+    [Fact]
+    public void The_seconds_that_set_it_off_count_and_the_ones_before_them_dont()
+    {
+        HistoryBatch batch = Trip(100);
+        batch.Rollups.AddRange(Seconds(50, 1, 6U).Rollups);
+        batch.Rollups.AddRange(Seconds(99, 1, 30U).Rollups);
+
+        _incidents.Apply(Server, batch);
 
         Assert.Equal(0.5d, Only().LowestSim, 6);
         Assert.Equal(30d, Only().WorstFrameMs, 6);
@@ -216,6 +249,152 @@ public sealed class IncidentTests : IDisposable
         StoredIncident incident = _incidents.Load(Server, Only().Id)!;
         Assert.Equal("Spike", incident.Trigger);
         Assert.Equal(2140d, incident.NoticedValue!.Value, 3);
+    }
+
+    private HistoryBatch Tripped(HistoryBatch batch, double second, uint id = 1U)
+    {
+        batch.Markers.Add(new HistoryMarker { UnitsSinceStart = TimeSpan.FromSeconds(second).Ticks, Kind = HistoryMarkerKind.LagTripped, Value = id });
+        return batch;
+    }
+
+    [Fact]
+    public void The_healthy_second_right_before_the_slow_ones_isnt_what_set_it_off()
+    {
+        HistoryBatch batch = Seconds(90, 5, 60U);
+        batch.Rollups.AddRange(Seconds(95, 5, 30U).Rollups);
+
+        _incidents.Apply(Server, Tripped(batch, 99.001d));
+
+        Assert.Equal("Sim speed under 0.90 (0.50 when noticed)", Only().Reason);
+    }
+
+    [Fact]
+    public void A_spike_is_told_from_its_own_second_whatever_came_before()
+    {
+        // Two slow seconds and a save's long frame before it, none of which set this off.
+        HistoryBatch batch = Seconds(95, 2, 12U);
+        batch.Rollups[0].FrameMax = 5000U * 10000U;
+        batch.Rollups.AddRange(Seconds(97, 1, 60U).Rollups);
+        batch.Rollups.AddRange(Seconds(98, 1, 60U).Rollups);
+        batch.Rollups[3].FrameMax = 1500U * 10000U;
+
+        _incidents.Apply(Server, Tripped(batch, 98.001d));
+
+        Assert.Equal("One frame took 1500 ms (limit 1000 ms)", Only().Reason);
+        Assert.Equal(1500d, Only().WorstFrameMs, 6);
+        Assert.Equal(1d, Only().LowestSim, 6);
+    }
+
+    [Fact]
+    public void Slow_seconds_that_were_long_ones_all_count()
+    {
+        // Five seconds that each took four, because the frames in them were slow.
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
+
+        for (int row = 0; row < 5; row++)
+        {
+            batch.Rollups.Add(new HistoryRollup
+            {
+                UnitsSinceStart = TimeSpan.FromSeconds(100 + (row * 4)).Ticks,
+                Frames = 48U + (uint)row,
+                SimulatedFrames = 48U + (uint)row,
+                WindowUnits = 40_000_000U,
+                FrameMax = 900U * 10000U,
+            });
+        }
+
+        _incidents.Apply(Server, Tripped(batch, 116.001d));
+
+        Assert.Equal(0.2d, Only().LowestSim, 6);
+        Assert.StartsWith("Sim speed under 0.90", Only().Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_stretches_of_lag_in_one_backlog_are_two_incidents()
+    {
+        HistoryBatch batch = Seconds(1, 5, 30U);
+        batch.Rollups.AddRange(Seconds(6, 300, 60U).Rollups);
+        batch.Rollups.AddRange(Seconds(306, 5, 30U).Rollups);
+        batch.Rollups.AddRange(Seconds(311, 10, 60U).Rollups);
+        Tripped(batch, 5.001d);
+        Tripped(batch, 310.001d, 2U);
+
+        _incidents.Apply(Server, batch);
+
+        List<IncidentInfo> list = _incidents.List(Server);
+        Assert.Equal(2, list.Count);
+        Assert.Null(list[0].Closed);
+        Assert.Equal(_started.AddSeconds(6), list[1].Closed);
+        Assert.All(list, incident => Assert.Equal("Sim speed under 0.90 (0.50 when noticed)", incident.Reason));
+    }
+
+    [Fact]
+    public void A_backlog_whose_seconds_come_before_its_trips_gives_the_same()
+    {
+        // The worker fills a batch with seconds first, so the first one has no room for the markers and says so.
+        HistoryBatch first = Seconds(1, 5, 30U);
+        first.Rollups.AddRange(Seconds(6, 300, 60U).Rollups);
+        first.RollupHead = 320L;
+        first.MarkerHead = 2L;
+        _incidents.Apply(Server, first);
+        Assert.Empty(_incidents.List(Server));
+
+        HistoryBatch second = Seconds(306, 15, 30U);
+        second.RollupFirst = 305L;
+        second.RollupHead = 320L;
+        second.MarkerHead = 2L;
+        Tripped(second, 5.001d);
+        Tripped(second, 310.001d, 2U);
+        _incidents.Apply(Server, second);
+
+        List<IncidentInfo> list = _incidents.List(Server);
+        Assert.Equal(2, list.Count);
+        Assert.Equal(_started.AddSeconds(6), list[1].Closed);
+        Assert.All(list, incident => Assert.Equal(0.5d, incident.LowestSim, 6));
+    }
+
+    [Fact]
+    public void Markers_ahead_of_their_seconds_are_left_for_the_next_pull()
+    {
+        HistoryBatch batch = Seconds(1, 5, 30U);
+        batch.RollupHead = 100L;
+        batch.MarkerFirst = 7L;
+        batch.MarkerHead = 10L;
+        Tripped(batch, 4d);
+        Tripped(batch, 50d, 2U);
+        Tripped(batch, 60d, 3U);
+
+        BatchOrder.HoldEarlyMarkers(batch);
+
+        Assert.Equal(1U, Assert.Single(batch.Markers).Value);
+        Assert.Equal(8L, batch.NextMarkers);
+        Assert.Equal(TimeSpan.FromSeconds(4).Ticks, BatchOrder.WholeUntil(batch));
+    }
+
+    [Fact]
+    public void Nothing_waits_once_everything_has_come()
+    {
+        HistoryBatch batch = Tripped(Seconds(1, 5, 30U), 50d);
+
+        BatchOrder.HoldEarlyMarkers(batch);
+
+        Assert.Single(batch.Markers);
+        Assert.Equal(long.MaxValue, BatchOrder.WholeUntil(batch));
+    }
+
+    [Fact]
+    public void Seconds_still_waiting_at_a_restart_count_before_it_ends()
+    {
+        Open();
+        HistoryBatch batch = Seconds(100, 5, 30U);
+        batch.MarkerHead = 3L;
+        _incidents.Apply(Server, batch);
+        Assert.Equal(1d, Only().LowestSim, 6);
+
+        _incidents.ServerRestarted(Server, _started.AddMinutes(30).Ticks);
+
+        Assert.Equal(0.5d, Only().LowestSim, 6);
+        Assert.Equal(MonitorIncidents.EndedByRestart, Only().ClosedBy);
     }
 
     [Fact]

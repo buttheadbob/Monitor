@@ -4,9 +4,9 @@ Monitor shows what slows down a Space Engineers dedicated server.
 
 It measures the server while the server runs, and it keeps working during the worst lag. It tells you which grids, blocks, scripts, mods and players cost the most time.
 
-![The Monitor page in Quasar, Overview tab, with made-up data](docs/wiki/images/overview.png)
+![The Monitor page in Quasar, Overview tab, with a sim speed gauge, number tiles and a chart of what uses the frame](docs/wiki/images/overview.png)
 
-*The Overview tab in Quasar, with made-up data.*
+*The Overview tab in Quasar, on a test server.*
 
 **Status:** pre-release.
 
@@ -20,7 +20,7 @@ It measures the server while the server runs, and it keeps working during the wo
 - **What is built**: blocks by type over time, stations against ships, and `!monitor census` for the latest count in chat.
 - **Lag, found by itself**: Monitor notices lag, measures it, and keeps the evidence as an incident, even at night. It can post to Discord.
 - **Runs**: time every call for a few seconds, the accurate way to find a lag cause.
-- **History and charts**: up to 7 days, for each server and for all servers on one page.
+- **History and charts**: up to 7 days, for each server, for all servers on one page, and for a world that several servers run together.
 - **Network**: what is sent, to whom, and players whose queue keeps growing.
 - **Patches and Inside**: which plugins change the game's methods, what that costs, and what a method spends its time on.
 - **Chat commands** for admins, and `!monitor mine` and `!monitor test` for players.
@@ -39,11 +39,12 @@ A Torch build exists as source code in `src/SenX.Monitor.Torch`. It is not suppo
 
 ## Where to start
 
-Monitor needs Quasar 1.6 or newer, and Magnetar 2.4.2.1 or newer on the servers, because it uses Magnetar's plugin services.
+Monitor needs Quasar 1.8.22 or newer, and Magnetar 2.4.2.3 or newer on the servers, because it uses Magnetar's plugin services.
 
 All instructions are in the wiki:
 
-- [Install](https://github.com/buttheadbob/Monitor/wiki/Install): put Monitor in Quasar and on your Magnetar servers, or build it from source.
+- [Install](https://github.com/buttheadbob/Monitor/wiki/Install): put Monitor in Quasar and on your Magnetar servers.
+- [What lag is](https://github.com/buttheadbob/Monitor/wiki/Lag-explained): the numbers, in plain words.
 - [Quick start](https://github.com/buttheadbob/Monitor/wiki/Quick-start): find out what is slow in five minutes.
 - [The wiki's home page](https://github.com/buttheadbob/Monitor/wiki) lists every page: commands, the Quasar pages, lag alerts, settings, the API and troubleshooting.
 

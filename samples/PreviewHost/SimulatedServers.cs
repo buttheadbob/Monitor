@@ -45,6 +45,9 @@ internal sealed class SimulatedServers : IMonitorServers, IDisposable
     private uint _lastIncident;
     private long _cpu;
 
+    // --previewCluster makes the servers the nodes of one cluster, all alike, because they read the one simulated worker. None is idle.
+    private static readonly bool s_cluster = Environment.GetCommandLineArgs().Contains("--previewCluster", StringComparer.OrdinalIgnoreCase);
+
     private struct World : ICensusSource
     {
         public readonly int Snapshot() => Grids + 10;
@@ -69,6 +72,13 @@ internal sealed class SimulatedServers : IMonitorServers, IDisposable
                 Census.AddPlayer(100L + player, 1L + (player % 3), 20 + (player * 7), PeerOf(player), player == 5 ? 90000 : 0);
 
             Census.SetFactionCount(3);
+
+            if (!s_cluster)
+                return;
+
+            Census.AddCopiedGrid(77L, 4000, 2500);
+            Census.AddPlayerElsewhere();
+            Census.SetOwnership(CensusOwnership.Known, true, 2);
         }
     }
 
@@ -81,13 +91,18 @@ internal sealed class SimulatedServers : IMonitorServers, IDisposable
         const string Option = "--previewServers=";
         string? asked = Environment.GetCommandLineArgs().FirstOrDefault(arg => arg.StartsWith(Option, StringComparison.OrdinalIgnoreCase));
         int count = asked != null && int.TryParse(asked.Remove(0, Option.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int wanted) ? Math.Clamp(wanted, 1, MostServers) : 1;
-        _servers = count == 1
-            ? [new MonitorServer(ServerId, "Preview server", ServerId)]
-            : Enumerable.Range(1, count).Select(i => new MonitorServer(ServerId + "-" + i.ToString(CultureInfo.InvariantCulture), "Preview server " + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture), ServerId + "-" + i.ToString(CultureInfo.InvariantCulture))).ToList();
-
+        _servers = s_cluster ? Nodes(Math.Max(count, 2)) : Separate(count);
         _thread = new Thread(Run) { IsBackground = true, Name = "Simulated server" };
         _thread.Start();
     }
+
+    private static List<MonitorServer> Nodes(int count) =>
+        Enumerable.Range(1, count).Select(i => i.ToString(CultureInfo.InvariantCulture))
+            .Select(number => new MonitorServer("node-" + number, "Node " + number, "preview-cluster/" + number, "Preview universe") { ClusterId = "preview-cluster" }).ToList();
+
+    private static List<MonitorServer> Separate(int count) => count == 1
+        ? [new MonitorServer(ServerId, "Preview server", ServerId)]
+        : Enumerable.Range(1, count).Select(i => new MonitorServer(ServerId + "-" + i.ToString(CultureInfo.InvariantCulture), "Preview server " + i.ToString("00", CultureInfo.InvariantCulture), ServerId + "-" + i.ToString(CultureInfo.InvariantCulture))).ToList();
 
     public IReadOnlyList<MonitorServer> Connected() => _servers;
 
@@ -395,6 +410,9 @@ internal sealed class SimulatedServers : IMonitorServers, IDisposable
         TreeCounters.Add(Scope.EntitiesBefore, before);
         TreeCounters.Add(Scope.EntitiesAfter, after);
         TreeCounters.Add(Scope.Components, physics + before + after + session);
+        TreeCounters.Add(Scope.Session, physics + before + after + session + send);
+        TreeCounters.Add(Scope.MultiplayerTick, send);
+        TreeCounters.Add(Scope.Update, physics + before + after + session + send + network);
         TreeCounters.Add(Scope.Network, network);
         TreeCounters.Add(Scope.ReplicationSend, send);
 

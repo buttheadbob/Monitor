@@ -12,7 +12,8 @@
     or nothing is built.
 
 .PARAMETER QuasarInstall
-    The folder holding Agent\Magnetar.Protocol.dll and Quasar.Plugin.Abstractions.dll: Quasar's app folder.
+    The folder holding Agent\Magnetar.Protocol.dll, Quasar.Plugin.Abstractions.dll and Quasar.Ui.Abstractions.dll:
+    Quasar's app folder.
 
 .PARAMETER Destination
     The package folder to build into. The package's files go straight into it, so for Quasar it's
@@ -69,8 +70,9 @@ if ($QuasarInstall) { $QuasarInstall = Get-Absolute $QuasarInstall }
 
 $protocol = Join-Path $QuasarInstall 'Agent\Magnetar.Protocol.dll'
 $abstractions = Join-Path $QuasarInstall 'Quasar.Plugin.Abstractions.dll'
+$uiAbstractions = Join-Path $QuasarInstall 'Quasar.Ui.Abstractions.dll'
 
-foreach ($required in $protocol, $abstractions) {
+foreach ($required in $protocol, $abstractions, $uiAbstractions) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Not found: $required. Set -QuasarInstall to your Quasar install."
     }
@@ -140,7 +142,8 @@ try {
     $adapterArgs = @(
         'build', (Join-Path $repo 'src\SenX.Monitor.Quasar\SenX.Monitor.Quasar.csproj'),
         '-c', 'Release', '-v:minimal', '-o', $Destination,
-        "-p:QuasarPluginAbstractionsAssembly=$abstractions"
+        "-p:QuasarPluginAbstractionsAssembly=$abstractions",
+        "-p:QuasarUiAbstractionsAssembly=$uiAbstractions"
     )
 
     $companionArgs = @(
@@ -177,38 +180,68 @@ try {
 
     $null = [System.IO.Directory]::CreateDirectory($final)
 
-    # The old package is moved aside, not deleted, until the new one is in, so a move that fails puts it back.
-    $aside = Join-Path ([System.IO.Path]::GetTempPath()) ('senx-monitor-old-' + [guid]::NewGuid().ToString('N'))
-    $null = [System.IO.Directory]::CreateDirectory($aside)
+    # The old package is moved aside, not deleted, until the new one is in, so a copy that fails puts it back. It goes
+    # beside its own folder, because a move on one drive is a rename, which happens whole or not at all. MoveTo is only
+    # ever that for a folder, where Move-Item falls back to copying file by file. It sits one folder down there, where
+    # Quasar doesn't look for a plugin, so what is left behind is never loaded as one.
+    $aside = $final + '-old-' + [guid]::NewGuid().ToString('N')
+    $kept = Join-Path $aside 'package'
+    if ($old.Count -gt 0) { $null = [System.IO.Directory]::CreateDirectory($kept) }
     $built = @(Get-ChildItem -LiteralPath $Destination -Force)
     $movedAside = @()
+    $copiedIn = @()
 
     try {
         foreach ($item in $old) {
-            Move-Item -LiteralPath $item.FullName -Destination $aside
-            $movedAside += $item.Name
+            $name = $item.Name
+            $item.MoveTo((Join-Path $kept $name))
+            $movedAside += $name
         }
 
         foreach ($item in $built) {
-            Move-Item -LiteralPath $item.FullName -Destination $final
+            # Noted first, because a copy can fail with part of it there already. The build folder can be on another
+            # drive, where Windows PowerShell can't move a folder to.
+            $copiedIn += $item.Name
+            Copy-Item -LiteralPath $item.FullName -Destination $final -Recurse -Force
         }
     }
     catch {
         $problem = $_
 
-        foreach ($item in $built) {
-            $put = Join-Path $final $item.Name
-            if (Test-Path -LiteralPath $put) { Remove-Item -LiteralPath $put -Recurse -Force }
-        }
+        try {
+            # Only what this run put there. An old file that couldn't be moved aside has the same name as a new one.
+            foreach ($name in $copiedIn) {
+                $put = Join-Path $final $name
+                if (Test-Path -LiteralPath $put) { Remove-Item -LiteralPath $put -Recurse -Force }
+            }
 
-        foreach ($name in $movedAside) {
-            Move-Item -LiteralPath (Join-Path $aside $name) -Destination $final
+            foreach ($name in $movedAside) {
+                (Get-Item -LiteralPath (Join-Path $kept $name) -Force).MoveTo((Join-Path $final $name))
+            }
+
+            # Not recursive, so it fails if anything of the old package is still there.
+            if ($old.Count -gt 0) {
+                [System.IO.Directory]::Delete($kept)
+                [System.IO.Directory]::Delete($aside)
+            }
+        }
+        catch {
+            throw ("The new package couldn't be put in '$final': $problem The old one couldn't all be put back: $_ " +
+                "What is left of it is in '$kept'.")
         }
 
         throw $problem
     }
 
-    Remove-Item -LiteralPath $aside -Recurse -Force
+    # The new package is in by now, so an old file that something still has open is no failure.
+    if (Test-Path -LiteralPath $aside) {
+        try {
+            Remove-Item -LiteralPath $aside -Recurse -Force
+        }
+        catch {
+            Write-Warning "What is left of the old package couldn't be deleted. Delete '$aside' yourself: $_"
+        }
+    }
 
     Write-Output -InputObject "Package ready: $final"
 }

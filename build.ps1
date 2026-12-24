@@ -9,8 +9,9 @@
 #                                                     made by Release builds only)
 #
 # The Torch build is a WPF build for .NET Framework 4.8, so it builds on Windows only. It finds Torch through
-# TorchBinaries or TorchDir (Setup.ps1). Magnetar finds the Dedicated Server and PluginSdk.dll as docs/wiki/Install.md
-# says. The Quasar plugin is built by tools/Package-Local.ps1, which needs Quasar's app folder.
+# TorchBinaries or TorchDir (Setup.ps1). Magnetar finds the Dedicated Server and PluginSdk.dll as
+# docs/wiki/Build-from-source.md says. The Quasar plugin is built by tools/Package-Local.ps1, which needs Quasar's app
+# folder.
 param(
     [string]$Target = 'all',
     [string]$Configuration = 'Release',
@@ -25,6 +26,23 @@ if ($Target -notin 'all', 'torch', 'magnetar', 'quasar') {
 if ($Configuration -notin 'Release', 'Debug') {
     Write-Output "Unknown configuration ""$Configuration"". Use: release or debug."
     exit 2
+}
+
+# A relative folder is the caller's, so it is made absolute before this script moves to its own. One that isn't there
+# stops everything here, before the version is raised for a build that can't be finished.
+if ($Target -in 'all', 'quasar' -and $Configuration -eq 'Release' -and $QuasarInstall) {
+    $given = $QuasarInstall
+    try {
+        $QuasarInstall = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($given)
+        $isThere = Test-Path -LiteralPath $QuasarInstall -PathType Container
+    }
+    catch {
+        $isThere = $false
+    }
+    if (-not $isThere) {
+        Write-Output "There is no folder ""$given"" (-QuasarInstall or MONITOR_QUASAR_INSTALL). Nothing was built."
+        exit 2
+    }
 }
 
 # The caller's shell goes back to its own folder afterwards.
@@ -78,7 +96,10 @@ try {
             if ($Target -eq 'torch') { $failed = $true }
         }
         else {
-            $torchArgs = @('build', 'src/SenX.Monitor.Torch/SenX.Monitor.Torch.csproj', '-c', $Configuration, '-v:m', '-nologo')
+            $torchArgs = @(
+                'build', 'src/SenX.Monitor.Torch/SenX.Monitor.Torch.csproj',
+                '-c', $Configuration, '-v:m', '-nologo'
+            )
             & dotnet @torchArgs
             if ($LASTEXITCODE -ne 0) {
                 Write-Output 'Torch build FAILED.'
@@ -96,7 +117,10 @@ try {
     if ($Target -in 'all', 'magnetar') {
         Write-Output ''
         Write-Output "===== Magnetar ($Configuration) ====="
-        $magnetarArgs = @('build', 'src/SenX.Monitor.Magnetar/SenX.Monitor.Magnetar.csproj', '-c', $Configuration, '-v:m', '-nologo')
+        $magnetarArgs = @(
+            'build', 'src/SenX.Monitor.Magnetar/SenX.Monitor.Magnetar.csproj',
+            '-c', $Configuration, '-v:m', '-nologo'
+        )
         & dotnet @magnetarArgs
         if ($LASTEXITCODE -ne 0) {
             Write-Output 'Magnetar build FAILED.'

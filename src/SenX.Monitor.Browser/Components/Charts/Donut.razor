@@ -1,0 +1,73 @@
+@namespace SenX.Monitor.Components.Charts
+@using System.Globalization
+
+<figure class="monitor-chart monitor-donut">
+    <figcaption>@Title</figcaption>
+    @if (_leftOut > 0 && _slices.Count > 0)
+    {
+        <p class="monitor-caption">@("Top " + PageText.Count(_slices.Count) + (ByTime ? " by time" : " of " + PageText.Count(_slices.Count + _leftOut)))</p>
+    }
+    <div>
+        <svg viewBox="0 0 42 42" role="img" aria-label="@Title">
+            @{
+                double offset = 25d;
+            }
+            @foreach (ChartSlice slice in _slices)
+            {
+                double share = slice.Value / _total * 100d;
+                <circle class="monitor-slice @slice.Color" cx="21" cy="21" r="15.915" stroke-dasharray="@Num(share) @Num(100d - share)" stroke-dashoffset="@Num(offset)" />
+                offset -= share;
+            }
+        </svg>
+        <ul class="monitor-legend">
+            @foreach (ChartSlice slice in _slices)
+            {
+                <li title="@slice.Name"><i class="@slice.Color"></i><span class="monitor-legend-name">@slice.Name</span> <b>@Value(slice.Value)@Unit</b></li>
+            }
+        </ul>
+    </div>
+    @if (_slices.Count == 0)
+    {
+        <p class="monitor-empty">@(_hidden > 0 ? "Everything here is too small to draw." : "No data yet.")</p>
+    }
+</figure>
+
+@code {
+    private List<ChartSlice> _slices = [];
+    private double _total = 1d;
+    private int _hidden;
+
+    // Of those hidden, the ones that have a value. One at zero isn't missed.
+    private int _leftOut;
+
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public IReadOnlyList<ChartSlice> Slices { get; set; } = [];
+
+    [Parameter] public string Unit { get; set; } = " ms";
+
+    /// <summary>Slices under this are hidden, so a donut shows what matters.</summary>
+    [Parameter] public double MinimumToShow { get; set; } = 0.1d;
+
+    /// <summary>The most slices shown, which is as many colours as there are, so no two share one.</summary>
+    [Parameter] public int Most { get; set; } = ChartColors.Count;
+
+    /// <summary>When the donut leaves rows out, it says "Top N by time" rather than "Top N of M".</summary>
+    [Parameter] public bool ByTime { get; set; }
+
+    /// <summary>Counts, such as blocks or members, which read as whole numbers.</summary>
+    [Parameter] public bool Whole { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        List<ChartSlice> shown = Slices.Where(slice => slice.Value >= MinimumToShow).OrderByDescending(slice => slice.Value).ToList();
+        _slices = shown.Take(Most).ToList();
+        _hidden = Slices.Count - _slices.Count;
+        _leftOut = Slices.Count(slice => slice.Value > 0d) - _slices.Count;
+        _total = Math.Max(_slices.Sum(slice => slice.Value), double.Epsilon);
+    }
+
+    private string Value(double value) => Whole ? PageText.Count(value) : value.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+}

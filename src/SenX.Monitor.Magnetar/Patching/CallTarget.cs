@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -76,6 +77,12 @@ internal sealed class CallTarget
 
     /// <summary>For a tally, what loads the hook's arguments.</summary>
     public IlStep[]? Loads { get; }
+
+    /// <summary>
+    /// Makes a hook that times another plugin's stand-in for this call, or null when it can't. A stand-in is a static method
+    /// that a plugin put in the call's place, with the same name and stack shape, and that makes the call itself.
+    /// </summary>
+    public Func<MethodInfo, MethodInfo?>? StandIn { get; set; }
 
     public string Name => Type + "::" + Method + (SecondParameter == null ? string.Empty : "(" + SecondParameter + ")");
 }

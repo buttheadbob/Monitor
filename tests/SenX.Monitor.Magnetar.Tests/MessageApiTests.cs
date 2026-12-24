@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using PluginSdk.Clustering;
 using SenX.Monitor.Api;
 using SenX.Monitor.Magnetar.Reporting;
+using SenX.Monitor.Magnetar.World;
 using Xunit;
 
 namespace SenX.Monitor.Magnetar.Tests;
@@ -358,7 +359,7 @@ public sealed class MessageApiTests
         {
             // The provider goes after Monitor's handlers on it, as on a server.
             using var provider = new StandalonePluginProvider(directory);
-            using var messages = new MessageApi(() => _api);
+            using var messages = new MessageApi(() => _api, new ClusterServices());
 
             for (int i = 0; i < 59; i++)
                 messages.NoteUnavailable();
@@ -470,7 +471,7 @@ public sealed class MessageApiTests
         try
         {
             using var provider = new StandalonePluginProvider(directory);
-            using var messages = new MessageApi(() => _api);
+            using var messages = new MessageApi(() => _api, new ClusterServices());
             messages.Register(provider, MonitorTopics.PluginId);
 
             // What another plugin does: ask Monitor's id, on its own node.
@@ -514,7 +515,7 @@ public sealed class MessageApiTests
         try
         {
             using var provider = new StandalonePluginProvider(directory);
-            var messages = new MessageApi(() => _api);
+            var messages = new MessageApi(() => _api, new ClusterServices());
             messages.Register(provider, MonitorTopics.PluginId);
             messages.Dispose();
 

@@ -88,7 +88,10 @@ public sealed class CostsTab : MonitorTab
         _nothing.Text = rows.Count == 0 ? "No totals yet. They arrive every 30 seconds while detail is on." : null;
         _rows.Visibility = Look.VisibleIf(rows.Count > 0);
         _rows.Show(rows);
-        _share.Show(rows.Select(row => new ChartSlice(row.Name, ChartColors.For(row.Name), row.MainMs + row.WorkerMs)));
+
+        // Coloured in the order the chart of the same list goes by, so a name has one colour on both.
+        List<string> colors = ChartColors.Apart(rows.Select(row => row.Name));
+        _share.Show(rows.Select((row, index) => new ChartSlice(row.Name, colors[index], row.MainMs + row.WorkerMs)));
     }
 }
 

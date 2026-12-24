@@ -1,4 +1,5 @@
 #nullable enable
+using SenX.Monitor.Browser.Data;
 using SenX.Monitor.Contracts;
 
 namespace SenX.Monitor.Services;
@@ -221,7 +222,18 @@ public sealed class MonitorSettings(string directory)
             Save();
         }
 
+        WebhooksChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>Raised after a webhook is set or removed.</summary>
+    internal event Action? WebhooksChanged;
+
+    /// <summary>True while any server's alerts, or a test, can still go to this address.</summary>
+    internal bool UsesWebhook(string url)
+    {
+        lock (_gate)
+            return Current.DefaultWebhook == url || Current.Webhooks.ContainsValue(url);
     }
 
     internal static bool IsDiscordWebhook(string? url) =>
@@ -320,7 +332,7 @@ public sealed class MonitorSettings(string directory)
 
         if (!string.IsNullOrWhiteSpace(address))
         {
-            string? problem = LinkAddressProblem(address!, out saved);
+            string? problem = AlertLink.Problem(address!, out saved);
 
             if (problem != null)
                 return problem;
@@ -332,34 +344,6 @@ public sealed class MonitorSettings(string directory)
             Save();
         }
 
-        return null;
-    }
-
-    internal const string NotAWebAddress = "That isn't a full web address. It must start with https:// or http://, such as https://quasar.example.com/.";
-    internal const string NoSignInInAddress = "Leave the user name and password out of the address. It goes into every alert.";
-    internal const string NoQueryInAddress = "Leave out anything after a ? or #. Use only the address Quasar opens at.";
-
-    /// <summary>
-    /// Why an address can't be used for links, or null with <paramref name="saved"/> set to it, ending in a slash.
-    /// Only an absolute https:// or http:// address with a host is taken.
-    /// </summary>
-    internal static string? LinkAddressProblem(string address, out string? saved)
-    {
-        saved = null;
-
-        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out Uri? uri)
-            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
-            || uri.Host.Length == 0)
-            return NotAWebAddress;
-
-        if (uri.UserInfo.Length > 0)
-            return NoSignInInAddress;
-
-        if (uri.Query.Length > 0 || uri.Fragment.Length > 0)
-            return NoQueryInAddress;
-
-        string path = uri.GetLeftPart(UriPartial.Path);
-        saved = path.EndsWith('/') ? path : path + "/";
         return null;
     }
 
@@ -457,7 +441,7 @@ public sealed class MonitorSettings(string directory)
                 saved.DefaultWebhook = null;
 
             // A hand-edited file could hold anything, and this goes into every alert.
-            saved.LinkAddress = saved.LinkAddress != null && LinkAddressProblem(saved.LinkAddress, out string? link) == null ? link : null;
+            saved.LinkAddress = saved.LinkAddress != null && AlertLink.Problem(saved.LinkAddress, out string? link) == null ? link : null;
 
             return saved;
         }

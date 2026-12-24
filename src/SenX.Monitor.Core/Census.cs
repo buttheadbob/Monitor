@@ -47,6 +47,50 @@ public struct CensusRecord
 
     /// <summary>The server's share of the whole machine's CPU since the last pass, in tenths of a percent.</summary>
     public uint CpuTenths;
+
+    /// <summary>What this server knows about which things are its own, as a <see cref="CensusOwnership"/>.</summary>
+    public uint Ownership;
+
+    /// <summary>
+    /// In a cluster, how many parts of the world this node runs. Zero on a node that's waiting to be needed, and
+    /// <see cref="Census.PartitionsUnknown"/> when the cluster didn't say.
+    /// </summary>
+    public uint Partitions;
+
+    /// <summary>Copies of other nodes' grids, which aren't counted in <see cref="Grids"/>.</summary>
+    public uint CopiedGrids;
+
+    /// <summary>Blocks on those copies, which aren't counted in <see cref="Blocks"/>.</summary>
+    public uint CopiedBlocks;
+
+    /// <summary>PCU of those copies, which isn't counted in <see cref="Pcu"/>.</summary>
+    public uint CopiedPcu;
+
+    /// <summary>
+    /// Players this node knows of who are on another node, and aren't counted in <see cref="OnlinePlayers"/>.
+    /// <see cref="Census.PlayersUnknown"/> when the cluster didn't say, and then some of those counted can be elsewhere.
+    /// </summary>
+    public uint PlayersElsewhere;
+}
+
+/// <summary>
+/// Whether a pass could tell a server's own grids from copies of another node's. In a cluster every node holds copies of
+/// what's near its edges, so counts can only be added up when each one leaves them out. Players are told apart by
+/// themselves: see <see cref="CensusRecord.PlayersElsewhere"/>.
+/// </summary>
+public enum CensusOwnership : uint
+{
+    /// <summary>Not in a cluster, so everything here is the server's own.</summary>
+    Alone = 0,
+
+    /// <summary>A cluster node, and copies of grids were left out of the counts.</summary>
+    Known = 1,
+
+    /// <summary>A cluster node that couldn't tell, so copies are in the counts too.</summary>
+    Unknown = 2,
+
+    /// <summary>The cluster's World Authority, which keeps what the nodes share and runs no grids.</summary>
+    WorldAuthority = 3,
 }
 
 /// <summary>A player online at the last pass. Ids only: Quasar looks up names.</summary>
@@ -194,6 +238,13 @@ public interface ICensusSource
 public static class Census
 {
     public const int PeriodSeconds = 30;
+
+    /// <summary>In <see cref="CensusRecord.Partitions"/>, when the cluster didn't say how many. Zero would read as an idle node.</summary>
+    public const uint PartitionsUnknown = uint.MaxValue;
+
+    /// <summary>In <see cref="CensusRecord.PlayersElsewhere"/>, that a cluster node couldn't tell who is on another node.</summary>
+    public const uint PlayersUnknown = uint.MaxValue;
+
     public const int MaxPlayers = 256;
     public const int MaxFactions = 512;
 
@@ -383,6 +434,40 @@ public static class Census
         tally.Blocks += (uint)blocks;
         tally.Pcu += (uint)pcu;
     }
+
+    /// <summary>
+    /// Says how this pass told a cluster node's own grids from copies, whether it could tell who is on another node, and
+    /// how many parts of the world the node runs, or null when that isn't known.
+    /// </summary>
+    public static void SetOwnership(CensusOwnership ownership, bool playersKnown, int? partitions)
+    {
+        if (!playersKnown)
+            s_row.PlayersElsewhere = PlayersUnknown;
+
+        s_row.Ownership = (uint)ownership;
+        s_row.Partitions = partitions is { } known ? (uint)Math.Max(known, 0) : PartitionsUnknown;
+    }
+
+    /// <summary>
+    /// A copy of a grid another cluster node runs. Its size is kept, because the copy can still cost time here and its
+    /// row then says how big it is, but it's nobody's grid in this node's counts.
+    /// </summary>
+    public static void AddCopiedGrid(long gridId, int blocks, int pcu)
+    {
+        s_row.CopiedGrids++;
+        s_row.CopiedBlocks += (uint)blocks;
+        s_row.CopiedPcu += (uint)pcu;
+        Count(gridId, 0U, blocks);
+    }
+
+    /// <summary>
+    /// For a visit that asked something else about the entity, which can take as long as the visit itself. It brings the
+    /// next look at the clock nearer, so a slice still ends near its cap.
+    /// </summary>
+    public static void AddLookup() => s_workSinceRead += WorkPerVisit;
+
+    /// <summary>A player this node knows of who is on another cluster node.</summary>
+    public static void AddPlayerElsewhere() => s_row.PlayersElsewhere++;
 
     /// <summary>
     /// Blocks of one type on the grid just added, from the counts the grid keeps for itself. Armor and other blocks with
@@ -721,8 +806,8 @@ public static class Census
     /// <summary>How many block types have their own row. Past <see cref="MaxBlockTypes"/>, new ones go in the shared row.</summary>
     internal static int BlockTypesCounted => s_typeCount;
 
-    /// <summary>Makes a pass due on the next step, so tests don't wait 30 seconds.</summary>
-    internal static void MakeDue() => s_nextPass = 0L;
+    /// <summary>Has the next pass start at the next step, for when the last one is known to be out of date.</summary>
+    public static void MakeDue() => s_nextPass = 0L;
 
     internal static bool Walking => s_walking;
 

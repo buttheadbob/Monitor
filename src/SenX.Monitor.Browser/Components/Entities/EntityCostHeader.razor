@@ -1,0 +1,7 @@
+@* A plain heading: Quasar's own column draws nothing unless it knows the type of the table's rows, which only Quasar can name. *@
+<th scope="col" class="quasar-table-heading quasar-table-align-start" title="From Monitor's latest background total. A dash means it wasn't in that total's top 20.">@Heading</th>
+
+@code {
+    /// <summary>The cells carry it too, for the narrow layout that shows it beside each value.</summary>
+    internal const string Heading = "ms/f";
+}

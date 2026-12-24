@@ -1,0 +1,75 @@
+@inherits PageTab<CostsView>
+
+@* What things cost, from the background totals. *@
+<TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+@* Every block type, whatever list is picked below, so the top of the stack is all the time blocks took. *@
+<ClientCharts View="costtypes" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@ClientCharts.CollectionPassMs">
+    <div class="monitor-charts">
+        <ChartBox Id="costTypes" Title="Where the time goes, by block type" Wide="true"
+                  Caption="Main and worker time added up. Each block type is a band, with the rest in one more, so the top is all the time blocks took. Click a name to hide its band." />
+    </div>
+</ClientCharts>
+
+<div class="monitor-row monitor-controls">
+    <QuasarSelect T="string" Label="List" Items="@s_lists" Value="@_list" ValueChanged="PickAsync" ShowMessages="false" />
+    <span class="monitor-hint">Background numbers. For a lag cause, use a run: it times every call.</span>
+</div>
+
+<ClientCharts View="costs" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" List="@_list">
+    @if (View is { Rows.Count: 0 })
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">No totals yet. They arrive every 30 seconds while detail is on. If this list stays empty, another plugin may have changed the game code it comes from: the Patches tab says what Monitor can't time.</QuasarInlineNotice>
+    }
+
+    <div class="monitor-charts">
+        <Donut Title="@(ListTitle + " now")" Slices="@_slices" ByTime="true" />
+        <ChartBox Id="costs" Title="@ChartTitle" Caption="@PageWords.TopLines" />
+    </div>
+
+    @if (View is { Rows.Count: > 0, Time: { } time } view)
+    {
+        <p class="monitor-caption">Latest total, @Zone.ClockOrDate(time)</p>
+        <CostTable Rows="@view.Rows" Label="@ListTitle" ShowCalls="true" ShowAllocations="@view.Allocations" />
+    }
+</ClientCharts>
+
+@code {
+    private static readonly List<QuasarOption<string>> s_lists = CostLists.All.Select(list => new QuasarOption<string>(list.Id, list.Title)).ToList();
+
+    private string _list = CostLists.All[0].Id;
+    private List<ChartSlice> _slices = [];
+
+    protected override string Operation => MonitorOperations.CostsRead;
+
+    protected override object Request => new CostsRequest(ServerId, _list);
+
+    private string ListTitle => CostLists.All.First(list => list.Id == _list).Title;
+
+    // "Grids" becomes "grids", and "RPCs" stays as it is.
+    private string ChartTitle => "The costliest " + (char.IsUpper(ListTitle[1]) ? ListTitle : char.ToLowerInvariant(ListTitle[0]) + ListTitle[1..]) + " over time";
+
+    // The titles go by the list picked, so the rows of the one before can't stay under them.
+    internal Task PickAsync(string list)
+    {
+        if (list == _list)
+            return Task.CompletedTask;
+
+        _list = list;
+        _slices = [];
+        Forget();
+        return AskAsync();
+    }
+
+    protected override void ServerChanged() => _slices = [];
+
+    // The rows come costliest first, the order the chart beside this one gives its lines colours in, so a name has the
+    // same colour on both.
+    protected override Task ArrivedAsync(CostsView view)
+    {
+        List<string> colors = ChartColors.Apart(view.Rows.Select(row => row.Name));
+        _slices = view.Rows.Select((row, index) => new ChartSlice(row.Name, colors[index], row.MainMs + row.WorkerMs)).ToList();
+
+        return Task.CompletedTask;
+    }
+}

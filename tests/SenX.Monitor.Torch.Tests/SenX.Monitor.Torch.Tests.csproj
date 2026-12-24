@@ -47,6 +47,8 @@
     <Compile Include="..\..\samples\PreviewHost\SimulatedServers.cs" Link="SimulatedServers.cs" />
     <!-- The check that each command's help lists what it takes, shared with the Magnetar tests. -->
     <Compile Include="..\SenX.Monitor.Magnetar.Tests\CommandHelp.cs" Link="CommandHelp.cs" />
+    <!-- The check that chart colours can be told apart, shared with the Quasar page's tests. -->
+    <Compile Include="..\SenX.Monitor.Ui.Tests\ColorDistance.cs" Link="ColorDistance.cs" />
     <Using Include="System" />
     <Using Include="System.Collections.Generic" />
     <Using Include="System.Linq" />

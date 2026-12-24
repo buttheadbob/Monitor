@@ -42,7 +42,7 @@ Those runs used the game DLLs of one Dedicated Server install. If a server uses 
 PatchCheck check tools/patch-sites.json --game "PATH/TO/DedicatedServer64" --format text
 ```
 
-A `drifted` line, or a fingerprint marked changed, means that build differs from the recorded fingerprints. It's still safe to run, but clusters won't be timed until the two physics methods are checked and the fingerprints are written again with `PatchCheck lock` (see [Install](wiki/Install.md#after-a-game-update)). Monitor's own offline checks, `--apply`, `--commands` and `--physics`, run through PatchCheck too:
+A `drifted` line, or a fingerprint marked changed, means that build differs from the recorded fingerprints. It's still safe to run, but clusters won't be timed until the two physics methods are checked and the fingerprints are written again with `PatchCheck lock` (see [Build from source](wiki/Build-from-source.md#after-a-game-update)). Monitor's own offline checks, `--apply`, `--commands` and `--physics`, run through PatchCheck too:
 
 ```bash
 PatchCheck host --game "PATH/TO/DedicatedServer64" --assembly tools/SenX.Monitor.Checks/bin/Release/net48/SenX.Monitor.Checks.dll --entry SenX.Monitor.Checks.Offline.Run -- --physics
