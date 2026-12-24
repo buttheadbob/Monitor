@@ -1,0 +1,534 @@
+@page "/monitor"
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.JSInterop
+@attribute [Authorize(Policy = MonitorPolicies.View)]
+@implements IDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<PageTitle>@TitleText</PageTitle>
+<div class="monitor-surface monitor-native" lang="en">
+    <header class="monitor-row monitor-header">
+        <h1>Monitor</h1>
+        @if (_page is { Server.Length: > 0 })
+        {
+            <div class="monitor-row monitor-controls">
+                <QuasarSelect T="string" Label="Server" Items="@_serverOptions" Value="@(_wantedServer ?? _page.Server)" ValueChanged="PickServerAsync" ShowMessages="false" />
+                @if (Together || MonitorTabs.HasRange(_tab))
+                {
+                    <QuasarSelect T="int" Label="Range" Items="@RangeOptions" Value="@_rangeMinutes" ValueChanged="PickRange" ShowMessages="false" />
+                    <span title="Turn off to hold the charts still while you study them."><QuasarSwitch Label="Live" @bind-Value="_live" /></span>
+                }
+                @* The links are for what's on show. While another server is on its way, that isn't what's picked. *@
+                @if (Together && !OnTheWay)
+                {
+                    <a class="monitor-link" href="@BoardLink(string.Empty)" target="monitor-all" onclick="@PopOut" title="Every chart for every server, in a window of its own.">Full charts</a>
+                }
+                else if (!OnTheWay)
+                {
+                    <a class="monitor-link" href="@BoardLink(_page.Server)" target="@("monitor-" + _page.Server)" onclick="@PopOut" title="Every chart for this server, with heatmaps and treemaps, in a window of its own.">Full charts</a>
+                }
+                @if (_page.Connected.Count > 1 && !Together && !OnTheWay)
+                {
+                    <a class="monitor-link" href="@BoardLink(string.Empty)" target="monitor-all" onclick="@PopOut" title="Every server together, in a window of its own.">All servers</a>
+                }
+            </div>
+        }
+    </header>
+
+    @if (_zone.Unread)
+    {
+        <QuasarInlineNotice>Times on this page are in UTC, because the browser didn't say its time zone. The charts use your own clock. Reload the page to try again.</QuasarInlineNotice>
+    }
+
+    @if (_failed)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">Monitor couldn't get an answer from Quasar. It tries again by itself.</QuasarInlineNotice>
+    }
+
+    @if (_page == null || !_zone.Known || OnTheWay)
+    {
+        @if (!_failed)
+        {
+            <QuasarInlineNotice>Loading...</QuasarInlineNotice>
+        }
+    }
+    else if (_page.Server.Length == 0)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">No servers are connected.</QuasarInlineNotice>
+    }
+    else if (_page.Shows == PageShows.AllServers)
+    {
+        <AllServersView ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" OnPick="@OpenServerAsync" />
+    }
+    else if (_page.Shows == PageShows.Universe)
+    {
+        <UniverseTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" OnPick="@OpenServerAsync" OnIncident="@OpenLagAsync" />
+    }
+    else
+    {
+        <QuasarTabs Label="Monitor" ActiveTab="@_tab" ActiveTabChanged="PickTab">
+            <QuasarTabPanel Id="@MonitorTabs.Overview" Title="Overview">
+                <OverviewTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Tree" Title="Tree">
+                <TreeTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Costs" Title="Costs">
+                <CostsTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Mods" Title="Mods">
+                <ModsTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" OnLookInside="@OnLookInside" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Network" Title="Network">
+                <NetworkTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" OnLookInside="@OnLookInside" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.World" Title="World">
+                <WorldTab ServerId="@_page.Server" RangeMinutes="@_rangeMinutes" Live="@_live" Tick="@_tick" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Incidents" Title="Incidents">
+                <IncidentsTab ServerId="@_page.Server" Tick="@_refreshes" Zone="@_zone" Rights="@_page.Rights" Show="@_incident" ShowVersion="@_incidentVersion" OnShown="IncidentShown" Notices="@ServerNotices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Compare" Title="Compare">
+                <CompareTab ServerId="@_page.Server" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Patches" Title="Patches">
+                <PatchesTab ServerId="@_page.Server" Rights="@_page.Rights" Online="@(_page.OfflineSince == null)" Memory="@_memory" Zone="@_zone" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Inside" Title="Inside">
+                <InsideTab ServerId="@_page.Server" Rights="@_page.Rights" Online="@(_page.OfflineSince == null)" Memory="@_memory" StartWith="@_lookInside" StartVersion="@_lookInsideVersion" Notices="@Notices" />
+            </QuasarTabPanel>
+            <QuasarTabPanel Id="@MonitorTabs.Runs" Title="Runs">
+                <RunsTab ServerId="@_page.Server" Tick="@_refreshes" Zone="@_zone" Rights="@_page.Rights" Notices="@Notices" />
+            </QuasarTabPanel>
+        </QuasarTabs>
+    }
+</div>
+
+@code {
+    private const int RefreshSeconds = 2;
+    private const int ZoneWaitSeconds = 3;
+
+    // In the link itself, because a browser only allows a new window straight from the click.
+    private const string PopOut = "window.open(this.href, this.target, 'popup,width=1680,height=1000'); return false;";
+
+    private static readonly (string Name, int Minutes)[] s_ranges =
+    [
+        ("5 minutes", 5),
+        ("1 hour", 60),
+        ("6 hours", 360),
+        ("24 hours", 1440),
+        ("3 days", 4320),
+        ("7 days", 10080),
+    ];
+
+    private readonly CancellationTokenSource _closing = new();
+    private readonly ReaderClock _zone = new();
+    private PageView? _page;
+    private List<QuasarOption<string>> _serverOptions = [];
+    private int _rangeMinutes = s_ranges[0].Minutes;
+    private bool _live = true;
+    private bool _failed;
+    private int _tick;
+
+    // Counts every refresh, for a tab that keeps itself current whether or not Live is on.
+    private int _refreshes;
+    private string _tab = MonitorTabs.Overview;
+    private string? _incident;
+    private int _incidentVersion;
+    private readonly PageMemory _memory = new();
+    private string? _lookInside;
+    private int _lookInsideVersion;
+
+    // What the reader picked last. A refresh asks for this too, so it can't put the page back on the server before.
+    private string? _wantedServer;
+    private int _asked;
+    private int _answered;
+
+    // The address as this page last took it up, and those it wrote since, which come back to it as if the reader had gone there.
+    private Address? _address;
+    private string _path = string.Empty;
+    private readonly List<Address> _written = [];
+
+    // Taken once: Dispose disposes the source, and reading its token after that throws.
+    private CancellationToken _left;
+
+    /// <summary>The server and range are in the address, so a reload or a bookmark keeps them.</summary>
+    [SupplyParameterFromQuery(Name = "server")] public string? ServerQuery { get; set; }
+
+    // As text, because Blazor fails the whole page over a number it can't read.
+    [SupplyParameterFromQuery(Name = "minutes")] public string? MinutesQuery { get; set; }
+
+    /// <summary>One of <see cref="MonitorTabs"/>.</summary>
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    /// <summary>An incident to open, as a Discord alert links to it.</summary>
+    [SupplyParameterFromQuery(Name = "incident")] public string? IncidentQuery { get; set; }
+
+    private string ServerName => _page == null ? string.Empty : _page.Shows == PageShows.AllServers ? "All servers" : _page.Universes.Concat(_page.Connected).Concat(_page.Offline).FirstOrDefault(server => server.Id == _page.Server)?.Name ?? string.Empty;
+
+    // With the tab, so browser tabs open on the same server can be told apart.
+    private string TitleText => ServerName.Length == 0 ? "Monitor" : "Monitor: " + ServerName + (Together ? string.Empty : " " + _tab);
+
+    // Another server was picked, and what's on show is still the one before. Its figures and buttons go until the answer is
+    // in, or a run started now would be on the wrong server.
+    private bool OnTheWay => _page is { Server.Length: > 0 } && _wantedServer is { Length: > 0 } wanted && wanted != _page.Server;
+
+    // More than one server on show, which has no tabs.
+    private bool Together => _page is { Shows: not PageShows.Server };
+
+    private IEnumerable<QuasarOption<int>> RangeOptions => s_ranges.Where(range => Offered(range.Minutes)).Select(range => new QuasarOption<int>(range.Minutes, range.Name));
+
+    /// <summary>One of the fixed ranges, and no longer than history is kept. The shortest is always offered.</summary>
+    private bool Offered(int minutes) => Offered(minutes, _page?.RetentionDays ?? 0);
+
+    internal static bool Offered(int minutes, int retentionDays) =>
+        minutes == s_ranges[0].Minutes || (s_ranges.Any(range => range.Minutes == minutes) && minutes <= retentionDays * 1440);
+
+    private sealed record Address(string? Server, string? Minutes, string? Tab, string? Incident);
+
+    private Address AddressNow => new(ServerQuery, MinutesQuery, TabQuery, IncidentQuery);
+
+    private string PathNow => new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/');
+
+    private int? MinutesAsked => int.TryParse(MinutesQuery, NumberStyles.Integer, CultureInfo.InvariantCulture, out int minutes) ? minutes : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _address = AddressNow;
+        _path = PathNow;
+        TakeTab();
+        _left = _closing.Token;
+        _wantedServer = ServerQuery;
+        await Task.WhenAll(ReadZoneAsync(), LoadAsync());
+
+        _ = RefreshAsync();
+    }
+
+    // Quasar keeps this page when only the query changes, as when the reader goes back or clicks a link to Monitor.
+    protected override async Task OnParametersSetAsync()
+    {
+        // On the way to another page, whose address isn't this one's to follow.
+        if (PathNow != _path)
+            return;
+
+        Address address = AddressNow;
+        int own = _written.IndexOf(address);
+
+        if (own >= 0)
+        {
+            _written.RemoveRange(0, own + 1);
+            _address = address;
+            return;
+        }
+
+        if (address == _address)
+            return;
+
+        _written.Clear();
+        _address = address;
+        await TakeAddressAsync();
+    }
+
+    // What the address leaves out stays as it is, apart from the tab, which is then the first one as on a new page.
+    private async Task TakeAddressAsync()
+    {
+        if (MinutesAsked is { } minutes && Offered(minutes))
+            _rangeMinutes = minutes;
+
+        if (ServerQuery is { Length: > 0 } server && server != _wantedServer)
+        {
+            Address address = AddressNow;
+            _lookInside = null;
+            _wantedServer = server;
+            TakeTab();
+            await LoadAsync();
+
+            // The reader went on to somewhere else.
+            if (address != AddressNow)
+                return;
+
+            // A server Monitor doesn't know was answered with another, and then the address names that one.
+            if (!OnTheWay)
+                Remember();
+
+            return;
+        }
+
+        TakeTab();
+        Remember();
+    }
+
+    private void TakeTab()
+    {
+        _tab = MonitorTabs.Known(TabQuery) ?? (string.IsNullOrEmpty(IncidentQuery) ? MonitorTabs.Overview : MonitorTabs.Incidents);
+        _incident = null;
+
+        if (_tab == MonitorTabs.Incidents && !string.IsNullOrEmpty(IncidentQuery))
+            OpenIncident(IncidentQuery);
+    }
+
+    // What's wrong with the server on show, for every tab.
+    private RenderFragment ServerNotices => @<text>
+        @if (_page?.OfflineSince is { } since)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Info">Offline since @_zone.When(since), showing history. Runs, audits and Inside need it back online.</QuasarInlineNotice>
+        }
+        else if (_page?.Problem is { } problem)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">This server isn't answering. Monitor needs its worker running on the server. (@problem)</QuasarInlineNotice>
+        }
+        else if (_page?.CountStopped is { } stopped)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">@stopped</QuasarInlineNotice>
+        }
+    </text>;
+
+    // The same, with the lag going on now, for every tab but Incidents, which lists it.
+    private RenderFragment Notices => @<text>
+        @ServerNotices
+        @if (_page?.LagSince is { } lag)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">
+                <ChildContent>Monitor noticed lag at @_zone.ClockOrDate(lag), and it hasn't recovered yet.</ChildContent>
+                <ActionContent>
+                    @if (_page.LagIncident is { } incident)
+                    {
+                        <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="@(() => GoToIncident(incident))">Open incident</QuasarButton>
+                    }
+                </ActionContent>
+            </QuasarInlineNotice>
+        }
+    </text>;
+
+    private void PickTab(string? tab)
+    {
+        if (MonitorTabs.Known(tab) is not { } known || known == _tab)
+            return;
+
+        _tab = known;
+        _incident = null;
+        Remember();
+    }
+
+    private void OpenIncident(string id)
+    {
+        _incident = id;
+        _incidentVersion++;
+    }
+
+    private void GoToIncident(string id)
+    {
+        _tab = MonitorTabs.Incidents;
+        OpenIncident(id);
+        Remember();
+    }
+
+    // Looking inside changes a running server, so it's only offered to a reader who may, and while the server is there.
+    private EventCallback<string> OnLookInside =>
+        _page is { Rights.Control: true, OfflineSince: null } ? EventCallback.Factory.Create<string>(this, LookInside) : default;
+
+    private void LookInside(string part)
+    {
+        _lookInside = part;
+        _lookInsideVersion++;
+        _tab = MonitorTabs.Inside;
+        Remember();
+    }
+
+    // The tab already shows it, so only the address has to change.
+    private void IncidentShown(string id)
+    {
+        _incident = id;
+        Remember();
+    }
+
+    internal Task PickServerAsync(string server) => GoToServerAsync(server, null);
+
+    // From the pages that show several servers, which have no tabs, so the tab used before that says nothing.
+    internal Task OpenServerAsync(string server)
+    {
+        _tab = MonitorTabs.Overview;
+        return GoToServerAsync(server, null);
+    }
+
+    // An incident is on its own node's pages.
+    internal Task OpenLagAsync(UniverseLag lag) => GoToServerAsync(lag.NodeId, lag.Incident);
+
+    private async Task GoToServerAsync(string server, string? incident)
+    {
+        // An incident belongs to the server it happened on, and so does a part to look inside.
+        _incident = null;
+        _lookInside = null;
+        _wantedServer = server;
+
+        // Nothing is drawn until that server's page is in, so the tab only looks for it there, however many tries that takes.
+        if (incident != null)
+        {
+            _tab = MonitorTabs.Incidents;
+            OpenIncident(incident);
+        }
+
+        await LoadAsync();
+
+        // When the answer didn't come, a refresh brings it and does the rest.
+        if (!OnTheWay)
+            Remember();
+    }
+
+    private void PickRange(int minutes)
+    {
+        if (Offered(minutes))
+            _rangeMinutes = minutes;
+
+        Remember();
+    }
+
+    private async Task LoadAsync()
+    {
+        string? server = _wantedServer;
+        int asked = ++_asked;
+
+        try
+        {
+            PageView page = await new MonitorClient(JS).PageAsync(server, _left);
+
+            // The reader picked another server while this was on its way, or a later answer overtook it.
+            if (server != _wantedServer || asked < _answered)
+                return;
+
+            bool first = _page == null;
+            _answered = asked;
+            _page = page;
+
+            // One Monitor doesn't know is answered with another, and that's then the one to stay on.
+            if (page.Server.Length > 0)
+            {
+                // An incident isn't looked for on a server that doesn't have it.
+                if (_incident != null && server is { Length: > 0 } && server != page.Server)
+                {
+                    _incident = null;
+                    _tab = MonitorTabs.Overview;
+                }
+
+                _wantedServer = page.Server;
+            }
+
+            if (first && MinutesAsked is { } minutes && Offered(minutes))
+                _rangeMinutes = minutes;
+
+            _serverOptions = Options(page);
+            _failed = false;
+
+            // Retention may have been made shorter since, and the page can't show a range that isn't offered.
+            if (!Offered(_rangeMinutes))
+                _rangeMinutes = s_ranges.Last(range => Offered(range.Minutes)).Minutes;
+        }
+        catch (OperationCanceledException)
+        {
+            // The page closed.
+        }
+        catch (JSException)
+        {
+            if (server == _wantedServer && asked > _answered)
+                _failed = true;
+        }
+    }
+
+    private static List<QuasarOption<string>> Options(PageView page) =>
+        [
+            .. page.Connected.Count > 1 || page.Shows == PageShows.AllServers ? [new QuasarOption<string>(PageRequest.All, "All servers")] : Array.Empty<QuasarOption<string>>(),
+            .. page.Universes.Select(universe => new QuasarOption<string>(universe.Id, universe.Name) { Group = "Universes" }),
+            .. page.Connected.Where(server => server.Cluster.Length == 0).Select(server => new QuasarOption<string>(server.Id, server.Name)),
+            .. page.Connected.Where(server => server.Cluster.Length > 0).Select(server => new QuasarOption<string>(server.Id, server.Name) { Group = server.Cluster }),
+            .. page.Offline.Select(server => new QuasarOption<string>(server.Id, server.Name) { Group = "Offline" }),
+        ];
+
+    /// <summary>Keeps the server list and the notices current. The figures move too while Live is on.</summary>
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(RefreshSeconds));
+
+            while (await timer.WaitForNextTickAsync(_left))
+            {
+                string? before = _page?.Server;
+                await LoadAsync();
+
+                // A pick whose own answer didn't come is only on show now.
+                if (before != null && _page?.Server != before)
+                    Remember();
+
+                _refreshes++;
+
+                if (_live)
+                    _tick++;
+
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The page closed.
+        }
+    }
+
+    private async Task ReadZoneAsync()
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        wait.CancelAfter(TimeSpan.FromSeconds(ZoneWaitSeconds));
+
+        try
+        {
+            await using IJSObjectReference module = await JS.InvokeAsync<IJSObjectReference>("import", wait.Token, Navigation.ToAbsoluteUri(BrowserRoutes.Assets + "monitor-clock.js").ToString());
+            BrowserZone zone = await module.InvokeAsync<BrowserZone>("zone", wait.Token);
+            _zone.Set(zone.Name, zone.Offset);
+        }
+        catch (Exception exception) when (exception is JSException or OperationCanceledException)
+        {
+            // Without the browser's zone, times are written in UTC, and the page says so.
+            _zone.UseUtc();
+        }
+    }
+
+    private sealed record BrowserZone(string? Name, int Offset);
+
+    private static string BoardLink(string server, int minutes) =>
+        string.Create(CultureInfo.InvariantCulture, $"{BrowserRoutes.Board}?server={Uri.EscapeDataString(server)}&minutes={minutes}");
+
+    private string BoardLink(string server) => BoardLink(server, _rangeMinutes);
+
+    // Writes what's on show into the address, without adding a step to the browser's history.
+    private void Remember()
+    {
+        // The reader has gone to another page, whose address isn't this one's to change.
+        if (_left.IsCancellationRequested)
+            return;
+
+        var address = new Address(
+            _page?.Server is { Length: > 0 } server ? server : null,
+            _rangeMinutes.ToString(CultureInfo.InvariantCulture),
+            _tab,
+            _tab == MonitorTabs.Incidents ? _incident : null);
+
+        string url = Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["server"] = address.Server,
+            ["minutes"] = address.Minutes,
+            ["tab"] = address.Tab,
+            ["incident"] = address.Incident,
+        });
+
+        _written.Add(address);
+
+        Navigation.NavigateTo(url, new NavigationOptions { ReplaceHistoryEntry = true });
+    }
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

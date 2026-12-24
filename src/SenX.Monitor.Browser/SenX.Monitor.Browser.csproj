@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- Monitor's pages, which run in the reader's browser inside Quasar. Quasar sends the browser this one DLL and no other
+       of Monitor's, so it references none of them: what the pages need from the worker is in Data, and comes over
+       Quasar's browser SDK. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SenX.Monitor.Browser</AssemblyName>
+    <RootNamespace>SenX.Monitor.Browser</RootNamespace>
+    <PackageId>SenX.Monitor.Browser</PackageId>
+
+    <!-- Version attributes come from ..\..\Versioning\AssemblyVersion.cs (written by Versioning\version.ps1) -->
+    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+    <QuasarUiAbstractionsProject Condition="'$(QuasarUiAbstractionsProject)' == ''">../../../quasar/Quasar.Ui.Abstractions/Quasar.Ui.Abstractions.csproj</QuasarUiAbstractionsProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Versioning\AssemblyVersion.cs" Link="Properties\AssemblyVersion.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SenX.Monitor.Ui.Tests" />
+    <SupportedPlatform Include="browser" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Quasar passes its own DLL when it builds this from the hub, and supplies it when the page runs. -->
+  <ItemGroup Condition="'$(QuasarUiAbstractionsAssembly)' != '' and Exists('$(QuasarUiAbstractionsAssembly)')">
+    <Reference Include="Quasar.Ui.Abstractions">
+      <HintPath>$(QuasarUiAbstractionsAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="('$(QuasarUiAbstractionsAssembly)' == '' or !Exists('$(QuasarUiAbstractionsAssembly)')) and Exists('$(QuasarUiAbstractionsProject)')">
+    <ProjectReference Include="$(QuasarUiAbstractionsProject)" />
+  </ItemGroup>
+
+</Project>

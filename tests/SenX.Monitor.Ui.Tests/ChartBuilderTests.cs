@@ -625,6 +625,52 @@ public sealed class ChartBuilderTests : IDisposable
     }
 
     [Fact]
+    public void A_cost_line_has_the_colour_its_slice_has_in_the_donut()
+    {
+        // All would like the same colour. The costliest over the last minute isn't the costliest line at the end.
+        string[] names = Enumerable.Range(0, 1000).Select(index => "Name " + index.ToString(CultureInfo.InvariantCulture)).Where(name => ChartColors.For(name) == ChartColors.At(2)).Take(4).ToArray();
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
+
+        for (int second = 0; second <= 10; second += 10)
+        {
+            for (int at = 0; at < names.Length; at++)
+                batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Grids, Key = at, MainUnits = (uint)((second == 0 ? 90000 : 10000) + ((second == 0 ? 1 : -1) * at * 1000)), UnitsSinceStart = TimeSpan.FromSeconds(second).Ticks });
+        }
+
+        _store.Add(Server, batch, (_, key) => names[key]);
+
+        // As the Costs tab gives its rows colours.
+        List<StoredGroup> latest = _store.LatestGroups(Server, HistoryDimension.Grids);
+        Dictionary<string, string> donut = latest.Zip(ChartColors.Apart(latest.Select(row => row.Name))).ToDictionary(pair => pair.First.Name, pair => pair.Second, StringComparer.Ordinal);
+        IReadOnlyList<ChartLine> lines = Chart("costs", "costs").Lines;
+
+        Assert.Equal(4, donut.Values.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(4, lines.Count);
+        Assert.All(lines, line => Assert.Equal(donut[line.Name], line.Color));
+    }
+
+    [Theory]
+    [InlineData("blocksByFaction")]
+    [InlineData("factionsOnline")]
+    [InlineData("online")]
+    [InlineData("playerPing")]
+    public void Lines_on_one_chart_share_no_colour_while_there_are_free_ones(string id)
+    {
+        string[] names = Enumerable.Range(0, 1000).Select(index => "Name " + index.ToString(CultureInfo.InvariantCulture)).Where(name => ChartColors.For(name) == ChartColors.At(2)).Take(6).ToArray();
+        HistoryBatch batch = Players(-180, (0L, 3L), (1L, 4L), (2L, 5L));
+
+        for (long faction = 3L; faction < 6L; faction++)
+            batch.Factions.Add(new HistoryFaction { FactionId = faction, Blocks = 500U });
+
+        _store.Add(Server, batch, (_, key) => names[key]);
+
+        ChartData chart = Chart("world", id);
+
+        Assert.Equal(3, chart.Lines.Count);
+        Assert.Equal(3, chart.Lines.Select(line => line.Color).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public void Blocks_by_faction_follow_the_biggest_over_time()
     {
         var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };

@@ -72,7 +72,10 @@
   <!-- The same files Quasar's build uses. What net48 lacks is in Shims, so these stay as they are. -->
   <ItemGroup>
     <Compile Include="..\SenX.Monitor.Api\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
-    <Compile Include="..\SenX.Monitor\Components\Charts\ChartTypes.cs" Link="Shared\ChartTypes.cs" />
+    <Compile Include="..\SenX.Monitor.Browser\Components\Charts\ChartTypes.cs" Link="Shared\ChartTypes.cs" />
+    <Compile Include="..\SenX.Monitor.Browser\Components\Lengths.cs" Link="Shared\Lengths.cs" />
+    <Compile Include="..\SenX.Monitor.Browser\Data\AlertLink.cs" Link="Shared\AlertLink.cs" />
+    <Compile Include="..\SenX.Monitor\Services\BatchOrder.cs" Link="Shared\BatchOrder.cs" />
     <Compile Include="..\SenX.Monitor\Services\BoardBuilder.cs" Link="Shared\BoardBuilder.cs" />
     <Compile Include="..\SenX.Monitor\Services\BoardPage.cs" Link="Shared\BoardPage.cs" />
     <Compile Include="..\SenX.Monitor\Services\BoardReads.cs" Link="Shared\BoardReads.cs" />

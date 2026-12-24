@@ -1,132 +1,115 @@
 # Check your own grids
 
-This page is for players. If your server feels slow, you can find out whether your own grids are part of it, and which one. You do not need admin rights, and you only ever see your own grids. Other players' grids are never named.
+**In short:** this page is for players. Two chat commands tell you whether your own ships and stations slow the server, and which one does.
 
-You type these in the game chat.
+You don't have to be an admin. You only see your own grids. A **grid** is any ship or station. The names of other players' grids are never shown.
 
-## What do my grids cost? `!monitor mine`
+You type both commands in the game's chat.
+
+## Step 1: see all your grids
 
 ```text
 !monitor mine
 ```
 
-This lists your 10 costliest grids, from the latest background total. It costs the server nothing, because the numbers are already there. The reply, in the game chat:
+You see your 10 costliest grids, the costliest first, and a total. It costs the server nothing.
 
-```text
-Your grids
-Estimates from a background total taken 23 s ago. !monitor test measures one properly.
-Main and Work are ms/f. Frame is Main as a share of a frame. Rank 3/40 means 2 grids cost more.
-pb-single
-Main 0.00 Frame 0% Work 0.00 Rank 2/39
-pb-light
-Main 0.00 Frame 0% Work 0.00 Rank 3/39
-pb-caller
-Main 0.00 Frame 0% Work 0.00 Rank 7/39
-All your grids, game thread 0.01 ms/f
-All your grids, share of frame 0.1%
-All your grids, work 0.01 ms/f
-```
+![A reply to monitor mine in a chat window. It lists pb-light, pb-single and pb-caller with Main, Frame, Work and Rank, and then the totals for all grids.](images/player-mine.png)
 
-Read it like this:
+*A reply on a test server, seen on Quasar's Chat page. The picture shows a test tool that types for a player. You type only `!monitor mine`.*
 
-- **Main** is what the grid costs in every frame, in milliseconds, on the game thread. A frame has about 16.7 ms.
-- **Frame** is Main as a share of a frame.
-- **Work** is time on other threads. It does not slow the frame by itself.
-- **Rank** shows where the grid stands among all grids on the server. `2/39` means 1 grid costs more and 38 cost less. Rank 1 is the costliest grid on the server.
-- The last three lines are the total for all your grids.
+What it says:
 
-If your grids rank near the top and their Main is large, they are part of the problem. If their Main is near 0, as it is here, they are not.
-
-If you have more than 10 grids, the reply ends with "And N more."
-
-### Things you may be told
-
-| Reply | Meaning |
+| Word | Meaning |
 |---|---|
-| "You can ask again in 4 s." | You can ask once every 5 seconds. |
-| "None of your grids were in the latest total. A grid that does nothing costs nothing." | The grids you own cost too little to be in the total. |
-| "There's no total to read right now. They arrive every 30 seconds, so try again shortly." | The server has not made a total yet. |
-| "Admins have paused background totals, so there's nothing to read right now." | An admin turned detail off. |
-| "Monitor is busy measuring. Try again in N s." | A measurement is running. |
+| **Main** | The time the grid takes in every step of the game, in ms (thousandths of a second). **This is the number that matters.** |
+| **Frame** | The same time, as a share of one step |
+| **Work** | Time on helper threads. It doesn't slow the game by itself. |
+| **Rank** | Where the grid stands on the server. `3/39` means that 2 of the 39 grids cost more. |
+| **All your grids** | The totals for everything you own |
 
-## Measure one grid properly: `!monitor test`
+**Is it a problem?** The server has 16.7 ms for one step, for everything and everyone.
 
-`mine` gives estimates. `test` times every call of one grid for 5 seconds, and shows what is inside it.
+- **Main is 0.00 or 0.01:** your grid is fine.
+- **Main is 1 ms or more:** your grid takes a real part of the server's time. Go on with step 2.
+- **Rank 1 with a small Main** is not a problem. Some grid always has to be first.
 
-Sit at the controls of your grid and type:
+These numbers are estimates.
+
+## Step 2: test one grid
+
+1. Sit down at the controls of your grid, and type:
 
 ```text
 !monitor test
 ```
 
-Or name the grid, exactly as it is named in the game:
+Or type its name. The name must be complete:
 
 ```text
-!monitor test pb-light
+!monitor test My Ship
 ```
 
-```text
-Measuring 'pb-light' for 5 s. Results follow when it's done.
-```
+2. You see that the test has started. It takes 5 seconds.
 
-Five seconds later, the result arrives:
+![A chat window with several tries of monitor test. The last one says: Measuring pb-light for 5 s. Results follow when it's done.](images/player-test-started.png)
 
-```text
-Test of 'pb-light'
-Measured 5.0 s, Sim speed 1.00
-This grid
-Main 0.00 Frame 0% Work 0.00 Peak 0.01
--- Block types --
-MyBatteryBlock
-Main 0.00 Frame 0% Work 0.00 Peak 0.01
--- Blocks --
-LargeBlockBatteryBlock
-Main 0.00 Frame 0% Work 0.00 Peak 0.01
--- Scripts --
-'pb-light' in 'pb-light'
-Main 0.00 Frame 0% Work 0.00 Peak 0.00
-'pb-answers' in 'pb-light'
-Main 0.00 Frame 0% Work 0.00 Peak 0.00
-Main and Work are ms/f, Peak is ms.
-```
+*Different replies on a test server. At the bottom, the test of `pb-light` has started.*
 
-The result has three lists:
+3. Wait for the result.
 
-- **Block types** shows which kinds of block in your grid cost the most. Many refineries or rotors add up.
-- **Blocks** shows the same by the exact block.
-- **Scripts** shows each programmable block in the grid, with its own cost. A script that costs a lot is the first thing to fix. **Peak** is the slowest single run, so a script with a small Main and a large Peak causes stutters. See [Lag from a slow script](Lag-slow-script).
+![The result of the test of pb-light. It has a line for the grid, and lists for block types, blocks and scripts, all close to 0.00.](images/player-test-result.png)
 
-### The limits
+*The result on a test server. This grid costs almost nothing.*
 
-A test costs the whole server, so it has limits that an admin can change:
+The result has four parts:
 
-| Limit | Default |
+| Part | What it tells you |
 |---|---|
-| A test runs for | 5 seconds |
-| One player can test once every | 10 minutes |
-| Any test on the server, after the last ends | 1 minute |
-| Lowest sim speed to allow a test | 0.80 |
-| Which grids | Only grids you own |
+| **This grid** | The cost of the whole grid |
+| **Block types** | Which kinds of block cost the most. The names are the game's code names, such as `MyBatteryBlock`. |
+| **Blocks** | The same, by the exact block |
+| **Scripts** | Each programmable block on the grid, with its own cost |
 
-If you are held back, the reply says why and how long to wait, for example "You can test again in 7 min 18 s."
+**Peak** is the slowest single time. A script with a small **Main** and a big **Peak** makes the game stutter.
 
-If the grid you named does not exist, you get:
+## What you can do
 
-```text
-No grid of yours has exactly that name. !monitor mine lists your grids.
-Names are searched at most every 5 s.
-```
+1. **A script is at the top:** let it run less often, or turn the programmable block off when you don't need it. See [Lag from a slow script](Lag-slow-script).
+2. **A block type is at the top:** you may have many of them. Turn off the ones you don't use.
+3. **All numbers are small, but the server still lags:** the cause is not your grid. Tell your admin when it lagged. They can use [Find lag](Find-lag).
 
-If you type `!monitor test` without sitting at a seat, you get:
+## When you get another reply
 
-```text
-Sit at the controls of your grid, or name it: !monitor test My Ship
-```
+**From `!monitor mine`:**
 
-## Other commands
+| Reply | Meaning |
+|---|---|
+| "You can ask again in 4 s." | You can ask once every 5 seconds |
+| "None of your grids were in the latest total. A grid that does nothing costs nothing." | Your grids cost nothing, or you own none |
+| "There's no total to read right now. They arrive every 30 seconds, so try again shortly." | Wait a moment and try again |
+| "Monitor is busy measuring. Try again in …" | Somebody is running a measurement |
+| "Admins have paused background totals, so there's nothing to read right now." | An admin turned this off |
+| "Admins have turned this command off." | Your server doesn't allow it |
 
-Players can use `!monitor howto` for a short help text. Admin commands, such as `status` and `diagnose`, answer "You do not have permission to use that command." for a player.
+**From `!monitor test`:**
 
-If the numbers say your grid is fine and the server still lags, the cause is somewhere else, and your admin can use [Find lag](Find-lag) to look.
+| Reply | Meaning |
+|---|---|
+| "Sit at the controls of your grid, or name it: !monitor test My Ship" | You are not at any controls, and you gave no name |
+| "No grid of yours has exactly that name. !monitor mine lists your grids." | Check the name. Capital letters don't matter. |
+| "You can only test your own grids." | You sit in a grid that somebody else owns |
+| "You can test again in 7 min 18 s." | You can test once every 10 minutes. After a name that wasn't found, you only wait 5 seconds. |
+| "Someone else just ran a test. Try again in …" | There is a break of 1 minute between two tests on the server |
+| "Another measurement is running or just ran. Try again in …" | Someone else is measuring. Wait that long, then try again |
+| "The server is busy, and a test would add to that. Try again when it's settled." | Sim speed is under 0.80 |
 
-To change or turn off these commands, an admin uses [Settings](Settings#player-settings). See also [Commands](Commands#player-commands).
+A test costs the whole server a little, so it has these limits. The 5 seconds, the 10 minutes and the 0.80 are the normal values. An admin can change them.
+
+`!monitor howto` shows a short help text. The other commands are for admins, and answer "You do not have permission to use that command."
+
+> **For admins:** you can change the limits, or turn the two commands off, under **What players can run** on the **Incidents** tab. See [Settings](Settings).
+
+---
+
+**Next:** [Lag from a slow script](Lag-slow-script) · **See also:** [What lag is](Lag-explained), [Commands](Commands), [Glossary](Glossary)

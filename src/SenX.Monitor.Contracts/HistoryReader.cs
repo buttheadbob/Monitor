@@ -117,6 +117,52 @@ public sealed class HistoryCensus
 
     /// <summary>The server's share of the whole machine's CPU, since the pass before.</summary>
     public double CpuPercent { get; set; }
+
+    /// <summary>Whether copies of other cluster nodes' things were left out of the counts.</summary>
+    public HistoryOwnership Ownership { get; set; }
+
+    /// <summary>In a cluster, how many parts of the world this node runs. Null when the cluster didn't say.</summary>
+    public uint? Partitions { get; set; }
+
+    /// <summary>
+    /// True when a cluster node had nothing to run: no part of the world, and no grid or known player of its own either,
+    /// in case the cluster stops listing parts.
+    /// </summary>
+    public bool NothingToRun => Ownership == HistoryOwnership.Known && Partitions == 0U && Grids == 0U && KnownPlayers is null or 0U;
+
+    /// <summary>Copies of other nodes' grids. These aren't in <see cref="Grids"/>.</summary>
+    public uint CopiedGrids { get; set; }
+
+    /// <summary>Blocks on those copies. These aren't in <see cref="Blocks"/>.</summary>
+    public uint CopiedBlocks { get; set; }
+
+    /// <summary>PCU of those copies. This isn't in <see cref="Pcu"/>.</summary>
+    public uint CopiedPcu { get; set; }
+
+    /// <summary>
+    /// Players this node knows of who are on another node. These aren't in <see cref="OnlinePlayers"/>. Null when the
+    /// cluster didn't say, and then some of those counted can be elsewhere.
+    /// </summary>
+    public uint? PlayersElsewhere { get; set; } = 0U;
+
+    /// <summary>The players on this server, or null when some of <see cref="OnlinePlayers"/> can be on another cluster node.</summary>
+    public uint? KnownPlayers => PlayersElsewhere == null ? null : OnlinePlayers;
+}
+
+/// <summary>Whether a census could tell a server's own grids from copies of other cluster nodes'. Numbers match the worker's.</summary>
+public enum HistoryOwnership : uint
+{
+    /// <summary>Not in a cluster, or a worker or saved history from before Monitor could tell.</summary>
+    NotSaid = 0,
+
+    /// <summary>A cluster node whose counts leave copies of grids out, so nodes can be added up.</summary>
+    Known = 1,
+
+    /// <summary>A cluster node that couldn't tell, so its counts may hold copies.</summary>
+    Unknown = 2,
+
+    /// <summary>The cluster's World Authority, which runs no grids.</summary>
+    WorldAuthority = 3,
 }
 
 public sealed class HistoryPlayer
@@ -435,6 +481,11 @@ public static class HistoryReader
     private const int CensusColumnsWithMemory = 16;
     private const int CensusColumnsWithConcealed = 18;
     private const int CensusColumnsWithWorldKinds = 22;
+    private const int CensusColumnsWithOwnership = 28;
+
+    // The worker's own mark for a node whose cluster didn't say how many parts of the world it runs.
+    private const uint PartitionsUnknown = uint.MaxValue;
+    private const uint PlayersUnknown = uint.MaxValue;
     private const int PlayerColumns = 10;
     private const int FactionColumns = 6;
     private const int GroupColumns = 16;
@@ -593,11 +644,19 @@ public static class HistoryReader
                 Asteroids = columns >= CensusColumnsWithWorldKinds ? values[at + 19] : 0U,
                 Planets = columns >= CensusColumnsWithWorldKinds ? values[at + 20] : 0U,
                 CpuPercent = columns >= CensusColumnsWithWorldKinds ? values[at + 21] / 10d : 0d,
+                Ownership = columns >= CensusColumnsWithOwnership ? (HistoryOwnership)values[at + 22] : HistoryOwnership.NotSaid,
+                Partitions = columns >= CensusColumnsWithOwnership && values[at + 23] != PartitionsUnknown ? values[at + 23] : null,
+                CopiedGrids = columns >= CensusColumnsWithOwnership ? values[at + 24] : 0U,
+                CopiedBlocks = columns >= CensusColumnsWithOwnership ? values[at + 25] : 0U,
+                CopiedPcu = columns >= CensusColumnsWithOwnership ? values[at + 26] : 0U,
+                PlayersElsewhere = columns >= CensusColumnsWithOwnership ? PlayersOrUnknown(values[at + 27]) : 0U,
             });
         }
 
         return true;
     }
+
+    private static uint? PlayersOrUnknown(uint value) => value == PlayersUnknown ? null : value;
 
     private static bool ReadGroups(byte[] data, ref int position, int end, int rows, HistoryBatch batch)
     {

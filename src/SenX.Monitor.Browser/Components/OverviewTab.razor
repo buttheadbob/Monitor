@@ -1,0 +1,122 @@
+@using System.Globalization
+@inherits PageTab<OverviewView>
+
+<ClientCharts View="overview" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
+    @if (View == null)
+    {
+        <QuasarInlineNotice>@(Failed ? "Monitor couldn't read this server's figures. It tries again by itself." : "Loading...")</QuasarInlineNotice>
+    }
+    else if (View.Idle && View.Latest == null)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">@IdleNote</QuasarInlineNotice>
+    }
+    else if (View.Latest is not { } latest)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">Nothing collected from this server yet. It arrives within 30 seconds of the server connecting.</QuasarInlineNotice>
+    }
+    else
+    {
+        <div class="monitor-tiles">
+            @if (View.SimSpeed is { } simSpeed)
+            {
+                <Gauge Title="Sim speed, last 30 s" Value="@simSpeed" />
+            }
+            else
+            {
+                <figure class="monitor-chart monitor-gauge">
+                    <figcaption>Sim speed, last 30 s</figcaption>
+                    <div class="monitor-gauge-none">@(View.Idle ? "Idle since " : "No data since ")@Zone.ClockOrDate(latest)</div>
+                </figure>
+            }
+            <StatTile Label="Available" Value="@Number(View.AvailableMs, "0.0", " ms")" Note="Room left in a frame" Hint="Time left in a frame before sim speed starts to fall, over the last 30 seconds." />
+            <StatTile Label="Available, worst 1%" Value="@Number(View.AvailableAtWorstMs, "0.0", " ms")" Note="Room in the slowest frames" Hint="The same, in the worst 1% of frames. This is the room there really is when things get busy." />
+            <StatTile Label="Frame p99" Value="@Number(View.FrameP99Ms, "0.0", " ms")" />
+            <StatTile Label="Players online" Value="@Count(View.Players)" />
+            <StatTile Label="Server ping" Value="@Number(View.PingMs, "0.0", " ms")" />
+            <StatTile Label="Sending" Value="@Number(View.SentKb, "0", " KB/s")" />
+            <StatTile Label="Grids" Value="@Count(View.Grids)" />
+            <StatTile Label="Blocks" Value="@Count(View.Blocks)" />
+            <StatTile Label="PCU" Value="@Count(View.Pcu)" />
+            <StatTile Label="Memory" Value="@Number(View.MemoryMb, "N0", " MB")" />
+            <StatTile Label="GC mode" Value="@View.GcMode" LongText="true" />
+        </div>
+    }
+
+    @* One place for notices, under the tiles, so one appearing never moves the tiles. *@
+    <div class="monitor-notices">
+        @Notices
+
+        @if (Failed && View != null)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">These figures are from the last answer. Monitor couldn't read newer ones, and tries again by itself.</QuasarInlineNotice>
+        }
+
+        @if (View is { Idle: true, Latest: not null })
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Info">@IdleNote</QuasarInlineNotice>
+        }
+
+        @if (View?.Unusual.Count > 0)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Info">Unusual for this hour: @string.Join("; ", View.Unusual).</QuasarInlineNotice>
+        }
+
+        @if (View?.NewCosts.Count > 0)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Info">New or jumped: @string.Join("; ", View.NewCosts).</QuasarInlineNotice>
+        }
+    </div>
+
+    <div class="monitor-charts">
+        <ChartBox Id="cause" Title="What's using the frame, against sim speed" Wide="true" />
+        <ChartBox Id="sim" Title="Sim speed" />
+        <ChartBox Id="headroom" Title="Available frame time" />
+        @if (View?.NotRunning == true)
+        {
+            <ChartBox Id="notRunning" Title="Game thread not running" Help="@HelpLinks.NotRunning" />
+        }
+        <Donut Title="Main thread now" Slices="@_mainThread" />
+    </div>
+
+    @if (_eventsCurrent && View?.ThreadChanges.Count > 0)
+    {
+        <h2>Thread changes</h2>
+        <p class="monitor-hint">Things whose time moved between the game thread and worker threads, and stayed for two background totals. Only game thread time can set off a lag alert, so these never do.</p>
+        <EventsTable Label="Thread changes" Events="@View.ThreadChanges" Zone="@Zone" />
+    }
+
+    @if (_eventsCurrent && View?.Events.Count > 0)
+    {
+        <h2>Events</h2>
+        <p class="monitor-hint">Dashed lines on the charts mark these. Saves aren't drawn on ranges over 6 hours.</p>
+        <EventsTable Label="Events" Events="@View.Events" Zone="@Zone" />
+    }
+</ClientCharts>
+
+@code {
+    private const string IdleNote = "This node runs no part of the world now: it's a spare, or nobody is near its part. It steps slowly on purpose, so there's no sim speed to show, and it isn't lag.";
+
+    private List<ChartSlice> _mainThread = [];
+
+    // The tiles are the latest figures whatever the range, but the lists of events are for the range picked.
+    private bool _eventsCurrent;
+
+    protected override string Operation => MonitorOperations.OverviewRead;
+
+    protected override object Request => new OverviewRequest(ServerId, RangeMinutes);
+
+    protected override void ServerChanged() => _mainThread = [];
+
+    protected override void RangeChanged() => _eventsCurrent = false;
+
+    protected override Task ArrivedAsync(OverviewView view)
+    {
+        _eventsCurrent = true;
+        _mainThread = view.MainThread.Select(part => new ChartSlice(part.Name, part.Color, part.Value)).ToList();
+        return Task.CompletedTask;
+    }
+
+    private static string Number(double? value, string format, string unit) => value is { } number ? PageText.Num(number, format) + unit : "-";
+
+    private static string Count(double? value) => value is { } count ? PageText.Count(count) : "-";
+}

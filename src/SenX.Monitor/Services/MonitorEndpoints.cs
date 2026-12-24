@@ -20,7 +20,9 @@ public static class MonitorEndpoints
             "/" + ChartsRoute,
             (string? server, string view, int minutes, long? from, long? to, HistoryDimension? list, string? mod, ChartBuilder charts, MonitorCollector collector, MonitorSettings settings, HistoryStore store, IMonitorServers servers) =>
             {
-                if (!BoardRequest.Known(store, servers, server))
+                bool universe = view == "all" && ServerChoice.IsUniverse(server, servers.Connected());
+
+                if (!universe && !BoardRequest.Known(store, servers, server))
                     return Results.NotFound();
 
                 HistoryDimension shown = list ?? HistoryDimension.Grids;
@@ -40,7 +42,7 @@ public static class MonitorEndpoints
 
                 // A browser asking for charts is what says someone's watching, so this server stays fresh.
                 // The view of all servers names none, and uses the 30 second collection.
-                if (!string.IsNullOrEmpty(server))
+                if (!universe && !string.IsNullOrEmpty(server))
                     collector.Watch(server);
 
                 int limit = settings.RetentionDays * 24 * 60;

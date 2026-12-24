@@ -1,0 +1,262 @@
+@using Microsoft.JSInterop
+@inherits PageTab<WorldView>
+
+@* What the world holds and who is in it. *@
+<TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+<ClientCharts View="world" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
+    <div class="monitor-charts">
+        <ChartBox Id="online" Title="Who was online" Wide="true" />
+        <ChartBox Id="players" Title="Players online" />
+        <ChartBox Id="blocks" Title="Total blocks" />
+        <ChartBox Id="gridKinds" Title="Grids: stations and ships" Caption="Concealed grids are in the bands too." />
+        <ChartBox Id="pcu" Title="PCU" />
+        <ChartBox Id="ping" Title="Server ping" />
+        <Donut Title="Blocks by faction" Slices="@_blocksByFaction" Unit="" MinimumToShow="1" Whole="true" />
+        <Donut Title="Online members by faction" Slices="@_membersByFaction" Unit="" MinimumToShow="1" Whole="true" />
+    </div>
+</ClientCharts>
+
+<ClientCharts View="blocktypes" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@ClientCharts.CollectionPassMs">
+    <div class="monitor-charts">
+        <ChartBox Id="blockTypes" Title="Blocks by type" Wide="true" Caption="@PageWords.BiggestTypes" />
+    </div>
+</ClientCharts>
+
+@if (_blockTypesFailed)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Warning">@(_blockTypes.Count > 0 ? "These block types are from the last answer. Monitor couldn't read newer ones, and tries again by itself." : "Monitor couldn't read the block types. It tries again by itself.")</QuasarInlineNotice>
+}
+
+@if (_blockTypes.Count > 0)
+{
+    <section>
+        <p class="monitor-caption">Every block type now, and how much it changed over the range shown.</p>
+        <QuasarTable T="BlockTypeCount" Items="@_blockTypes" Label="Block types" RowsPerPage="25" ShowPager="@(_blockTypes.Count > 25)" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="BlockTypeCount" Title="Block type" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                <QuasarTableColumn T="BlockTypeCount" Title="Blocks now" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Now)" CellText="@(row => PageText.Count(row.Now))" />
+                <QuasarTableColumn T="BlockTypeCount" Title="Change" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Change)" CellText="@(row => (row.Change > 0L ? "+" : string.Empty) + PageText.Count(row.Change))" />
+            </HeaderContent>
+        </QuasarTable>
+    </section>
+}
+
+<div class="monitor-columns">
+    @if (View is { Offline.Count: > 0, OfflineTime: { } offlineTime } costing)
+    {
+        <section>
+            <h2>Costing time while offline</h2>
+            <p class="monitor-hint">From the latest background total, so it only shows owners in that total's top 20.</p>
+            <p class="monitor-caption">Latest total, @Zone.ClockOrDate(offlineTime)</p>
+            <CostTable Rows="@costing.Offline" Label="Costing time while offline" NameTitle="Owner" />
+        </section>
+    }
+
+    <section>
+        <h2>Capacity</h2>
+        <p class="monitor-hint">How frame time has moved with players, over all the history kept. This reads a lot of files, so it only runs when asked.</p>
+        <QuasarButton Variant="QuasarVariant.Outlined" Loading="@_working" Disabled="@_working" OnClick="WorkOutCapacityAsync">Work it out</QuasarButton>
+
+        @if (_capacityMessage != null)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">@_capacityMessage</QuasarInlineNotice>
+        }
+
+        @if (_capacity is { Steps.Count: 0 })
+        {
+            <p class="monitor-hint">There isn't enough history yet.</p>
+        }
+        else if (_capacity is { } capacity)
+        {
+            <QuasarTable T="CapacityStep" Items="@capacity.Steps" Label="Frame time by players" ShowPager="false" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="CapacityStep" Title="Players" SortBy="@(row => row.PlayersFrom)" CellText="@(row => PageText.Count(row.PlayersFrom) + " to " + PageText.Count(row.PlayersTo))" />
+                    <QuasarTableColumn T="CapacityStep" Title="Frame ms" Align="QuasarAlign.End" SortBy="@(row => row.FrameMs)" CellText="@(row => PageText.Num(row.FrameMs, "0.0"))" />
+                    <QuasarTableColumn T="CapacityStep" Title="Worst 1% ms" Align="QuasarAlign.End" SortBy="@(row => row.WorstMs)" CellText="@(row => PageText.Num(row.WorstMs, "0.0"))" />
+                    <QuasarTableColumn T="CapacityStep" Title="Census passes" Align="QuasarAlign.End" SortBy="@(row => row.Moments)" CellText="@(row => PageText.Count(row.Moments))" />
+                </HeaderContent>
+            </QuasarTable>
+            <p class="monitor-hint">@(capacity.PlayersAtBudget is { } players
+                ? players == 0 ? "A straight line through this leaves no room in the frame budget for even one player. Treat it as a guide, because load doesn't always grow in a straight line." : "A straight line through this reaches the frame budget at about " + PageText.Count(players) + " players. Treat it as a guide, because load doesn't always grow in a straight line."
+                : "The history doesn't fit a line well enough to say where the limit is.")</p>
+        }
+    </section>
+
+    @if (View is { } view)
+    {
+        <section>
+            <h2>Players online</h2>
+            <QuasarTable T="WorldPlayer" Items="@view.Players" Label="Players online" ShowPager="false" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="WorldPlayer" Title="Player" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                    <QuasarTableColumn T="WorldPlayer" Title="Faction" SortBy="@(row => row.Faction)" CellText="@(row => row.Faction)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Faction))" />
+                    <QuasarTableColumn T="WorldPlayer" Title="Ping ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PingMs)" CellText="@(row => PageText.Num(row.PingMs, "0"))" />
+                </HeaderContent>
+                <EmptyContent>Nobody online</EmptyContent>
+            </QuasarTable>
+        </section>
+
+        <section>
+            <h2>Factions</h2>
+            <QuasarTable T="WorldFaction" Items="@view.Factions" Label="Factions" RowsPerPage="25" ShowPager="@(view.Factions.Count > 25)" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="WorldFaction" Title="Faction" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                    <QuasarTableColumn T="WorldFaction" Title="Online" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Online)" CellText="@(row => PageText.Count(row.Online))" />
+                    <QuasarTableColumn T="WorldFaction" Title="Grids" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Grids)" CellText="@(row => PageText.Count(row.Grids))" />
+                    <QuasarTableColumn T="WorldFaction" Title="Blocks" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Blocks)" CellText="@(row => PageText.Count(row.Blocks))" />
+                    <QuasarTableColumn T="WorldFaction" Title="PCU" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Pcu)" CellText="@(row => PageText.Count(row.Pcu))" />
+                </HeaderContent>
+                <EmptyContent>No factions yet</EmptyContent>
+            </QuasarTable>
+        </section>
+    }
+</div>
+
+@code {
+    private List<ChartSlice> _blocksByFaction = [];
+    private List<ChartSlice> _membersByFaction = [];
+    private List<BlockTypeCount> _blockTypes = [];
+    private (string Server, int Minutes, DateTime Time)? _blockTypesFor;
+
+    // The count still on its way, or null.
+    private (string Server, int Minutes, DateTime Time)? _blockTypesAsked;
+    private int _blockTypeReads;
+    private bool _blockTypesFailed;
+    private CapacityView? _capacity;
+    private string? _capacityMessage;
+    private bool _working;
+
+    // Counts capacity reports, so one worked out for the server before is dropped when it comes back.
+    private int _capacityRun;
+
+    protected override string Operation => MonitorOperations.WorldRead;
+
+    // The figures are the latest ones whatever the range, but a new range has other block type changes.
+    protected override object Request => new RangeRequest(ServerId, RangeMinutes);
+
+    protected override void ServerChanged()
+    {
+        _capacityRun++;
+        _working = false;
+        _capacity = null;
+        _capacityMessage = null;
+        _blocksByFaction = [];
+        _membersByFaction = [];
+        RangeChanged();
+    }
+
+    protected override void RangeChanged()
+    {
+        _blockTypes = [];
+        _blockTypesFor = null;
+        _blockTypesAsked = null;
+        _blockTypesFailed = false;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        int reads = _blockTypeReads;
+        await base.OnParametersSetAsync();
+
+        // With Live off nothing else asks for them again.
+        if (_blockTypesFailed && reads == _blockTypeReads && View is { } view)
+            await ReadBlockTypesAsync(view);
+    }
+
+    protected override Task ArrivedAsync(WorldView view)
+    {
+        _blocksByFaction = Slices(view, faction => faction.Blocks);
+        _membersByFaction = Slices(view, faction => faction.Online);
+        return ReadBlockTypesAsync(view);
+    }
+
+    private async Task ReadBlockTypesAsync(WorldView view)
+    {
+        // A count comes every 30 seconds, so the table is only read again when one does, or the range changes.
+        if (view.BlockTypesTime is not { } time || _blockTypesFor == (ServerId, RangeMinutes, time))
+            return;
+
+        (string Server, int Minutes, DateTime Time) wanted = (ServerId, RangeMinutes, time);
+
+        if (_blockTypesAsked == wanted)
+            return;
+
+        _blockTypesAsked = wanted;
+        _blockTypeReads++;
+
+        // The rest of the tab is new already, and doesn't wait for this.
+        StateHasChanged();
+
+        try
+        {
+            List<BlockTypeCount> types = await new MonitorClient(JS).AskAsync<List<BlockTypeCount>>(MonitorOperations.BlockTypesRead, new RangeRequest(wanted.Server, wanted.Minutes), Closing);
+
+            // Another server or range was picked, or a newer count was asked for, while this was on its way.
+            if (_blockTypesAsked != wanted)
+                return;
+
+            _blockTypes = types;
+            _blockTypesFor = wanted;
+            _blockTypesFailed = false;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException)
+        {
+            if (_blockTypesAsked == wanted)
+                _blockTypesFailed = true;
+        }
+        finally
+        {
+            if (_blockTypesAsked == wanted)
+                _blockTypesAsked = null;
+        }
+    }
+
+    // All of them, so the donut can say how many it leaves out.
+    private static List<ChartSlice> Slices(WorldView view, Func<WorldFaction, double> value)
+    {
+        List<WorldFaction> factions = view.Factions.OrderByDescending(value).ToList();
+        List<string> colors = ChartColors.Apart(factions.Select(faction => faction.Name));
+        return factions.Select((faction, index) => new ChartSlice(faction.Name, colors[index], value(faction))).ToList();
+    }
+
+    private async Task WorkOutCapacityAsync()
+    {
+        if (_working)
+            return;
+
+        int run = ++_capacityRun;
+        _working = true;
+        _capacityMessage = null;
+
+        try
+        {
+            CapacityView report = await new MonitorClient(JS).AskAsync<CapacityView>(MonitorOperations.CapacityRead, new ServerRequest(ServerId), Closing);
+
+            // Another server was picked while this worked, so its figures don't belong on this tab.
+            if (run != _capacityRun)
+                return;
+
+            _capacity = report.Busy ? null : report;
+            _capacityMessage = report.Busy ? PageWords.Busy : null;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (run == _capacityRun)
+                _capacityMessage = "That didn't work. " + MonitorClient.Reason(problem);
+        }
+        finally
+        {
+            if (run == _capacityRun)
+                _working = false;
+        }
+    }
+}

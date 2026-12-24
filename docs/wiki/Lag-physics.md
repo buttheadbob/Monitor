@@ -1,110 +1,122 @@
 # Lag from physics
 
-Physics is the part of the frame where the game moves everything that can move and checks what touches what. Monitor splits its time by stage, and then by cluster, so you can tell whether the cost is in the world as a whole or in one place.
+**In short:** see whether physics is what slows the server, and find the place in the world that costs the most.
 
-## Is it physics?
+Physics is the part of the game that moves things and checks what touches what. The game groups objects that are close together into a **cluster**, and moves each cluster as one piece of work. So the question is: which cluster is slow, and what is in it?
 
-`!monitor status` shows the frame by part. If **Physics** is the biggest part of the frame, read on. In the example server it is not:
+> **Careful:** A physics cluster is a group of grids that are near each other. It has nothing to do with a cluster of servers in Quasar.
 
-```text
-> `ms/f` Part
-> `5.69` Session
-> `5.67`  Components
-> `1.28`   Physics
-> `0.08`   Entities before
-```
+## On this page
 
-Physics is 1.28 ms here, and Components is 5.67 ms, so physics is not the problem. See [Find lag](Find-lag) for how to follow the big part instead.
+- [Is it this kind of lag?](#is-it-this-kind-of-lag)
+- [See which part of physics it is](#see-which-part-of-physics-it-is)
+- [Find the slow cluster](#find-the-slow-cluster)
+- [What the numbers mean](#what-the-numbers-mean)
+- [Go and look](#go-and-look)
+- [What to do about it](#what-to-do-about-it)
 
-## The stages and the clusters
+## Is it this kind of lag?
+
+It probably is when you see one or more of these:
+
+- On the **Overview** tab, the **Physics** band is the biggest, or it grew when sim speed fell.
+- The lag comes with a crash, a fight, or many loose objects in one place.
+- `!monitor status` shows a large **Physics** row.
+
+## See which part of physics it is
+
+1. Open the **Tree** tab.
+2. Find **Physics**. Read **Total ms/f** and **Share of frame** in its row.
+3. Look at the rows inside it.
+
+![The Tree tab on a test server. Physics takes 2.15 ms per frame, 24.9% of the frame. Nearly all of that is in the row Step, which is 2.11 ms.](images/tree.png)
+
+*The Tree tab on a test server. **Physics** takes 2.15 ms of an 8.66 ms frame, and 2.11 ms of that is **Step**.*
+
+| Row | What it is |
+|---|---|
+| **Step** | The physics engine moves the world forward. The game thread waits for the physics threads here. |
+| **Rigid bodies** | The game's own work on the objects that move |
+| **Characters** | The game's own work on characters |
+| **Cluster space** | Work on the clusters themselves |
+| **Raycasts** | Checks along a line through the world |
+
+A row that took no time may be missing. If **Step** is the biggest, go on and find the slow cluster.
+
+## Find the slow cluster
+
+**On the page:**
+
+1. Open the **Runs** tab.
+2. Make sure **Also time physics clusters** is on.
+3. Click **Start run**. After 10 seconds, the result opens.
+4. Look at **Physics clusters**. Each row says how many grids the cluster has, how wide it is, and names some of its grids.
+5. Click the small triangle before a row to see more of its grids.
+
+![The result of a run. The list Physics clusters has two rows: one with 34 grids and 2.96 ms alone, and one with 5 grids and 2.37 ms alone.](images/runs-result.png)
+
+*A run on a test server. Two clusters: 34 grids over 1.5 km take 2.96 ms alone, and 5 grids over 0.1 km take 2.37 ms alone.*
+
+**In chat:**
 
 ```text
 !monitor physics
 ```
 
-This times every call for 10 seconds, shows the physics stages, then times each cluster on its own. From the example server:
+You get the physics parts, then the clusters. Each cluster has a number in brackets, such as `[0]`.
 
-```text
-### Physics
-`Measured ` **10.0 s**
-`Frames ` **601**
-`Sim speed ` **1.00**
-`Frame avg ` **7.35 ms**
-> `ms/f Frame` Stage
-> `1.75 23.8%` Physics
-> `1.73 23.5%`  Step
-> `0.02 0.2%`  Rigid bodies
-> `0.00 0.0%`  Cluster space
-Timed 3 of 3 active clusters, each alone in turn.
-*This added at most 0.83 ms/f. Alone and Peak are ms per physics step, with every physics thread to itself, so they add up to more than normal physics.*
-> `Grids Km Alone Share Peak` Cluster
-> ` 33 6.4 0.51 33.9% 0.91` [0] rotor-parent-2, pb-single
-> ` 1 0.0 0.51 33.6% 0.96` [1] gear-sub-bare
-> ` 5 0.1 0.49 32.5% 0.68` [2] planet-rotor-parent, planet-large
-```
+> **Careful:** Timing clusters changes how the game shares out physics work while the run is going. That is why it can be switched off. `!monitor physics` says how much it added at most.
 
-**Stage** tells you which part of physics is the cost. Here almost all of physics is the **Step**, which is the physics engine moving the world forward. If **Rigid bodies** or **Cluster space** were the large one, the cost would be in that stage instead of the step.
+## What the numbers mean
 
-**Cluster** is a group of objects close together, which the engine steps as one unit. Each row is a cluster, written with its number and its two costliest grids.
+| On the page | In chat | Meaning |
+|---|---|---|
+| **ms alone** | `Alone` | How long the cluster takes when it runs alone, with all physics threads for itself |
+| **Peak ms** | `Peak` | Its slowest step |
+| in the name | `Grids` and `Km` | How many grids it has, and how wide it is |
+| (not shown) | `Share` | Its share of the time of all clusters |
 
-| Column | What it tells you |
+Use **ms alone** to put clusters in order. The numbers add up to more than normal physics, because normally clusters run at the same time.
+
+- **One cluster is far above the others:** the problem is in that place.
+- **All clusters are about the same:** no single place is the problem. The world has a lot of moving things in general.
+- **A cluster with few grids is still slow:** look at what those grids do. In the picture, 5 grids cost almost as much as 34.
+
+## Go and look
+
+After `!monitor physics` or `!monitor diagnose`, an admin can use the cluster's number:
+
+| Type | What happens |
 |---|---|
-| Grids | How many grids are in the cluster. |
-| Km | How wide the cluster is. |
-| Alone | How long the cluster takes to step by itself. Use it to rank clusters. |
-| Share | Its share of all cluster time. |
-| Peak | Its slowest step, in ms. |
+| `!monitor physics --inspect=0` | Lists the grids in cluster 0, up to 30 |
+| `!monitor physics --takeme=0` | Moves your character near cluster 0 and sends you GPS markers for its grids |
+| `!monitor physics --takeme=done` | Brings you back and removes the markers |
 
-### Reading the three clusters
+You must be in the game, alive, and out of your seat to use `--takeme`.
 
-In this example the three clusters have almost the same Alone (0.49 to 0.51 ms) and a Share near a third each, so no cluster stands out. Cluster 0 holds 33 grids and is 6.4 km wide, and it costs the same as cluster 1, which has one grid.
+> **Careful:** Type `--takeme=done` before you run `physics` or `diagnose` again. A new run forgets the place to bring you back to.
 
-On a server where physics lags, you expect one row to stand out. For example, the made-up reply under physics on the [Commands](Commands#monitor-physics) page has one cluster at 48% of cluster time. That is the one to look into.
+## What to do about it
 
-## Find what is in a cluster
+1. **Go to the place** and look for grids that touch, shake or push against each other.
+2. **Look at rotors, pistons, wheels and landing gear.** Try one at a time: lock it or turn it off, and measure again.
+3. **Clean up wrecks and loose objects** in that place.
+4. **Move busy grids apart,** so they are no longer in one cluster.
+5. **Measure again** and compare. On the **Runs** tab, open the new run and click **Compare** next to the old one.
 
-After `physics` or `diagnose`, you can look into a cluster by its number:
+<details><summary>Look deeper into the physics step</summary>
 
-```text
-!monitor physics --inspect=0
-```
-
-This lists the grids in cluster 0, at most 30. To see them in the world:
-
-```text
-!monitor physics --takeme=0
-```
-
-This moves your character to a free spot by the biggest grid in the cluster and sends GPS markers for its grids. You must be out of a seat and alive. When you have seen enough:
-
-```text
-!monitor physics --takeme=done
-```
-
-That takes you back where you were and removes the markers. See [Commands](Commands#monitor-physics) for every reply.
-
-## Look inside the physics step
-
-If the **Step** is the big stage, you can see what the game does inside it. Start with the physics method and follow the biggest call down. Each answer lists what the method called, biggest first. From the example server:
+You can follow the time down into the game's own code:
 
 ```text
 !monitor drill MyPhysics.Simulate
-> ` 1 1.64 0.00 2.10 M` [0] MyPhysics.SimulateInternal (Game)
-> ` 1 0.00 0.00 0.13 M` [1] MyPhysics.UpdateMemoryStats (Game)
-
 !monitor drill 0
-> ` 1 1.60 0.00 2.16 M` [0] MyPhysics.StepWorlds (Game)
-> ` 1 0.01 0.00 0.07 M` [1] MyPhysics.UpdateActiveRigidBodies (Game)
-
-!monitor drill 0
-> ` 1 1.60 0.00 2.22 M` [0] MyPhysics.StepWorldsInternal (Game)
-
-!monitor drill 0
-> ` 1 1.58 0.00 1.96 M` [0] MyPhysics.StepWorldsParallel (Game)
 ```
 
-Each step down shows the same 1.6 ms, so the cost is all in the physics engine's own step and nothing around it. `!monitor drill 0` looks inside row 0 of the last answer. See [Look inside a method](Lag-look-inside).
+`!monitor drill 0` looks inside row 0 of the last answer, so you can repeat it. On a server where the time is really in the physics engine, each answer shows about the same time in its top row, down to `MyPhysics.StepWorldsParallel`. Then nothing around the engine is slow, and the cause is in the world. See [Look inside a method](Lag-look-inside).
 
-## Over time
+</details>
 
-The **Tree** tab shows where the frame time goes over a range, as a tree. Open **Physics** to see its stages over time. If physics grew at some point in the range, that is where you see it.
+---
+
+**Next:** [Lag from a grid or a player](Lag-slow-grid) · **See also:** [Find lag](Find-lag), [Commands](Commands), [Glossary](Glossary)

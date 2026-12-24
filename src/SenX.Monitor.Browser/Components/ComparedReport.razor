@@ -1,0 +1,45 @@
+@* Two runs or two stretches of history side by side. *@
+<div class="monitor-tiles">
+    @foreach (ComparedFigure figure in View.Figures)
+    {
+        <StatTile Label="@figure.Label" Value="@figure.Value" Note="@figure.Change" />
+    }
+</div>
+
+<p class="monitor-hint">@Hint</p>
+
+<PanelGrid Page="@Page" Items="@_panels" />
+
+@code {
+    private ComparedView? _shown;
+    private List<PanelGrid.PanelItem> _panels = [];
+
+    [Parameter, EditorRequired] public ComparedView View { get; set; } = new();
+
+    /// <summary>Which page this is, so its panels remember whether they're open.</summary>
+    [Parameter, EditorRequired] public string Page { get; set; } = string.Empty;
+
+    /// <summary>What a row with no value means here.</summary>
+    [Parameter, EditorRequired] public string Hint { get; set; } = string.Empty;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_shown, View))
+            return;
+
+        _shown = View;
+        _panels = View.Lists.Select(list => new PanelGrid.PanelItem(list.Title, list.Rows.Count, Table(list), list.Group)).ToList();
+    }
+
+    private static RenderFragment Table(ComparedList list) =>
+        @<QuasarTable T="ComparedCost" Items="@list.Rows" Label="@list.Title" ShowPager="false" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="ComparedCost" Title="Name" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                <QuasarTableColumn T="ComparedCost" Title="Before ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Before ?? -1d)" CellText="@(row => Maybe(row.Before, "0.00"))" />
+                <QuasarTableColumn T="ComparedCost" Title="After ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.After ?? -1d)" CellText="@(row => Maybe(row.After, "0.00"))" />
+                <QuasarTableColumn T="ComparedCost" Title="Change" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Change ?? 0d)" CellText="@(row => Maybe(row.Change, "+0.00;-0.00;0.00"))" />
+            </HeaderContent>
+        </QuasarTable>;
+
+    private static string Maybe(double? value, string format) => value is { } number ? PageText.Num(number, format) : "-";
+}

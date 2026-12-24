@@ -68,6 +68,34 @@ public sealed class HistoryStoreTests : IDisposable
         Assert.DoesNotContain("write", line, StringComparison.Ordinal);
     }
 
+    // A disk that fills up in the middle of a row.
+    private sealed class FullDisk : MemoryStream
+    {
+        public bool Full { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            base.Write(buffer, offset, Full ? count / 2 : count);
+
+            if (Full)
+                throw new IOException("There is not enough space on the disk.");
+        }
+    }
+
+    [Fact]
+    public void A_row_that_only_half_fits_on_the_disk_leaves_nothing_behind()
+    {
+        using var disk = new FullDisk();
+        using var first = new MemoryStream([1, 2, 3, 4]);
+        using var second = new MemoryStream([5, 6, 7, 8]);
+        HistoryStore.WriteWhole(disk, first);
+
+        disk.Full = true;
+        Assert.Throws<IOException>(() => HistoryStore.WriteWhole(disk, second));
+
+        Assert.Equal([1, 2, 3, 4], disk.ToArray());
+    }
+
     private sealed class ErrorLines : Microsoft.Extensions.Logging.ILogger
     {
         public List<string> Lines { get; } = [];

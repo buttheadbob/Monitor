@@ -1,0 +1,139 @@
+@inherits PageTab<UniverseView>
+
+@* One world that several servers run together: its totals, its nodes, and what's going on across them. *@
+<ClientCharts View="all" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" RefreshMs="@ChartRefreshMs">
+    <p class="monitor-hint">One world, run by several servers called nodes. Each node measures itself, and only counts the grids and players it runs. Click a node to open its own pages.</p>
+
+    <div class="monitor-notices">
+        <TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+        @if (View?.Waiting.Count > 0)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Info">No totals yet: @string.Join(", ", View.Waiting) @(View.Waiting.Count == 1 ? "hasn't" : "haven't") said which grids are @(View.Waiting.Count == 1 ? "its" : "their") own, and adding up copies would count them twice. This takes up to 30 seconds after a node starts. If it stays, the table below says if the node isn't answering or has stopped counting. If not, it is paused, needs this version of Monitor, or its Magnetar can't tell.</QuasarInlineNotice>
+        }
+    </div>
+
+    @if (View is { } view)
+    {
+        <div class="monitor-tiles">
+            <StatTile Label="Players online" Value="@Count(view.Players)" Hint="A dash when a node can't tell which players are its own." />
+            <StatTile Label="Grids" Value="@Count(view.Grids)" />
+            <StatTile Label="Blocks" Value="@Count(view.Blocks)" />
+            <StatTile Label="PCU" Value="@Count(view.Pcu)" />
+            <StatTile Label="Lowest sim speed" Value="@(_slowest?.RecentSim is { } sim ? PageText.Num(sim, "0.00") : "-")" Note="@(_slowest?.Name ?? string.Empty)" Hint="The slowest node's, over the last 30 seconds." />
+        </div>
+
+        <h2>Nodes</h2>
+        <ServerDials Servers="@_nodes" OnPick="@OnPick" />
+        <ServerFigures Servers="@_nodes" OnPick="@OnPick" Nodes="true" />
+    }
+
+    <div class="monitor-charts">
+        <ChartBox Id="allSim" Title="Sim speed" />
+        <ChartBox Id="allAvailable" Title="Available frame time, worst 1%" />
+        <ChartBox Id="allFrames" Title="Frame p99" />
+        <ChartBox Id="allBusy" Title="Game thread busy" />
+        <ChartBox Id="allWorker" Title="Worker time, from background totals" />
+        <ChartBox Id="allPlayers" Title="Players online" />
+        <ChartBox Id="allPcu" Title="PCU" />
+        <ChartBox Id="allPing" Title="Server ping" />
+        <ChartBox Id="allMemory" Title="Memory" />
+        <ChartBox Id="allGc" Title="Garbage collections, gen 2" />
+        <ChartBox Id="allSent" Title="Network sent" />
+        <ChartBox Id="allRpcs" Title="RPCs from clients" />
+    </div>
+
+    @if (_grids.Count > 0)
+    {
+        <h2>Costliest grids</h2>
+        <p class="monitor-hint">From each node's latest background total. A node's copies of other nodes' grids aren't listed. A grid that has just moved can be listed for both nodes for up to 30 seconds.</p>
+        <QuasarTable T="UniverseGrid" Items="@_grids" RowKey="@(row => row.Id)" Label="Costliest grids" ShowPager="false" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="UniverseGrid" Title="Grid" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                <QuasarTableColumn T="UniverseGrid" Title="Node" SortBy="@(row => row.Node)">
+                    <CellTemplate Context="row"><button type="button" class="monitor-entity-action" @onclick="@(() => OnPick.InvokeAsync(row.NodeId))">@row.Node</button></CellTemplate>
+                </QuasarTableColumn>
+                <QuasarTableColumn T="UniverseGrid" Title="Main ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.GameMs)" CellText="@(row => PageText.Num(row.GameMs, "0.00"))" />
+                <QuasarTableColumn T="UniverseGrid" Title="Work ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.WorkerMs)" CellText="@(row => PageText.Num(row.WorkerMs, "0.00"))" />
+                <QuasarTableColumn T="UniverseGrid" Title="Blocks" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Blocks)" CellText="@(row => PageText.Count(row.Blocks))" />
+            </HeaderContent>
+        </QuasarTable>
+    }
+
+    @if (_players.Count > 0)
+    {
+        <h2>Who is where</h2>
+        <QuasarTable T="UniversePlayer" Items="@_players" Label="Players and their nodes" RowsPerPage="25" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="UniversePlayer" Title="Player" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                <QuasarTableColumn T="UniversePlayer" Title="Faction" SortBy="@(row => row.Faction)" CellText="@(row => row.Faction)" />
+                <QuasarTableColumn T="UniversePlayer" Title="Node" SortBy="@(row => row.Node)">
+                    <CellTemplate Context="row"><button type="button" class="monitor-entity-action" @onclick="@(() => OnPick.InvokeAsync(row.NodeId))">@row.Node</button></CellTemplate>
+                </QuasarTableColumn>
+                <QuasarTableColumn T="UniversePlayer" Title="Ping" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PingMs)" CellText="@(row => PageText.Count(row.PingMs) + " ms")" />
+                <QuasarTableColumn T="UniversePlayer" Title="KB/s" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.SentKb)" CellText="@(row => PageText.Num(row.SentKb, "0.0"))" />
+            </HeaderContent>
+        </QuasarTable>
+    }
+
+    @if (_lag.Count > 0)
+    {
+        <h2>Latest lag</h2>
+        <QuasarTable T="UniverseLag" Items="@_lag" Label="Latest lag" ShowPager="false" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="UniverseLag" Title="When" SortBy="@(row => row.Opened)" CellText="@(row => Zone.When(row.Opened))" />
+                <QuasarTableColumn T="UniverseLag" Title="Node" SortBy="@(row => row.Node)">
+                    <CellTemplate Context="row"><button type="button" class="monitor-entity-action" @onclick="@(() => OnPick.InvokeAsync(row.NodeId))">@row.Node</button></CellTemplate>
+                </QuasarTableColumn>
+                <QuasarTableColumn T="UniverseLag" Title="Lasted" SortBy="@(row => row.Closed - row.Opened ?? TimeSpan.MaxValue)" CellText="@(row => row.Closed is { } closed ? Lengths.Text(closed - row.Opened) : "Still going")" />
+                <QuasarTableColumn T="UniverseLag" Title="Reason" Sortable="false" CellText="@(row => row.Reason)" CellClass="@(_ => "monitor-wrap")" />
+                <QuasarTableColumn T="UniverseLag" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                    <CellTemplate Context="row"><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" aria-label="@("Open the incident on " + row.Node)" OnClick="@(() => OnIncident.InvokeAsync(row))">Open</QuasarButton></CellTemplate>
+                </QuasarTableColumn>
+            </HeaderContent>
+        </QuasarTable>
+    }
+</ClientCharts>
+
+@code {
+    private const int ChartRefreshMs = 5000;
+
+    private IReadOnlyList<FleetServer> _nodes = [];
+    private IReadOnlyList<UniverseGrid> _grids = [];
+    private IReadOnlyList<UniversePlayer> _players = [];
+    private IReadOnlyList<UniverseLag> _lag = [];
+    private FleetServer? _slowest;
+
+    /// <summary>Told which node was clicked, by its id.</summary>
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+
+    /// <summary>Told which node's lag to open.</summary>
+    [Parameter] public EventCallback<UniverseLag> OnIncident { get; set; }
+
+    protected override string Operation => MonitorOperations.UniverseRead;
+
+    protected override object Request => new UniverseRequest(ServerId);
+
+    protected override void ServerChanged()
+    {
+        _nodes = [];
+        _grids = [];
+        _players = [];
+        _lag = [];
+        _slowest = null;
+    }
+
+    protected override Task ArrivedAsync(UniverseView view)
+    {
+        _nodes = Kept(_nodes, view.Nodes);
+        _grids = Kept(_grids, view.Costliest);
+        _players = Kept(_players, view.Online);
+        _lag = Kept(_lag, view.Lag);
+        _slowest = view.Nodes.Where(node => node.RecentSim.HasValue).MinBy(node => node.RecentSim);
+        return Task.CompletedTask;
+    }
+
+    // A table draws itself again for a new list, so one that says the same as before is left alone.
+    private static IReadOnlyList<T> Kept<T>(IReadOnlyList<T> shown, IReadOnlyList<T> latest) => shown.SequenceEqual(latest) ? shown : latest;
+
+    private static string Count(long? value) => value is { } count ? PageText.Count(count) : "-";
+}

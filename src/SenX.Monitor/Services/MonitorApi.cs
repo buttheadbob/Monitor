@@ -10,9 +10,10 @@ namespace SenX.Monitor.Services;
 
 /// <summary>
 /// The public API other plugins get from Quasar's services. Everything here turns Monitor's own types
-/// into the public ones, so those stay free to change. Only a run reaches a game server. Events go
-/// through one queue, so a slow or broken plugin can't hold up collection, and the queue drops the
-/// oldest if it's left behind. Nothing here is built until a plugin asks for it.
+/// into the public ones, so those stay free to change. Only measuring, the patch list and a search for
+/// methods reach a game server. Events go through one queue, so a slow or broken plugin can't hold up
+/// collection, and the queue drops the oldest if it's left behind. Nothing here is built until a plugin
+/// asks for it.
 /// </summary>
 public sealed class MonitorApi : IMonitorApi
 {
@@ -81,7 +82,7 @@ public sealed class MonitorApi : IMonitorApi
     /// </summary>
     internal void NoteRequest(string requestedBy, string what) => _logger.LogNote("{RequestedBy} asked Monitor to {What}.", requestedBy, what);
 
-    public int Version => 5;
+    public int Version => 6;
 
     public IMonitorTools For(string server) => ToolsFor(server);
 
@@ -291,6 +292,7 @@ public sealed class MonitorApi : IMonitorApi
     internal static MonitorWorldPoint ToWorld(DateTime time, HistoryCensus row) =>
         new(time, row.OnlinePlayers, row.Grids, row.Blocks, row.Pcu, row.PingMean)
         {
+            MayHoldCopies = row.Ownership == HistoryOwnership.Unknown || row.KnownPlayers == null,
             ConcealedGrids = row.ConcealedGrids,
             ConcealedBlocks = row.ConcealedBlocks,
             StaticGrids = row.StaticGrids,

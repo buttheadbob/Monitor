@@ -1,111 +1,114 @@
 # Lag from a slow script
 
-Programmable block scripts are one of the most common causes of lag, because a player can write a script that does a lot of work and then forget about it. Monitor times every programmable block on its own, so a slow script has a name.
+**In short:** find the programmable block that costs the most, see whether it is slow all the time or only now and then, and find out who to ask.
 
-## Find the scripts
+A programmable block runs a script that a player wrote or copied. The game runs scripts on the [game thread](Glossary), so a slow one makes every player wait. Monitor times each programmable block on its own.
+
+## On this page
+
+- [Is it this kind of lag?](#is-it-this-kind-of-lag)
+- [Find the script](#find-the-script)
+- [What the numbers mean](#what-the-numbers-mean)
+- [Find who owns it](#find-who-owns-it)
+- [What to do about it](#what-to-do-about-it)
+- [A script is not counted in its grid](#a-script-is-not-counted-in-its-grid)
+
+## Is it this kind of lag?
+
+It probably is when you see one or more of these:
+
+- On the **Overview** tab, the **Session components** band is the biggest.
+- The server stutters on a regular beat, for example every few seconds.
+- The **Grids** list is almost empty, but the server is slow.
+- The **Mods** tab has a large row **Mod: unnamed**, and its part is `MyIngameScriptComponent`. That is the part of the game that runs scripts.
+
+## Find the script
+
+**On the page:**
+
+1. Open the **Costs** tab.
+2. Under **List**, pick **Scripts**. You see the costliest scripts now, a chart of them over time, and a table.
+3. Read the top rows. Each one is written `'block name' in 'grid name'`.
+4. To be sure, open the **Runs** tab and click **Start run**. After 10 seconds, read the **Scripts** list in the result.
+
+![The Costs tab with the list Scripts. A ring chart and a line chart show the costliest scripts, and the table below has pb-instant at 1.22 main ms per frame with a peak of 19.70.](images/costs-scripts.png)
+
+*The Scripts list on a test server. Two scripts cost about 1.2 ms per frame each. Their **Peak ms** is over 18, and they run only about once in ten frames (**Calls/f** 0.1).*
+
+**In chat:**
 
 ```text
 !monitor scripts
 ```
 
-This times every call for 10 seconds, then lists the costliest programmable blocks. Each row is written `'block name' in 'grid name'`. From the example server:
-
-```text
-### Scripts
-`Measured ` **10.0 s**
-`Frames ` **601**
-`Sim speed ` **1.00**
-`Frame avg ` **6.75 ms**
-`Frame worst ` **17.18 ms**
-> `Main Frame Work Peak On` Script
-> `1.20 17.8% 0.00 13.75 M` 'pb-zone-instant' in 'pb-zone-safe'
-> `1.20 17.8% 0.00 12.70 M` 'pb-instant' in 'pb-instant'
-> `0.61 9.1% 0.00 0.95 M` 'pb-average' in 'pb-average'
-> `0.15 2.2% 0.00 1.93 M` 'pb-zone-open' in 'pb-zone-open'
-> `0.15 2.2% 0.00 1.72 M` 'pb-caller-slow' in 'pb-caller'
-> `0.15 2.2% 0.00 1.90 M` 'pb-zone-slow' in 'pb-zone-safe'
-> `0.15 2.2% 0.00 1.75 M` 'pb-single' in 'pb-single'
-> `0.15 2.2% 0.00 2.09 M` 'pb-outlier' in 'pb-average'
-> `0.06 0.9% 0.00 0.68 M` 'pb-combined-3' in 'pb-combined'
-> `0.06 0.9% 0.00 0.81 M` 'pb-combined-1' in 'pb-combined'
-```
-
-**Main** is how much each script costs in every frame, on average. **Frame** is that as a share of the frame. **Peak** is the slowest single run of that script, in ms.
-
-## Read Main and Peak together
-
-The two numbers together tell you what kind of slow script you have.
-
-**A steady script.** `pb-average` has Main 0.61 and Peak 0.95. Its slowest run is only a little more than its average, so it costs about 0.6 ms in every frame. It never hurts one frame badly, but it takes 9% of the frame all the time. Fix it by making it do less, or run less often.
-
-**A spiky script.** `pb-instant` has Main 1.20 and Peak 12.70. Its slowest run is ten times its average, so it cannot be running every frame. It runs now and then, and one run takes 12.7 ms, which is most of a whole frame (16.7 ms). Players can see a stutter each time it runs. Its average looks harmless, and the Peak is what shows the problem.
-
-**A script that is slow only now and then.** `pb-outlier` has Main 0.15 and Peak 2.09. Its slowest run is about 14 times its average, so most runs are far faster than the worst one. If sim speed dips on a regular beat, look at the Peak column for the script with the biggest Peak compared with its Main.
-
-A good habit: after you find the script with the biggest Main, also look down the list for the biggest Peak. They are often two different scripts.
-
-## Many small scripts
-
-`pb-combined-1` and `pb-combined-3` each cost 0.06 ms, which is nothing alone. The grid `pb-combined` holds six scripts like them. Six scripts at 0.06 ms is 0.36 ms for one grid. When a grid has many programmable blocks, add up its rows.
-
-To list only the scripts of one grid or one player:
+This times every call for 10 seconds and lists the 10 costliest scripts. For more rows, add `--top=30`. The most is 50. To list the scripts of one grid or one player:
 
 ```text
 !monitor scripts --grid=ID
 !monitor scripts --player=NAME
 ```
 
-You get a grid's id from `!monitor grids --details`, shown as `#510000000000000059` after the grid's name.
+## What the numbers mean
 
-## Who owns it
+- **Main ms/f** is what the script costs in every frame, on average.
+- **Peak ms** is its slowest single run.
+- **Calls/f** is how often it runs. 1 is every frame. 0.1 is about once in ten frames.
 
-Once you know the script, find out who to ask.
+Read Main and Peak together. They tell you what kind of slow script you have. These examples are from the picture above.
 
-```text
-!monitor grids --details
-```
+| Kind | Main | Peak | What players feel |
+|---|---|---|---|
+| **Steady**, like `pb-average` | 0.65 | 2.52 | It takes a little from every frame. It runs in every frame, so the cost never stops. |
+| **Spiky**, like `pb-instant` | 1.22 | 19.70 | Most frames are fine. When it runs, it can take longer than a whole frame (16.7 ms), so the game stutters. |
+| **Small** | 0.07 | 1.77 | Nothing. But six of them on one grid add up. |
 
-```text
-> `0.00 0.0% 0.00 0.02 M+W` pb-single #510000000000000059 (LivePlayer [<no faction>])
-> `0.00 0.0% 0.00 0.01 M+W` pb-caller #510000000000000056 (LiveCaller [<no faction>])
-> `0.00 0.0% 0.00 0.01 M+W` pb-unowned #510000000000000087 (no owners)
-```
+> **Tip:** The script with the biggest Main and the one with the biggest Peak are often two different scripts. Click the **Peak ms** heading to put the biggest Peak first.
 
-Each grid shows its id, its owner and its faction. A grid with no owner reads `(no owners)`. An admin in the game can add `--gps` to `!monitor grids`, and Monitor sends GPS markers for the grids in the list. Remove them again with `!monitor cleangps`. A list shows 10 rows. Add `--top=30` to see more, up to 50.
+Does one grid have many programmable blocks? Add up its rows. In the picture, the grid `pb-combined` has several small scripts of about 0.07 ms each.
+
+## Find who owns it
+
+You know the grid's name from the row. Now find its owner:
+
+- **On the page:** in Quasar, open **Entities** and type the grid's name in the search field. The table has an **Owner** column.
+- **In chat:** type `!monitor grids --details --top=50`. Each grid shows its id after `#`, then its owner and faction. A grid nobody owns shows `(no owners)`. If the grid isn't in the list, use the **Entities** page.
+
+An admin in the game can type `!monitor grids --gps --top=50` to get GPS markers for the grids in the list. `!monitor cleangps` removes them.
+
+## What to do about it
+
+1. **Tell the owner.** Name the block and the grid, and give them the row with its numbers. They may not know the script is slow.
+2. **Ask them to run it less often.** A script that runs in every frame can often run every 10 or 100 frames instead.
+3. **Ask them to split the work.** A script with a big Peak does too much in one go. It can do a part of the work in each run.
+4. **Turn the block off for a moment** and measure again. If the lag stops, you have your proof.
+5. **Compare.** On the **Runs** tab, open the new run and click **Compare** next to the old one.
+
+Players can check their own scripts with `!monitor test`. Send them to [Check your own grids](Lag-your-own-grids).
+
+A script can also make a lot of memory garbage, which makes the game pause later. See [Lag from memory and garbage collection](Lag-memory-and-gc).
 
 ## A script is not counted in its grid
 
-This surprises people, so look at it once. The grid list does not show the cost of a script that runs on its own schedule (a script set to run every 1, 10 or 100 ticks). From the same run as the list above:
+A script that runs by itself on a schedule (every 1, 10 or 100 frames) does **not** show in its grid's cost. The game runs these scripts from its own script component, and not from the grid.
 
-```text
-!monitor grids
-> `Main Frame Work Peak On` Grid
-> `0.01 0.1% 0.00 0.05 M` rotor-parent-2
-> `0.00 0.0% 0.00 0.02 M+W` pb-single
-```
+An example from the test server: the script `pb-instant` costs 1.22 ms per frame in the **Scripts** list. The grid it sits on costs 0.01 ms in the **Grids** list.
 
-The grid `pb-single` reads 0.00, while its script `pb-single` costs 0.15 ms in the Scripts list. The game runs those scripts from its own script component, not from the grid's update, so the time lands in the Scripts list. In `!monitor mods` it is under **Mod: unnamed**, as the part `MyIngameScriptComponent`.
+So:
 
-So when the frame is slow and the grid list looks empty, check `!monitor scripts`. Do not add the script list to the grid list.
+- When the server is slow and the **Grids** list looks empty, look at **Scripts**.
+- Don't add the two lists together.
 
-## Where else a script shows
-
-Look at where the same cost appears in other lists, so you can recognise it when you meet it first in one of them:
+<details><summary>Where the same time shows in other lists</summary>
 
 | List | What you see |
 |---|---|
-| `!monitor session` | `MySector` takes most of the frame here, and its time is almost the same as the scripts' time. |
-| `!monitor mods` | **Mod: unnamed**, with `MyIngameScriptComponent` under it. |
-| `!monitor scripts` | The scripts by name. This is the list to use. |
-| `!monitor status` | **Session** and **Components** are large, and Physics and Entities are small. |
+| **Scripts** (`!monitor scripts`) | The scripts by name. Use this one. |
+| **Session components** (`!monitor session`) | `MySector` is large. Script time is inside it. |
+| **Mods and plugins** (`!monitor mods`) | **Mod: unnamed**, with the part `MyIngameScriptComponent` |
+| `!monitor status` | **Session** and **Components** are large, while Physics and Entities are small |
 
-## What it allocates
+</details>
 
-A script can also make memory garbage, which later causes a pause. That needs the Advanced measurement **Who allocates**, which is off until you turn it on. See [Lag from memory and garbage collection](Lag-memory-and-gc).
+---
 
-## What to do next
-
-- Tell the owner which script it is, and show them its row. A script that must run every tick can often run every 10 or 100 ticks. A script that does a large task in one run can split it over several runs.
-- In Quasar, the **Entities** page has a **Profile** button next to each grid. It times that one grid for 10 seconds.
-- To see what a script spends its time on, see [Look inside a method](Lag-look-inside).
-- To see whether the script was always like this, use the **Compare** tab, or see [Lag that comes and goes](Lag-comes-and-goes).
+**Next:** [Lag from a grid or a player](Lag-slow-grid) · **See also:** [Find lag](Find-lag), [Check your own grids](Lag-your-own-grids), [Commands](Commands)

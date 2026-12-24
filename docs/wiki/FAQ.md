@@ -1,58 +1,118 @@
 # FAQ
 
+**In short:** short answers to common questions about Monitor. Is your problem a message or an error? Then use [Troubleshooting](Troubleshooting).
+
+## On this page
+
+- [What it costs your server](#what-it-costs-your-server)
+- [What you need](#what-you-need)
+- [Reading the numbers](#reading-the-numbers)
+- [Players](#players)
+- [Privacy and safety](#privacy-and-safety)
+- [Updates, plugins and help](#updates-plugins-and-help)
+
+## What it costs your server
+
 ### Does Monitor slow down my server?
 
-Very little, and Monitor shows how much. `!monitor status` shows what the always-on frame tree costs under "Own cost", and what background detail costs under "Detail timing". Background detail keeps each group's timing to about 2% of a frame: a group that costs more is sampled on its next turn.
+Very little, and Monitor shows you how much. Type `!monitor status`. **Own cost** is what the measuring that is always on costs. **Detail timing** is what the background detail costs. Monitor aims to keep that to about 2% of a [frame](Glossary#frame).
 
-Runs and `everything` time every call, so they cost more while they last. Every run reply says how much timing added.
+A [run](Glossary#run) times every call, so it costs more while it goes. Every run says how much it added. The setting `everything` also times every call, all the time.
 
 ### Does Monitor cause garbage collection pauses?
 
-No. The measuring code keeps its data in arrays it allocates once, when the world is ready, and reuses for as long as the server runs, so its own work creates no garbage while it runs. The runtime itself can allocate a few hundred bytes to a few kilobytes on that thread once or twice in a day, which Monitor's day-long test allows for. Who allocates gets its arrays the first time you turn it on, and keeps them.
+No. A garbage collection is when .NET stops the game for a moment to clean up memory. Monitor sets its memory aside once, when the world is ready, and uses it again and again. So its measuring makes nothing to clean up.
+
+<details>
+<summary>The exact limits</summary>
+
+The .NET runtime itself can allocate a few hundred bytes to a few kilobytes on that thread once or twice in a day. Monitor's day-long test allows for that. **Who allocates** gets its memory the first time you turn it on, and keeps it.
+
+</details>
 
 ### Does Monitor write to the server's disk?
 
-The Magnetar plugin writes no files of its own. On a standalone Magnetar server, Magnetar keeps the state that plugins share in its `PluginState` folder (`records.json` and `owner.lock`), because Monitor offers its API to other plugins there. Quasar writes history to its own `monitor` folder.
+The Magnetar plugin writes no files of its own. On a server that isn't part of a Quasar cluster, Magnetar keeps two small files in its `PluginState` folder, `records.json` and `owner.lock`, because other plugins can ask Monitor for data.
+
+Quasar writes the history to the `monitor` folder in its data folder.
+
+## What you need
 
 ### Do I need Quasar?
 
-No. Without Quasar, every chat command works and the server keeps about one hour of history in memory. Quasar adds charts, history for up to 7 days, incidents, Discord alerts and the All servers view.
+No. Without Quasar every chat command works, and the server keeps about one hour of history in memory.
+
+With Quasar you also get the Monitor page with charts, up to 7 days of history, [incidents](Lag-alerts-and-incidents), [Discord alerts](Discord-alerts), the [All servers view](All-servers-view) and, for a cluster, the [Universe view](Universe-view).
+
+### Can I install it from MagnetarHub or QuasarHub?
+
+No. Monitor isn't listed there. [Install](Install) shows how to install it from its source files.
 
 ### Does it work on Linux?
 
-Monitor is built for Magnetar Interim servers on Linux, and for Legacy and Interim on Windows. On Linux it reads the game thread's CPU time with the system calls the README's security notes list.
+Yes, with Magnetar Interim. On Windows it works with Legacy and Interim.
 
 ### Does it work with Torch?
 
-A Torch build exists as source code, but it is not supported and gets no new features. Quasar and Magnetar are the supported platforms.
+There is a Torch version as source code, but it isn't supported and gets no new features. Use Quasar and Magnetar.
+
+## Reading the numbers
 
 ### Which number should I look at first?
 
-**Main**. It is time on the game thread, and only that time slows a frame. Then look at **Frame**, its share of the frame. See [Thread tracking](Thread-tracking).
+**Main**. It is time on the [game thread](Glossary#game-thread), and time there is what slows the game. Then look at **Frame**, its share of the frame. See [Thread tracking](Thread-tracking).
 
 ### Why does a grid show more Work than a whole frame?
 
-Work is added up over all worker threads, which run at the same time. Eight workers each busy for 3 ms make 24 ms of Work in one frame.
+**Work** is added up over all worker threads, which run at the same time. Eight workers that are each busy for 3 ms make 24 ms of Work in one frame.
 
 ### What is the difference between background numbers and a run?
 
-Background numbers measure one group of related work at a time, for almost no cost. They are good for trends. A run times every call for a few seconds. It is exact, and it is the way to find what causes lag.
+| Background numbers | A run |
+|---|---|
+| Measured all the time | You start it, or Monitor does when it notices lag |
+| One group of related work at a time | Every call, for a few seconds |
+| Cost almost nothing | Costs more while it goes |
+| Good to see what changes over days | Exact. Good to find what causes lag |
 
 ### Why do the lists in `diagnose` add up to more than the frame?
 
-Some lists overlap. A script that runs on its own schedule is run by the game's script component, so its time is in "Top scripts" and not in its grid's row. Players and factions are another way to group the same grids. Compare rows inside one list, not across lists. See [Lag from a slow script](Lag-slow-script#a-script-is-not-counted-in-its-grid).
+Some lists count the same time in another way. Players and factions, for example, group the same grids again. Compare rows inside one list, not between lists.
+
+A script is also not counted in its grid. See [Lag from a slow script](Lag-slow-script#a-script-is-not-counted-in-its-grid).
 
 ### Why was a long freeze not reported?
 
-It was probably a join hitch, a spike right after a world save, or it came during the cooldown after an earlier trip. See [Troubleshooting](Troubleshooting#no-alert-although-the-server-lagged).
+It was probably one of these:
+
+- a [join hitch](Join-hitch);
+- a long frame just after a world save;
+- a freeze in the 5 minutes after an earlier alert.
+
+See [Troubleshooting](Troubleshooting#no-alert-although-the-server-lagged).
+
+## Players
 
 ### Can players see other players' grids?
 
-No. `!monitor mine` and `!monitor test` show only the player's own grids. A rank is a number such as "12/340", with no names.
+No. `!monitor mine` and `!monitor test` show only the player's own grids. A rank such as "12/340" has no names.
 
 ### Can players lag the server with `!monitor test`?
 
-Tests are limited: 5 seconds each, once every 10 minutes per player, a 1-minute gap between any two runs on the server, and no tests below sim speed 0.80. Admins can change these limits or turn the command off.
+Tests are limited. By default:
+
+- a test lasts 5 seconds;
+- a player can test once every 10 minutes;
+- after one player's test, everyone waits 1 minute for the next test;
+- there are no tests while sim speed is below 0.80.
+
+Admins can change these limits, apart from the 1 minute, or turn the command off. See [Settings](Settings#player-settings).
+
+### Who can see the Monitor page?
+
+Everyone who has a role in Quasar. See [Permissions](Permissions).
+
+## Privacy and safety
 
 ### Does Monitor collect IP addresses?
 
@@ -60,16 +120,22 @@ No.
 
 ### Is the Discord webhook address safe?
 
-Monitor never shows it on a page and never writes it to a log. It is stored in Quasar's `monitor/settings.json`, so protect that file. Posts always go to `discord.com`: only the webhook's id, token and thread are taken from the address.
+Monitor never shows it on a page and never writes it to a log. It is in `settings.json` in the `monitor` folder in Quasar's data folder, so keep that file private. Posts always go to `discord.com`.
+
+## Updates, plugins and help
 
 ### Does Monitor still work after a game update?
 
-Yes. A changed method is skipped and everything else keeps working, and `!monitor health` lists what was skipped. Developers check every patch site against the new game build with PatchCheck, a separate tool that does this without running a server, as [Install](Install#after-a-game-update) says.
+Yes. If the game changed a part that Monitor times, Monitor leaves out that part and measures the rest. `!monitor health` lists what it left out. See [Install](Install#after-a-game-update).
 
 ### Can I use Monitor's data in my own plugin?
 
-Yes. A Quasar plugin uses the API directly, and a server plugin on Magnetar asks through PluginSdk's message channel. See [API](API).
+Yes, in a Quasar plugin and in a Magnetar plugin. See [API](API).
 
 ### Where do I report a bug?
 
-At https://github.com/buttheadbob/Monitor/issues. See [Troubleshooting](Troubleshooting#still-stuck) for what to include.
+At https://github.com/buttheadbob/Monitor/issues. See [Troubleshooting](Troubleshooting#still-stuck) for what to write.
+
+---
+
+**Next:** [Troubleshooting](Troubleshooting) · **See also:** [Glossary](Glossary), [Comparison](Comparison), [Install](Install)

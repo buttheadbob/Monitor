@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SenX.Monitor\SenX.Monitor.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="SenX.Monitor.Ui.Tests" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(QuasarPluginAbstractionsAssembly)' != '' and Exists('$(QuasarPluginAbstractionsAssembly)')">

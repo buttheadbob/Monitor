@@ -1,0 +1,51 @@
+@* The latest figures of several servers, one row each. *@
+<QuasarTable T="FleetServer" Items="@Servers" RowKey="@(row => row.Id)" Label="Latest figures" ShowPager="false" Dense="true">
+    <HeaderContent>
+        <QuasarTableColumn T="FleetServer" Title="Server" SortBy="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))">
+            <CellTemplate Context="row">
+                <button type="button" class="monitor-entity-action" @onclick="@(() => OnPick.InvokeAsync(row.Id))">@row.Name</button>
+                @if (row.Problem is { } problem)
+                {
+                    <span class="monitor-hint">@problem</span>
+                }
+                else if (row.SimSpeed == null && !row.Idle)
+                {
+                    <span class="monitor-hint">Nothing collected yet.</span>
+                }
+            </CellTemplate>
+        </QuasarTableColumn>
+        @if (Nodes)
+        {
+            <QuasarTableColumn T="FleetServer" Title="Part" SortBy="@(row => row.Part ?? string.Empty)" CellText="@(row => row.Part ?? "-")" CellAttributes="@(_ => s_partHint)" />
+        }
+        <QuasarTableColumn T="FleetServer" Title="Sim speed" Align="QuasarAlign.End" SortBy="@(row => row.SimSpeed ?? -1d)" CellText="@(row => Maybe(row.SimSpeed, "0.00"))" />
+        <QuasarTableColumn T="FleetServer" Title="Available" Align="QuasarAlign.End" SortBy="@(row => row.AvailableMs ?? double.MinValue)" CellText="@(row => Maybe(row.AvailableMs, "0.0", " ms"))" />
+        <QuasarTableColumn T="FleetServer" Title="Frame p99" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.FrameP99Ms ?? -1d)" CellText="@(row => Maybe(row.FrameP99Ms, "0.0", " ms"))" />
+        <QuasarTableColumn T="FleetServer" Title="Players" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Players ?? -1L)" CellText="@(row => Count(row.Players))" />
+        <QuasarTableColumn T="FleetServer" Title="Ping" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PingMs ?? -1d)" CellText="@(row => Maybe(row.PingMs, "0.0", " ms"))" />
+        <QuasarTableColumn T="FleetServer" Title="Grids" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Grids ?? -1L)" CellText="@(row => Count(row.Grids))" />
+        <QuasarTableColumn T="FleetServer" Title="Blocks" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Blocks ?? -1L)" CellText="@(row => Count(row.Blocks))" />
+        <QuasarTableColumn T="FleetServer" Title="PCU" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Pcu ?? -1L)" CellText="@(row => Count(row.Pcu))" />
+        @if (Nodes)
+        {
+            <QuasarTableColumn T="FleetServer" Title="Copies" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.CopiedGrids ?? -1L)" CellText="@(row => Count(row.CopiedGrids))" CellAttributes="@(_ => s_copiesHint)" />
+        }
+    </HeaderContent>
+</QuasarTable>
+
+@code {
+    private static readonly Dictionary<string, object> s_partHint = new() { ["title"] = "How many parts of the world this node runs. An idle node runs none now: it's a spare, or nobody is near its part of the world. It has no sim speed then. The World Authority keeps what the nodes share, and runs no grids." };
+    private static readonly Dictionary<string, object> s_copiesHint = new() { ["title"] = "Copies this node holds of grids that other nodes run. They aren't in its grids, blocks or PCU." };
+
+    /// <summary>Adds what matters for the nodes of one cluster.</summary>
+    [Parameter] public bool Nodes { get; set; }
+
+    [Parameter, EditorRequired] public IReadOnlyList<FleetServer> Servers { get; set; } = [];
+
+    /// <summary>Told which server was clicked, by its id.</summary>
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+
+    private static string Maybe(double? value, string format, string unit = "") => value is { } number ? PageText.Num(number, format) + unit : "-";
+
+    private static string Count(long? value) => value is { } count ? PageText.Count(count) : "-";
+}

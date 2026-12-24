@@ -139,9 +139,9 @@ internal static class TargetTable
         Add(sandbox, Orchestrator, "DispatchOnceBeforeFrame", 0, EntityCall<OnceCall>("UpdateOnceBeforeFrame", 1, Site.EntityOnce));
 
         Add(sandbox, Orchestrator, "ParallelUpdateHandlerBeforeSimulation", 1,
-            Swap(Parallelizable, "UpdateBeforeSimulationParallel", 0, 1, Site.ParallelBefore, Generic(typeof(ParallelHooks), nameof(ParallelHooks.Run), typeof(ParallelBeforeCall))));
+            ParallelCall<ParallelBeforeCall>("UpdateBeforeSimulationParallel", Site.ParallelBefore));
         Add(sandbox, Orchestrator, "ParallelUpdateHandlerAfterSimulation", 1,
-            Swap(Parallelizable, "UpdateAfterSimulationParallel", 0, 1, Site.ParallelAfter, Generic(typeof(ParallelHooks), nameof(ParallelHooks.Run), typeof(ParallelAfterCall))));
+            ParallelCall<ParallelAfterCall>("UpdateAfterSimulationParallel", Site.ParallelAfter));
 
         Add(sandbox, Orchestrator, "ProcessInvokeLater", 0,
             Swap("System.Action", "Invoke", 0, 1, Site.InvokeLater, Hook(typeof(InvokeLaterHook), nameof(InvokeLaterHook.Invoke))));
@@ -263,8 +263,19 @@ internal static class TargetTable
         return parameters.Length >= 2 && parameters[0].ParameterType == typeof(IPacketData) && parameters[1].ParameterType == typeof(CallSite);
     }
 
+    private static bool Takes<TStandIn>(MethodInfo plugin) where TStandIn : struct, IStandIn => default(TStandIn).Use(plugin);
+
     private static CallTarget EntityCall<T>(string method, int expected, int site) where T : struct, IEntityCall =>
-        Swap(Entity, method, 0, expected, site, Generic(typeof(EntityHooks), nameof(EntityHooks.Run), typeof(T)));
+        new(Entity, method, 0, expected, CallSiteKind.Substitute, site, Generic(typeof(EntityHooks), nameof(EntityHooks.Run), typeof(T)))
+        {
+            StandIn = plugin => Takes<EntityStandIn<T>>(plugin) ? Generic(typeof(EntityHooks), nameof(EntityHooks.Run), typeof(EntityStandIn<T>)) : null,
+        };
+
+    private static CallTarget ParallelCall<T>(string method, int site) where T : struct, IParallelCall =>
+        new(Parallelizable, method, 0, 1, CallSiteKind.Substitute, site, Generic(typeof(ParallelHooks), nameof(ParallelHooks.Run), typeof(T)))
+        {
+            StandIn = plugin => Takes<ParallelStandIn<T>>(plugin) ? Generic(typeof(ParallelHooks), nameof(ParallelHooks.Run), typeof(ParallelStandIn<T>)) : null,
+        };
 
     private static CallTarget LogicCall<TCall, TSite>(string method)
         where TCall : struct, ILogicCall

@@ -341,6 +341,26 @@ public sealed class MonitorCollectorTests : IDisposable
     }
 
     [Fact]
+    public async Task Figures_from_before_a_server_went_away_are_out_of_date_until_it_sends_more()
+    {
+        Assert.False(_collector.OutOfDate(s_server));
+        await _collector.PullAsync(s_server, CancellationToken.None);
+        Assert.False(_collector.OutOfDate(s_server));
+        Assert.True(_collector.OutOfDate(s_server with { Id = "its replacement" }));
+
+        _collector.NoteGone([]);
+        Assert.True(_collector.OutOfDate(s_server));
+
+        await _collector.PullAsync(s_server, CancellationToken.None);
+        Assert.False(_collector.OutOfDate(s_server));
+
+        // Back, and still loading its world.
+        HistoryWriter.StartedUtcTicks = 0L;
+        await _collector.PullAsync(s_server, CancellationToken.None);
+        Assert.True(_collector.OutOfDate(s_server));
+    }
+
+    [Fact]
     public async Task A_second_pull_carries_on_from_the_first()
     {
         Seconds(3);

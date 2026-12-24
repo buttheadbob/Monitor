@@ -177,6 +177,7 @@ public sealed class MonitorTools : IMonitorServerApi
 
     private static MonitorRow ToRow(MonitorList list, StoredGroup row) => new(row.Name, ReplyBuilder.StableId(list, row.Key), row.MainMs, row.WorkerMs, row.PeakMs, row.CallsPerFrame, 1d)
     {
+        Thread = MonitorThreads.Of(row.MainMs, row.WorkerMs),
         BytesPerSecond = row.BytesPerSecond,
         Blocks = row.Blocks,
         Grids = row.Grids,

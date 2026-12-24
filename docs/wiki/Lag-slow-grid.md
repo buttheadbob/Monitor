@@ -1,135 +1,121 @@
 # Lag from a grid or a player
 
-A grid costs time in every frame: its blocks update, its physics run, its conveyors move items. Most grids cost almost nothing. A few cost a lot. Monitor ranks them, and it can rank the same time by block type, by player and by faction.
+**In short:** find the grid that costs the most, see which of its blocks are slow, and find out whose it is.
 
-## A quick look, with no run
+A grid is any ship or station. It costs time in every frame, because its blocks have work to do. Most grids cost almost nothing. A few can cost a lot. Monitor ranks grids, and it can rank the same time by block type, by player and by faction.
 
-You do not have to run a measurement to get a first idea. Monitor keeps background totals all the time, and `top` shows the latest:
+## On this page
 
-```text
-!monitor top grids
-```
+- [Is it this kind of lag?](#is-it-this-kind-of-lag)
+- [Find the grid](#find-the-grid)
+- [What the numbers mean](#what-the-numbers-mean)
+- [Find what is slow on that grid](#find-what-is-slow-on-that-grid)
+- [Look by player or faction](#look-by-player-or-faction)
+- [Grids that cost while their owner is offline](#grids-that-cost-while-their-owner-is-offline)
+- [What to do about it](#what-to-do-about-it)
 
-```text
-### Background grids
-*Taken 28 s ago. A run gives accurate numbers.*
-> `Main Work Peak On` Name
-> `0.01 0.00 0.04 M` rotor-parent-2
-> `0.00 0.00 0.02 M+W` pb-single
-> `0.00 0.00 0.03 M` planet-rotor-parent
-> `0.00 0.00 0.03 M+W` pb-light
-> `0.00 0.00 0.03 M` rotor-parent
-```
+## Is it this kind of lag?
 
-The note says how old the total is. These numbers are good for noticing a big grid. For exact numbers, run a measurement.
+It probably is when you see one or more of these:
 
-## The exact numbers
+- On the **Overview** tab, the **Entities** band is the biggest.
+- One grid stands far above the others in the **Grids** list.
+- One player is far above the others in the **Players** list.
+- The lag comes when a certain ship is near or in use.
 
-```text
-!monitor grids
-```
+> **Careful:** Two costs of a grid are in other lists. Scripts that run on a schedule are in the **Scripts** list. See [A script is not counted in its grid](Lag-slow-script#a-script-is-not-counted-in-its-grid). Physics is counted by cluster. See [Lag from physics](Lag-physics).
 
-This times every call for 10 seconds and lists the costliest grids. Add `--details` to see whose they are:
+## Find the grid
 
-```text
-!monitor grids --details
-```
+**On the page:**
 
-```text
-### Grids
-`Measured ` **10.0 s**
-`Frames ` **601**
-`Sim speed ` **1.00**
-`Frame avg ` **6.69 ms**
-> `Main Frame Work Peak On` Grid
-> `0.01 0.1% 0.00 0.05 M` rotor-parent-2 #510000000000000024 (LivePlayer [<no faction>])
-> `0.00 0.0% 0.00 0.02 M+W` pb-single #510000000000000059 (LivePlayer [<no faction>])
-> `0.00 0.0% 0.00 0.02 M` planet-rotor-parent #510000000000000047 (LivePlayer [<no faction>])
-> `0.00 0.0% 0.00 0.03 M` rotor-parent #510000000000000019 (LivePlayer [<no faction>])
-> `0.00 0.0% 0.00 0.01 M+W` pb-caller #510000000000000056 (LiveCaller [<no faction>])
-```
+1. Open the **Costs** tab. **List** already shows **Grids**.
+2. Read the top rows of the table. The costliest grid is first.
+3. Look at the chart **The costliest grids over time**. It shows whether a grid became expensive at some moment. Pick a longer **Range** at the top of the page to look further back.
+4. To be sure, open the **Runs** tab and click **Start run**. After 10 seconds, read the **Grids** list. It also shows each grid's owner and faction.
 
-Each row has the grid's name, its id after `#`, the owner, and the faction in brackets. A grid with no owner reads `(no owners)`.
+![The Costs tab with the list Grids. Both charts say there is nothing big enough to draw. The table starts with rotor-parent-2 at 0.04 main ms per frame.](images/costs-grids.png)
 
-How to read the columns:
+*A healthy Grids list on a test server. The costliest grid takes 0.04 ms per frame, so the charts say there is nothing to draw. On this server, no grid is a problem.*
 
-- **Main** is the cost in every frame. A grid at the top with a Main of 1 ms or more is worth a look.
-- **Peak** is the slowest single call for that grid. A grid with a small Main and a big Peak causes hitches.
-- **On** says where the time was spent. `M` is the game thread only. `M+W` is the game thread and worker threads. See [Thread tracking](Thread-tracking).
+**In chat:**
 
-On a busy server, one grid can be a large share of the frame. The example reply under "Diagnosis" on the [Commands](Commands#monitor-diagnose) page has a grid at 22.5% of the frame.
+| Type | What you get |
+|---|---|
+| `!monitor top grids` | The latest background total, at once, with no run |
+| `!monitor grids` | A 10-second run, then the 10 costliest grids |
+| `!monitor grids --details` | The same, with each grid's id, owner and faction |
+| `!monitor grids --gps` | The same, and GPS markers for you if you are in the game. `!monitor cleangps` removes them. |
 
-## What is it about that grid?
+## What the numbers mean
 
-Once you have one grid, ask what inside it costs. Use its id:
+- **Main ms/f** is what the grid costs in every frame. A frame has 16.7 ms for everything. A grid with 1 ms or more is worth a look.
+- **Work ms/f** is time on helper threads. It doesn't slow the frame by itself.
+- **Peak ms** is the slowest single call. A small Main with a big Peak causes stutters.
+- **Thread** says where the time was. See [Thread tracking](Thread-tracking).
 
-```text
-!monitor blocktypes --grid=510000000000000024
-!monitor blocks --grid=510000000000000024
-```
+## Find what is slow on that grid
 
-`blocktypes` groups the cost by the game's kind of block. The same run, without a filter, gives:
+**On the page, for one grid:**
 
-```text
-### Block types
-> `Main Frame Work Peak On` Block type
-> `0.02 0.2% 0.00 0.06 M` MyMotorStator
-> `0.00 0.0% 0.00 0.03 M` MyBatteryBlock
-> `0.00 0.0% 0.00 0.04 M` MyLandingGear
-> `0.00 0.0% 0.00 0.01 M` MyShipConnector
-> `0.00 0.0% 0.00 0.00 M` MyMotorSuspension
-```
+1. In Quasar's menu, open **Entities**. The column **ms/f** shows the cost of the 20 costliest grids. A dash means the grid isn't one of them.
+2. Find your grid. You can type its name in the search field.
+3. Click **Profile** in its row. You see "Measuring this grid for 10 seconds."
+4. Click **Open the Runs tab**. The page may show an older run at first. When the 10 seconds are over, a new row is at the top of the list. Click **View** in that row.
+5. Read **Block types** and **Block definitions** in the result.
 
-`blocks` is the same, by the exact block definition, so a large stator and a small stator are separate rows:
+![Quasar's Entities page after a click on Profile. The row of the grid pb-combined says Measuring this grid for 10 seconds, with the link Open the Runs tab.](images/entities-profile.png)
+
+*The Entities page on a test server, just after a click on **Profile** for the grid `pb-combined`.*
+
+**In chat,** with the id from `!monitor grids --details`:
 
 ```text
-### Block definitions
-> `Main Frame Work Peak On` Block
-> `0.02 0.3% 0.00 0.06 M` LargeStator
-> `0.00 0.0% 0.00 0.03 M` LargeBlockLandingGear
-> `0.00 0.0% 0.00 0.02 M` LargeBlockBatteryBlock
+!monitor blocktypes --grid=ID
+!monitor blocks --grid=ID
 ```
 
-A long list of one block type at the top, such as refineries, assemblers or rotors, tells you that many of them add up. The fix is usually fewer of them, or turning off ones that do nothing.
+If you sit at the controls of the grid, you can type `--this` in place of `--grid=ID`.
 
-## By player
+**The two lists:**
 
-```text
-!monitor players
-```
+- **Block types** groups blocks by the game's kind, such as `MyMotorStator` for rotors. The names are the game's code names.
+- **Block definitions** uses the exact block, such as `LargeStator`. A large rotor and a small rotor are two rows.
 
-```text
-**Top players**
-> `Main Frame Work Peak On` Player
-> `0.02 0.4% 0.01 0.13 M+W` LivePlayer (22 grids)
-> `0.00 0.0% 0.00 0.15 M+W` LiveRecent (4 grids)
-> `0.00 0.0% 0.00 0.04 M+W` Nobody (8 grids)
-> `0.00 0.0% 0.00 0.02 M+W` Space Pirates (3 grids)
-```
+![The Costs tab with the list Block types. MyMotorStator is at the top with 0.06 main ms per frame, 6 calls per frame.](images/costs-block-types.png)
 
-A player's cost is the cost of the blocks they own, over all their grids. A player with many grids can be at the top even when no single grid is. `Nobody` holds the grids no player owns. To see one player's grids, use `!monitor grids --player=NAME`.
+*The Block types list for the whole test server. Rotors (`MyMotorStator`) are at the top, with 0.06 ms per frame.*
 
-`!monitor factions` does the same for factions:
+A block type at the top doesn't have to be slow itself. There may just be many of them.
 
-```text
-**Top factions**
-> `Main Frame Work Peak On` Faction
-> `0.03 0.5% 0.01 0.15 M+W` <no faction> (36 grids)
-> `0.00 0.0% 0.00 0.02 M+W` SPRT (3 grids)
-```
+## Look by player or faction
 
-## Scripts are not in the grid's number
+A player with many small grids can cost more than one big ship.
 
-A programmable block that runs on its own schedule is not counted in its grid. In the lists above, the grid `pb-single` reads 0.00 while its script costs 0.15 ms. If a server is slow and the grid list looks innocent, check [`!monitor scripts`](Lag-slow-script#a-script-is-not-counted-in-its-grid).
+- **On the page:** on the **Costs** tab, pick **Players** or **Factions** under **List**.
+- **In chat:** `!monitor players` or `!monitor factions`. To see the grids of one player, type `!monitor grids --player=NAME`.
 
-## Grids that cost while nobody is online
+![The Costs tab with the list Players. LivePlayer is first with 0.09 main ms per frame, and a line chart shows that player over time.](images/costs-players.png)
 
-The **World** tab in Quasar has **Costing time while offline**: owners who are not online but whose grids still cost time. A grid that is never in use can still cost, and it is often the easiest to remove or to turn off.
+*The Players list on a test server. **Nobody** is the row for blocks that no player owns.*
 
-## Physics
+A player's cost is the cost of the blocks they own, on all grids.
 
-Part of a grid's cost is physics, and that is counted separately, by cluster. See [Lag from physics](Lag-physics).
+## Grids that cost while their owner is offline
 
-## Over time
+1. Open the **World** tab.
+2. Look for **Costing time while offline**, under the charts and the block type table.
 
-The **Costs** tab keeps these lists for as long as you keep history. Pick **Grids** in its list, and a line chart shows the top 6 over the range. That is how you see a grid that became expensive on Tuesday.
+It lists owners who are not online, but whose blocks still take time. It only looks at the 20 costliest owners. If the list isn't there, none of those 20 is offline.
+
+## What to do about it
+
+1. **Talk to the owner.** Give them the name of the grid and the block type at the top. Players can check their own grids with `!monitor mine` and `!monitor test`. See [Check your own grids](Lag-your-own-grids).
+2. **Have fewer of the block type at the top,** or turn off the ones that do nothing.
+3. **Check the scripts on the grid.** See [Lag from a slow script](Lag-slow-script).
+4. **Is the grid not used at all?** Ask the owner whether it can go.
+5. **Measure again** and compare. On the **Runs** tab, open the new run and click **Compare** next to the old one.
+
+---
+
+**Next:** [Lag from physics](Lag-physics) · **See also:** [Find lag](Find-lag), [Lag from a slow script](Lag-slow-script), [Grids and players example](Example-grids-and-players)

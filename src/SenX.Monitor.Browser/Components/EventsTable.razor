@@ -1,0 +1,15 @@
+@* What happened and when, newest first until the reader sorts it. *@
+<QuasarTable T="OverviewEvent" Items="@Events" Label="@Label" ShowPager="false" Class="monitor-events">
+    <HeaderContent>
+        <QuasarTableColumn T="OverviewEvent" Title="When" SortBy="@(row => row.Time)" CellText="@(row => Zone.When(row.Time))" CellClass="@(_ => "monitor-when")" />
+        <QuasarTableColumn T="OverviewEvent" Title="What" SortBy="@(row => row.Text)" CellText="@(row => row.Text)" />
+    </HeaderContent>
+</QuasarTable>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public IReadOnlyList<OverviewEvent> Events { get; set; } = [];
+
+    [Parameter, EditorRequired] public ReaderClock Zone { get; set; } = new();
+}

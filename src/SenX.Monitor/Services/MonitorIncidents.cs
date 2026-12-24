@@ -95,6 +95,9 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
 
     public const string EndedByRestart = "Server restarted";
 
+    /// <summary>What an incident on a cluster node is closed with when the node has no part of the world left to run.</summary>
+    public const string EndedIdle = "Node went idle";
+
     private const string IdFormat = "yyyyMMdd-HHmmss";
     private const int MostEvidence = 32;
 
@@ -105,6 +108,9 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
 
     // The longest hold time is 600 s, so this keeps enough seconds to tell what set off any trip.
     private static readonly TimeSpan s_recentRows = TimeSpan.FromSeconds(660);
+
+    // Seconds that follow each other can be a little apart, by the frame that ended the first.
+    private static readonly TimeSpan s_betweenSeconds = TimeSpan.FromSeconds(1);
 
     private readonly object _gate = new();
     private readonly FailureNotes _saveFailures = new(TimeSpan.FromMinutes(10));
@@ -126,19 +132,39 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
         public DateTime NextSave { get; set; }
 
         /// <summary>The latest seconds, to tell what a trip was. A pull can end just before the trip it brings.</summary>
-        public Queue<RecentSecond> Recent { get; } = new();
+        public List<RecentSecond> Recent { get; } = [];
+
+        /// <summary>
+        /// What has come and waits for something from before it. Only in memory: a trip is never here while it can still be
+        /// asked for again (see <see cref="BatchOrder"/>), and a Quasar that restarts loses only seconds, which it has stored.
+        /// </summary>
+        public List<Happening> Waiting { get; } = [];
     }
 
-    /// <summary>What a trip's guess needs of a second, which is far less than the whole row. Seconds are kept for 11 minutes, so the rest would add up.</summary>
-    internal readonly record struct RecentSecond(DateTime Time, double SimSpeed, uint FrameP95, uint FrameMax)
+    // In the order they count in at the same time: a trip comes from the second just before it.
+    private enum Happened
+    {
+        Second,
+        Trip,
+        Idle,
+    }
+
+    private readonly record struct Happening(DateTime Time, Happened What, RecentSecond Second = default, uint WorkerId = 0U, long WorkerStartedUtcTicks = 0L);
+
+    /// <summary>What an incident needs of a second, which is far less than the whole row. Seconds are kept for 11 minutes, so the rest would add up.</summary>
+    internal readonly record struct RecentSecond(DateTime Time, TimeSpan Length, double SimSpeed, uint FrameP95, uint FrameMax)
     {
         public RecentSecond(DateTime time, HistoryRollup row)
-            : this(time, row.SimSpeed, row.FrameP95, row.FrameMax)
+            : this(time, TimeSpan.FromTicks(row.WindowUnits), row.SimSpeed, row.FrameP95, row.FrameMax)
         {
         }
     }
 
-    /// <summary>Takes a batch of history: trips open incidents, and healthy seconds close them.</summary>
+    /// <summary>
+    /// Takes a batch of history: trips open incidents, and healthy seconds close them. Everything counts in the order it
+    /// happened, whatever order it came in. A backlog brings its seconds first and its trips last, and two stretches of
+    /// lag with a healthy hour between them would otherwise look like one.
+    /// </summary>
     public void Apply(string serverId, HistoryBatch batch)
     {
         var started = new DateTime(batch.StartedUtcTicks, DateTimeKind.Utc);
@@ -147,32 +173,28 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
         lock (_gate)
         {
             ServerState state = StateOf(serverId);
-            bool changed = false;
-            bool tripped = false;
 
             foreach (HistoryRollup row in batch.Rollups)
-                state.Recent.Enqueue(new RecentSecond(started.AddTicks(row.UnitsSinceStart), row));
-
-            if (state.Recent.Count > 0)
             {
-                DateTime newest = started.AddTicks(batch.Rollups.Count > 0 ? batch.Rollups[batch.Rollups.Count - 1].UnitsSinceStart : 0L);
-
-                while (state.Recent.Count > 0 && state.Recent.Peek().Time < newest - s_recentRows)
-                    state.Recent.Dequeue();
+                DateTime time = started.AddTicks(row.UnitsSinceStart);
+                state.Waiting.Add(new Happening(time, Happened.Second, new RecentSecond(time, row)));
             }
 
             foreach (HistoryMarker marker in batch.Markers)
             {
                 if (marker.Kind == HistoryMarkerKind.LagTripped)
-                {
-                    Trip(serverId, state, started.AddTicks(marker.UnitsSinceStart), marker.Value, batch.StartedUtcTicks, limits);
-                    changed = true;
-                    tripped = true;
-                }
+                    state.Waiting.Add(new Happening(started.AddTicks(marker.UnitsSinceStart), Happened.Trip, WorkerId: marker.Value, WorkerStartedUtcTicks: batch.StartedUtcTicks));
             }
 
-            foreach (HistoryRollup row in batch.Rollups)
-                changed |= Second(serverId, state, row, started.AddTicks(row.UnitsSinceStart), limits);
+            // An idle node sends no seconds, so it would never be seen to recover.
+            foreach (HistoryCensus census in batch.Census)
+            {
+                if (census.NothingToRun)
+                    state.Waiting.Add(new Happening(started.AddTicks(census.UnitsSinceStart), Happened.Idle));
+            }
+
+            long whole = BatchOrder.WholeUntil(batch);
+            bool changed = Take(serverId, state, whole == long.MaxValue ? DateTime.MaxValue : started.AddTicks(whole), limits, out bool tripped);
 
             // Every row counts as a change while one's open, and writing all of it each pull would cost the most
             // during the worst lag, which on Torch is in the game's own process.
@@ -186,15 +208,70 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
         }
     }
 
+    // Everything up to a time, in the order it happened. True when the open incident may have changed.
+    private bool Take(string serverId, ServerState state, DateTime until, TriggerSettings limits, out bool tripped)
+    {
+        bool changed = false;
+        tripped = false;
+
+        if (state.Waiting.Count == 0)
+            return false;
+
+        List<Happening> due = state.Waiting.Where(happening => happening.Time <= until).OrderBy(happening => happening.Time).ThenBy(happening => happening.What).ToList();
+        state.Waiting.RemoveAll(happening => happening.Time <= until);
+
+        foreach (Happening happening in due)
+        {
+            switch (happening.What)
+            {
+                case Happened.Second:
+                    state.Recent.Add(happening.Second);
+                    changed |= Second(serverId, state, happening.Second, limits);
+                    break;
+                case Happened.Trip:
+                    Trip(serverId, state, happening.Time, happening.WorkerId, happening.WorkerStartedUtcTicks, limits);
+                    changed = true;
+                    tripped = true;
+                    break;
+                case Happened.Idle when state.Open is { } open && happening.Time >= open.Opened:
+                    Close(serverId, state, open, happening.Time, EndedIdle);
+                    break;
+            }
+        }
+
+        if (state.Recent.Count > 0)
+        {
+            DateTime oldest = state.Recent[state.Recent.Count - 1].Time - s_recentRows;
+            state.Recent.RemoveAll(second => second.Time < oldest);
+        }
+
+        return changed;
+    }
+
     /// <summary>A restarted server's incident is over, whatever state it was in.</summary>
     public void ServerRestarted(string serverId, long startedUtcTicks)
     {
         lock (_gate)
         {
             ServerState state = StateOf(serverId);
+            var started = new DateTime(startedUtcTicks, DateTimeKind.Utc);
 
+            // What it still waited for can't come any more.
+            Take(serverId, state, DateTime.MaxValue, settings.Triggers, out _);
+
+            // A replacement can have started before the lag did, and lag can't end before it begins.
             if (state.Open is { } open)
-                Close(serverId, state, open, new DateTime(startedUtcTicks, DateTimeKind.Utc), EndedByRestart);
+                Close(serverId, state, open, started > open.Opened ? started : open.Opened, EndedByRestart);
+        }
+    }
+
+    /// <summary>Lets go of a server whose history was deleted, so nothing of it is written again.</summary>
+    public void Forget(string serverId)
+    {
+        lock (_gate)
+        {
+            _servers.Remove(serverId);
+            _openSince.TryRemove(serverId, out _);
         }
     }
 
@@ -361,7 +438,7 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
             return;
         }
 
-        (string trigger, double? noticed) = Guess(state, time, limits);
+        (string trigger, double? noticed) = Guess(state.Recent, time, limits);
 
         string id = time.ToString(IdFormat, CultureInfo.InvariantCulture);
 
@@ -385,6 +462,10 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
             RunSeconds = limits.RunSeconds,
         };
 
+        // The seconds that set it off are part of the lag, or the lowest sim speed could be higher than the one that was noticed.
+        foreach (RecentSecond row in SetOff(state.Recent, time, limits))
+            Worsen(incident, row.SimSpeed, row.FrameMax);
+
         state.Incidents.Add(incident);
         state.Open = incident;
         state.FirstGood = null;
@@ -396,59 +477,77 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
     /// What most likely set off a trip, from the seconds before it, the same way the worker decides. The marker doesn't
     /// say, and the evidence takes a while, so this is what an alert can say straight away.
     /// </summary>
-    internal static (string Trigger, double? Value) Guess(IEnumerable<RecentSecond> recent, DateTime time, TriggerSettings limits)
+    private static (string Trigger, double? Value) Guess(IReadOnlyList<RecentSecond> recent, DateTime time, TriggerSettings limits)
     {
-        // The trip comes at the end of a second, so the row for it can carry a time a little after the marker's.
-        DateTime from = time.AddSeconds(-(limits.Seconds + 1));
-        DateTime until = time.AddSeconds(1);
+        List<RecentSecond> seconds = SetOff(recent, time, limits);
 
-        int count = 0;
-        int lowSim = 0;
-        int slowFrames = 0;
-        RecentSecond last = default;
-        RecentSecond? spike = null;
-
-        foreach (RecentSecond row in recent)
-        {
-            if (row.Time <= from || row.Time > until)
-                continue;
-
-            count++;
-            last = row;
-
-            if (row.SimSpeed < limits.SimBelow)
-                lowSim++;
-
-            if (limits.FrameP95AboveMs > 0d && row.FrameP95 / 10000d > limits.FrameP95AboveMs)
-                slowFrames++;
-
-            if (limits.SpikeMs > 0d && row.FrameMax / 10000d > limits.SpikeMs)
-                spike = row;
-        }
-
-        if (count == 0)
+        if (seconds.Count == 0)
             return (string.Empty, null);
 
-        int needed = Math.Max(1, Math.Min(limits.Seconds, count) - 1);
+        RecentSecond last = seconds[0];
 
-        if (lowSim >= needed)
+        if (IsSpike(last, limits) && (seconds.Count < limits.Seconds || !IsSlow(last, limits)))
+            return ("Spike", last.FrameMax / 10000d);
+
+        if (last.SimSpeed < limits.SimBelow)
             return ("SimSpeed", last.SimSpeed);
 
-        if (slowFrames >= needed)
-            return ("FrameTime", last.FrameP95 / 10000d);
-
-        return spike is { } found ? ("Spike", found.FrameMax / 10000d) : (string.Empty, null);
+        return IsSlow(last, limits) ? ("FrameTime", last.FrameP95 / 10000d) : (string.Empty, null);
     }
 
-    private static (string Trigger, double? Value) Guess(ServerState state, DateTime time, TriggerSettings limits) => Guess(state.Recent, time, limits);
+    private static bool IsSlow(RecentSecond row, TriggerSettings limits) =>
+        row.SimSpeed < limits.SimBelow || (limits.FrameP95AboveMs > 0d && row.FrameP95 / 10000d > limits.FrameP95AboveMs);
 
-    private bool Second(string serverId, ServerState state, HistoryRollup row, DateTime time, TriggerSettings limits)
+    private static bool IsSpike(RecentSecond row, TriggerSettings limits) => limits.SpikeMs > 0d && row.FrameMax / 10000d > limits.SpikeMs;
+
+    /// <summary>
+    /// The seconds a trip was decided on, newest first. The worker writes the marker right after the second that set it off.
+    /// Before that one, only the slow ones in a row count, up to as many as it takes, and none before a spike do.
+    /// </summary>
+    private static List<RecentSecond> SetOff(IReadOnlyList<RecentSecond> recent, DateTime time, TriggerSettings limits)
     {
+        var seconds = new List<RecentSecond>();
+
+        for (int index = recent.Count - 1; index >= 0; index--)
+        {
+            RecentSecond row = recent[index];
+
+            if (row.Time > time)
+                continue;
+
+            // A second can be long, when a frame in it was, so it's how long it lasted that says which came right before it.
+            DateTime next = seconds.Count == 0 ? time : seconds[seconds.Count - 1].Time - seconds[seconds.Count - 1].Length;
+
+            if (next - row.Time > s_betweenSeconds || (seconds.Count > 0 && !IsSlow(row, limits)))
+                break;
+
+            seconds.Add(row);
+
+            if (seconds.Count >= limits.Seconds || !IsSlow(row, limits))
+                break;
+        }
+
+        // Too few slow ones in a row to set it off, so the long frame in the last did.
+        if (seconds.Count > 1 && seconds.Count < limits.Seconds && IsSpike(seconds[0], limits))
+            seconds.RemoveRange(1, seconds.Count - 1);
+
+        return seconds;
+    }
+
+    private static void Worsen(StoredIncident incident, double simSpeed, uint frameMax)
+    {
+        incident.LowestSim = Math.Min(incident.LowestSim, simSpeed);
+        incident.WorstFrameMs = Math.Max(incident.WorstFrameMs, frameMax / 10000d);
+    }
+
+    private bool Second(string serverId, ServerState state, RecentSecond row, TriggerSettings limits)
+    {
+        DateTime time = row.Time;
+
         if (state.Open is not { } open || time < open.Opened)
             return false;
 
-        open.LowestSim = Math.Min(open.LowestSim, row.SimSpeed);
-        open.WorstFrameMs = Math.Max(open.WorstFrameMs, row.FrameMax / 10000d);
+        Worsen(open, row.SimSpeed, row.FrameMax);
 
         // The same recovery the worker waits for before it can trip again, so an incident ends where the next one can begin.
         double recoverAbove = open.RecoverAbove > 0d ? open.RecoverAbove : limits.RecoverAbove;

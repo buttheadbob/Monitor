@@ -2,7 +2,7 @@
 // hover, click, drag, key, evaluate), and adds axe(), which scans the page with axe-core for accessibility problems.
 import { chromium, firefox, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -12,8 +12,9 @@ export const sleepMs = sleep;
 const engines = { chromium, firefox, webkit };
 
 export async function launch(outDir, width = 1500, height = 1000) {
+    const name = process.env.MONITOR_LIVE_BROWSER || "chromium";
+    if (!Object.hasOwn(engines, name)) throw new Error(`MONITOR_LIVE_BROWSER is '${name}', not one of ${Object.keys(engines).join(", ")}`);
     mkdirSync(outDir, { recursive: true });
-    const name = process.env.BROWSER ?? "chromium";
     const browser = await engines[name].launch();
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
     const page = await context.newPage();
@@ -47,6 +48,10 @@ export async function launch(outDir, width = 1500, height = 1000) {
         url: () => page.url(),
         async go(path, wait = 3500) {
             await page.goto(path.startsWith("http") ? path : BASE + path, { waitUntil: "load" });
+            // Quasar's pages run in the browser, and the first one loads the runtime before it shows anything.
+            const ready = /^\/monitor(\?|$)/.test(path) ? ".monitor-surface" : path === "/chat" ? ".chat-console-card" : null;
+            if (ready) await page.locator(ready).first().waitFor({ timeout: 90000 })
+                .catch(() => { throw new Error(`${path} never showed ${ready}. The browser is at ${page.url()}`); });
             await sleep(wait);
             // Quasar's first-run question about administrator access sits over every page until it is answered.
             if (await page.evaluate(`document.body?.innerText.includes("Set up administrator access") ?? false`)) {
@@ -91,6 +96,22 @@ export async function launch(outDir, width = 1500, height = 1000) {
             await field.fill(String(value));
             await field.dispatchEvent("change");
             await field.blur();
+            return true;
+        },
+        // The same, for a field with this label, which has to be the whole label.
+        async fillLabel(label, value) {
+            const field = page.getByLabel(label, { exact: true });
+            if (await field.count() !== 1) return false;
+            await field.scrollIntoViewIfNeeded();
+            await field.fill(String(value));
+            await field.blur();
+            return true;
+        },
+        // Picks an entry by its text in the list with this label.
+        async pickLabel(label, text) {
+            const list = page.getByLabel(label, { exact: true });
+            if (await list.count() !== 1 || !(await list.locator("option").allInnerTexts()).some(entry => entry.trim() === text)) return false;
+            await list.selectOption({ label: text });
             return true;
         },
         // Scans the page, or the part of it that is Monitor's own, with axe-core. Serious and critical problems are returned so the tour can fail on

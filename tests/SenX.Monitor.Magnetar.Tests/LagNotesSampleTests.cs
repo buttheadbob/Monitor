@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using LagNotes;
 using PluginSdk.Clustering;
 using SenX.Monitor.Magnetar.Reporting;
+using SenX.Monitor.Magnetar.World;
 using Xunit;
 
 namespace SenX.Monitor.Magnetar.Tests;
@@ -27,7 +28,7 @@ public sealed class LagNotesSampleTests : IDisposable
     public LagNotesSampleTests()
     {
         _provider = new StandalonePluginProvider(_directory);
-        _messages = new MessageApi(() => _api);
+        _messages = new MessageApi(() => _api, new ClusterServices());
         _messages.Register(_provider, Api.MonitorTopics.PluginId);
     }
 

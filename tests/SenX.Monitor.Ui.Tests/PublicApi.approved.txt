@@ -1378,6 +1378,8 @@ SenX.Monitor.Api.MonitorTopics
 SenX.Monitor.Api.MonitorWorldPoint
   Boolean Equals(SenX.Monitor.Api.MonitorWorldPoint)
   Boolean Equals(System.Object)
+  Boolean MayHoldCopies
+  Boolean get_MayHoldCopies()
   Boolean op_Equality(SenX.Monitor.Api.MonitorWorldPoint, SenX.Monitor.Api.MonitorWorldPoint)
   Boolean op_Inequality(SenX.Monitor.Api.MonitorWorldPoint, SenX.Monitor.Api.MonitorWorldPoint)
   Double CpuPercent
@@ -1424,6 +1426,7 @@ SenX.Monitor.Api.MonitorWorldPoint
   Void set_CpuPercent(Double)
   Void set_Grids(Int64)
   Void set_ManagedMemoryMb(Double)
+  Void set_MayHoldCopies(Boolean)
   Void set_MemoryMb(Double)
   Void set_Pcu(Int64)
   Void set_PingMs(Double)

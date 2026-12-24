@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using SenX.Monitor.Browser.Data;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
 using Xunit;
@@ -634,14 +635,16 @@ public sealed class MonitorWebhooksTests : IDisposable
     }
 
     [Theory]
-    [InlineData("quasar.example", MonitorSettings.NotAWebAddress)]
-    [InlineData("/monitor", MonitorSettings.NotAWebAddress)]
-    [InlineData("ftp://quasar.example/", MonitorSettings.NotAWebAddress)]
-    [InlineData("file:///C:/quasar", MonitorSettings.NotAWebAddress)]
-    [InlineData("javascript:alert(1)", MonitorSettings.NotAWebAddress)]
-    [InlineData("https://admin:secret@quasar.example/", MonitorSettings.NoSignInInAddress)]
-    [InlineData("https://quasar.example/?a=1", MonitorSettings.NoQueryInAddress)]
-    [InlineData("https://quasar.example/#top", MonitorSettings.NoQueryInAddress)]
+    [InlineData("quasar.example", AlertLink.NotAWebAddress)]
+    [InlineData("/monitor", AlertLink.NotAWebAddress)]
+    [InlineData("ftp://quasar.example/", AlertLink.NotAWebAddress)]
+    [InlineData("file:///C:/quasar", AlertLink.NotAWebAddress)]
+    [InlineData("javascript:alert(1)", AlertLink.NotAWebAddress)]
+    [InlineData("https://admin:secret@quasar.example/", AlertLink.NoSignIn)]
+    [InlineData("https://discord.com/api/webhooks/1/abc", AlertLink.NotAWebhook)]
+    [InlineData("https://ptb.discord.com/api/v10/webhooks/1/abc?thread_id=2", AlertLink.NotAWebhook)]
+    [InlineData("https://quasar.example/?a=1", AlertLink.NoQuery)]
+    [InlineData("https://quasar.example/#top", AlertLink.NoQuery)]
     public void Anything_but_a_plain_web_address_is_refused_and_the_old_one_kept(string address, string problem)
     {
         _settings.SetLinkAddress("https://kept.example/");

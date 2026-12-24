@@ -6,6 +6,7 @@ using System.Windows.Media;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
+using SenX.Monitor.Tests;
 using SenX.Monitor.Torch.Ui;
 using SenX.Monitor.Torch.Ui.Tabs;
 using Xunit;
@@ -15,6 +16,16 @@ namespace SenX.Monitor.Torch.Tests;
 /// <summary>How the Torch page writes numbers and colours charts, which must match Quasar's page.</summary>
 public class TorchLookTests
 {
+    private static readonly string[] s_chartColours = ["physics", "network", "session", "other", "idle", "0", "1", "2", "3", "4", "5", "6", "7"];
+
+    [Fact]
+    public void No_two_chart_colours_look_alike() =>
+        ColorDistance.AssertToldApart(s_chartColours.ToDictionary(name => name, name =>
+        {
+            Color color = ((SolidColorBrush)ChartPaints.Of("monitor-c-" + name)).Color;
+            return (color.R << 16) | (color.G << 8) | color.B;
+        }, StringComparer.Ordinal));
+
     [Fact]
     public void Rank_colours_are_worked_out_as_the_page_does_and_never_grey()
     {

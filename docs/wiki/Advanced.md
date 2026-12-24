@@ -1,135 +1,176 @@
 # Advanced
 
-Monitor has two extra measurements. They are called **Advanced** measurements.
+**In short:** two extra measurements for lag that the normal lists don't explain. **Not running** shows when the game thread was stopped. **Who allocates** shows which code makes the memory garbage that pauses the game.
 
-- **Not running** shows how long the game thread was off its CPU core in the middle of a frame, for any reason.
-- **Who allocates** shows which code makes the memory garbage that later makes the game pause.
+Both are **off** until you turn them on. While they are off, they cost nothing.
 
-Both are **off** by default. While a measurement is off, it costs nothing.
+| Measurement | The question it answers | Turn it on when |
+|---|---|---|
+| [Not running](#not-running) | Was the game thread stopped by something? | Frames are slow, but no list shows a cause. Or the server shares its machine with other servers or programs. |
+| [Who allocates](#who-allocates) | Which code makes the garbage? | The game freezes for a moment, and garbage collections happen at the same time. |
+
+## On this page
+
+- [Turn them on or off](#turn-them-on-or-off)
+- [Not running](#not-running)
+- [Who allocates](#who-allocates)
+- [Not available](#not-available)
+- [What they cost](#what-they-cost)
 
 ## Turn them on or off
 
-**In Quasar:** open the **Incidents** tab, then open **Advanced**. Tick the measurement, then click **Save**.
+**On the page:**
 
-![The Advanced section on the Incidents tab, with both measurements ticked](images/advanced-setting.png)
+1. Open the **Incidents** tab. You need permission to edit configs. See [Permissions](Permissions).
+2. Open **Advanced**.
+3. Turn on the switch for the measurement you want.
+4. Click **Save**. You see "Saved."
 
-Quasar saves the setting. It sends the setting to each server when the server starts, so the setting stays after a restart.
+![The Advanced settings with two switches, Not running and Who allocates, both on, and the button Save. Each switch has a question mark next to it.](images/settings-advanced.png)
 
-**In chat, on a server without Quasar:**
+*The **Advanced** settings on a test server, with both switches on. The **?** opens this wiki page.*
 
-```text
-!monitor advanced notrunning on
-!monitor advanced notrunning off
-!monitor advanced allocs on
-!monitor advanced allocs off
-```
+The setting is for all servers. Quasar keeps it and sends it to each server, so it stays after a restart.
 
-A Magnetar server without Quasar has nowhere to save the setting. It starts with both measurements off every time.
+**In chat:**
 
-**On Torch,** the same commands save the choice in Monitor's own settings, so it lasts through restarts. Turning one on starts the reply with, for example, "Not running is on, and that's saved." Turning one off is saved too, though the reply, "Not running is off.", doesn't say so. Each command saves only the measurement it names. The Torch build's Incidents tab also has an **Advanced** part with both measurements, which shows "n/a on this server" where one can't be made. `!monitor advanced` on its own, a usage reply, or a refused command, such as `notrunning on` on a server that can't measure it, saves nothing. If Monitor didn't start properly, the reply doesn't say it's saved, and ends "Monitor didn't start properly, so this isn't saved and lasts until the server restarts."
+| Type | What it does |
+|---|---|
+| `!monitor advanced` | Says what is on and what is off |
+| `!monitor advanced notrunning on` or `off` | Turns **Not running** on or off |
+| `!monitor advanced allocs on` or `off` | Turns **Who allocates** on or off |
+
+How long a change from chat lasts:
+
+- **On a Magnetar server:** until the server restarts, or until Quasar sends its settings again. That happens when anyone saves Monitor's settings. To keep it on, use the page. Without Quasar, both are off again after every restart.
+- **On Torch:** the change is saved and stays after a restart.
+
+<details><summary>More about Torch</summary>
+
+- In Torch, open Monitor's page and its **Incidents** tab. It has an **Advanced** part with the same two measurements. It shows "n/a on this server" next to one that can't be made there.
+- When you turn one on in chat, the reply starts with, for example, "Not running is on, and that's saved." When you turn one off, it is saved too, but the reply doesn't say so.
+- Each command saves only the measurement it names. `!monitor advanced` on its own saves nothing, and neither does a command that is refused.
+- If Monitor didn't start properly, the change can't be saved. The reply then ends "Monitor didn't start properly, so this isn't saved and lasts until the server restarts."
+
+</details>
 
 ## Not running
 
-### The idea
+### What it is
 
 Think of two clocks:
 
-- A **wall clock** shows how much time passed.
-- A **stopwatch** runs only while the game thread is really working on a CPU core.
+- A **clock on the wall** shows how much time went by.
+- A **stopwatch** runs only while the [game thread](Glossary#game-thread) is really working.
 
-Normally both show almost the same time. But sometimes the game thread stops running on its core. It may wait for its own worker threads, for a lock, for the disk or for a garbage collection. Or the computer may give its core to another program, to another server on the same machine, or to the system itself. Then the wall clock keeps going, but the stopwatch stops.
+Normally, both show almost the same. But sometimes the game thread has to stop. It waits for its own helper threads, for a lock, for the disk or for a garbage collection. Or the computer gives its core to another program. Then the clock goes on and the stopwatch stops.
 
-**Not running** is the difference: wall clock time minus stopwatch time, during the busy part of each frame.
+**Not running** is the difference, in ms per frame. A frame that lost 5 ms this way is 5 ms longer, and no grid, script or mod is to blame.
 
-### Why it matters
+### Where you see it
 
-A frame can be slow even when no grid, script or mod is slow. If the game thread was not running for 5 ms, the frame is 5 ms longer. Not running tells you that the frame lost that time while the game thread waited, not while it worked.
+- On the **Overview** tab: the chart **Game thread not running**.
+- On the **Tree** tab: the row **Game thread not running**, near the bottom.
+- In a run: the tile **Not running**. In chat, it is a line at the top of the reply.
 
-The wait can be inside the game, such as the game thread waiting for its own worker threads or for a garbage collection, or outside it, when the machine is too busy. On Linux, **Waiting for a core** shows the part that was the machine being busy.
+![The Overview tab with the range 1 hour. In the lower left is the chart Game thread not running, mostly near 1 ms per frame with peaks up to about 3 ms.](images/overview.png)
 
-### What you see
+*The Overview tab on a test server. The chart **Game thread not running** is at the lower left. It is mostly near 1 ms per frame.*
 
-- On the **Overview** tab: the chart **Game thread not running**, in ms per frame.
-- On the **Tree** tab: the row **Game thread not running**.
-- On Linux, also the row **Waiting for a core**. This is the part of the time when the game thread was ready to work, but every core was busy with other work. It comes from a reading the system gives about once a second, so each second shows the share from the latest reading. It is never more than that second's Not running.
-- Where Monitor can't read the game thread's CPU time, Not running shows as not available. In Quasar, the Advanced section shows "n/a on this server" next to **Not running**, and says "Monitor can't read the game thread's CPU time on this server. Not running measures nothing there."
-- In a run: the tile **Not running**.
-
-![The Game thread not running chart on the Overview tab](images/advanced-not-running-chart.png)
+On Linux there is a second number, **Waiting for a core**. It is the part of the time when the game thread was ready to work, but all cores were busy with something else. That is the computer being too busy.
 
 ### How to read it
 
-| What you see | What it means |
-|---|---|
-| Near 0 ms | The game thread kept working all the time. Look for the cause of lag in the lists. |
-| A few ms, and **Main waiting** or GC is high too | The game thread waits for its own worker threads, or for garbage collections. Look at worker time and at [Who allocates](#who-allocates). |
-| A few ms, all the time, with **Waiting for a core** high (Linux) | Something else uses the same cores. Check other programs and other servers on the machine. |
-| High only during lag | Something held the game thread up at that time: a garbage collection, the disk, or the machine being busy with a backup, an update or another server. |
-| **Waiting for a core** is high | There are not enough free cores. Give the server more cores, or move other work away. |
+| What you see | What it means | What to do |
+|---|---|---|
+| Near 0 ms | The game thread was working all the time | Look for the cause in the lists. See [Find lag](Find-lag). |
+| A few ms, and **Main waiting** in a run is high too | The game thread waits for its helper threads | Look for rows with a high **Work ms/f**. See [Thread tracking](Thread-tracking). |
+| A few ms, and there are garbage collections at the same time | The memory cleaner stops the game | Turn on [Who allocates](#who-allocates) |
+| High only during lag | Something stopped the game thread at that time, such as the disk, a backup or another server on the machine | Check what else runs on the machine at that time |
+| **Waiting for a core** is high (Linux) | There are not enough free cores | Give the server more cores, or move other programs away |
 
-### How it is measured
+<details><summary>How it is measured</summary>
 
-Monitor reads the game thread's own CPU time from the operating system at the start and end of each frame. On Windows it reads the thread's CPU cycles. On Linux it reads the thread's CPU time clock, and once a second it reads the wait for a core from `/proc`. The README lists every system call in its security notes.
+Monitor asks the operating system how much time the game thread has worked, at the start and at the end of each frame. On Windows it reads the thread's CPU cycles. On Linux it reads the thread's CPU time clock.
+
+On Linux, once a second, it also reads the wait for a core from `/proc`. Each second shows the share from the latest reading, and never more than that second's **Not running**.
+
+</details>
 
 ## Who allocates
 
-### The idea
+### What it is
 
-.NET programs, like the game, make temporary objects in memory. When they are not needed any more, they become **garbage**. From time to time, the .NET **garbage collector** (GC) cleans the garbage up. While it cleans, it can pause the game.
+The game makes small objects in memory all the time. When it doesn't need them any more, they are **garbage**. From time to time the .NET **garbage collector** (GC) cleans up, and it can stop the game while it works.
 
-Think of a cleaner in an office. When the cleaner comes in, everybody must stop working for a moment. But the cleaner did not make the mess. Other people made it, earlier.
+Think of a cleaner in an office. Everybody has to stop for a moment when the cleaner comes in. But the cleaner didn't make the mess. **Who allocates** shows who did: how much new memory each grid, script, mod and other part of the game uses.
 
-A GC pause stops the game, but the code that runs during the pause is usually not the cause. **Who allocates** shows who made the mess: how much memory each grid, block type, script, mod or other timed thing allocates.
+### Where you see it
 
-### What you see
+- On the **Costs** and **Mods** tabs: the column **Alloc KB/f**. Click the heading to put the biggest first.
+- In a run: the same column in its lists.
+- In chat: `!monitor top allocs` shows the biggest ones in the latest background total.
+- In chat, for exact numbers: add `--alloc` to a list command, such as `!monitor grids --alloc`. The list is then in order of memory.
 
-- On the **Costs** tab: the column **Alloc KB/f**, in KB per frame. Choose **Order: Allocations** to put the biggest first.
-- In a run: the column **Alloc KB/f** in each list.
-- In chat: `!monitor top allocs` shows the code that allocated the most in the latest background total.
-- In chat, during a run: add `--alloc`, for example `!monitor grids --alloc`. The list is then ordered by memory allocated. If Who allocates wasn't on for the whole run, the reply says "Who allocates is on, but it wasn't measuring for the whole run, so this run has no allocation figures. Run it again."
+![The Costs tab with the list Mods and plugins. The column Alloc KB/f shows 1.5 for Mod: unnamed, 0.3 for Mod: WeaponCore and 0.0 for the others.](images/costs-mods.png)
 
-![The Costs tab ordered by allocations](images/advanced-costs-allocations.png)
+*The Mods and plugins list on a test server. **Alloc KB/f** is the column before **Thread**.*
+
+After you turn it on, wait up to a minute for the first numbers. If a run began before it was on, the chat reply says "Who allocates is on, but it wasn't measuring for the whole run, so this run has no allocation figures. Run it again."
 
 ### How to read it
 
-- **Alloc KB/f** means kilobytes allocated per frame. At 60 frames a second, 100 KB/f is about 6 MB of garbage every second.
-- A row with a **small time but a large Alloc KB/f** is a likely cause of GC pauses. It is quick itself, but it makes work for the cleaner.
-- Compare rows with each other. A few rows usually make most of the garbage.
+- **Alloc KB/f** is kilobytes of new memory in every frame. At 60 frames a second, 100 KB/f is about 6 MB each second.
+- **A small time and a large Alloc KB/f** is what you look for. That code is quick, but it makes work for the cleaner.
+- **Compare the rows** with each other. A few rows usually make most of the garbage.
 
-Background totals keep the top 20 rows of each list by time (40 for mods, 80 for what's inside mods), and also the top 5 by memory allocated. So a quick row that makes a lot of garbage still appears.
+[Lag from memory and garbage collection](Lag-memory-and-gc) goes through this step by step.
 
-### What it cannot see
+<details><summary>What it can't see</summary>
 
-- Memory allocated in code that Monitor does not time is counted for the nearest timed code that called it.
-- A script that runs on its own schedule (every 1, 10 or 100 ticks) is run by the game's script component, not by its grid. The script list shows each script's own memory. That memory is also part of whatever ran the script, which is the script component, so it does not show in the grid list. Don't add the script list to other lists.
-- A plugin's own Update is counted for that plugin, on Magnetar and on Torch.
-- It counts .NET memory only. Native memory, for example memory used by physics, is not garbage and is not counted.
+- Memory used by code that Monitor doesn't time is counted for the nearest timed code that called it.
+- A script that runs on a schedule is run by the game's script component, and not by its grid. Its memory is in the **Scripts** list, and not in the **Grids** list. Don't add the lists together.
+- It counts .NET memory only. Memory that the physics engine uses is not garbage and is not counted.
+- A background total keeps the top 20 rows of each list by time (40 for mods, 80 for the parts of mods), and also the top 5 by memory. So a quick row that makes a lot of garbage is still there.
+
+</details>
 
 ## Not available
 
-Sometimes a value shows **n/a**. This means Monitor could not measure it there. For example:
+**n/a** means that Monitor couldn't measure something there. It shows this in place of a number that would be wrong. The reasons:
 
-- the measurement was off at that time;
-- it was turned on part of the way through that total, so the total is not complete;
-- the system does not give the value. For example, some Linux systems do not give the wait for a core, and Linux on a processor other than x64 gives no Not running at all;
-- the server's .NET version can't count the memory each thread allocates. Then Who allocates can't be turned on, and the chat reply is "Who allocates isn't available on this server's .NET version.";
-- Who allocates couldn't set up the memory it needs. Then `!monitor advanced` shows it as "on, but its memory couldn't be set up", and turning it on while it's on replies "Who allocates couldn't set up the memory it needs, so it measures nothing. Turning it off and on again tries again. The server log says why." Turning it on from off tries again, and the reply adds "Its memory couldn't be set up last time, so Monitor is trying again. !monitor advanced shows whether it worked."
-
-Monitor shows **n/a** instead of a number that would be wrong.
-
-## Cost
-
-| State | Cost to the game |
+| Reason | What to do |
 |---|---|
-| Off | Nothing. Timed code only checks one flag. Who allocates does not even reserve its memory. |
-| Not running, on | Two reads of the thread's CPU time per frame, on the game thread. |
-| Who allocates, on | Two reads of the thread's allocated bytes for each timed call. Up to about 7 MB of extra memory, reserved once, not on the game thread: 2 MB for the game thread, and 128 KB for each of up to 40 worker thread slots (one for each CPU core up to 32, plus 8). |
+| The measurement was off at that time | Turn it on and wait for new numbers |
+| It was turned on in the middle of that total | Wait for the next total |
+| The system can't give the number. Some Linux systems don't give the wait for a core. Linux on a processor other than x64 gives no **Not running**. | Nothing. It can't be measured there. |
+| The server's .NET version can't count the memory of each thread. Then **Who allocates** can't be turned on in chat. | Nothing. It can't be measured there. |
+| **Who allocates** couldn't get the memory it needs | Turn it off and on again. The server log says why. |
 
-## Defaults
+The **Advanced** settings show "n/a on this server" next to a measurement that can't be made there.
 
-Both measurements are off. Turn one on when you need it:
+<details><summary>What the chat says</summary>
 
-- Turn on **Not running** when frames are slow but no list shows a cause, or when the server shares its machine with other servers or programs.
-- Turn on **Who allocates** when you see GC pauses, or slow frames that come with garbage collections on the Overview tab.
+| Reply | When |
+|---|---|
+| "Not running isn't available on this server, because Monitor can't read the game thread's CPU time here." | You turn on **Not running** where it can't work |
+| "Who allocates isn't available on this server's .NET version." | You turn on **Who allocates** where it can't work |
+| "on, but its memory couldn't be set up" | `!monitor advanced`, when **Who allocates** couldn't get its memory |
+| "Who allocates couldn't set up the memory it needs, so it measures nothing. Turning it off and on again tries again. The server log says why." | You turn it on while it is on and has this problem |
+| "Its memory couldn't be set up last time, so Monitor is trying again. !monitor advanced shows whether it worked." | You turn it on again after it was off |
 
-You can leave them on, but they are made for looking into a problem.
+</details>
+
+## What they cost
+
+| State | Cost |
+|---|---|
+| Both off | Nothing |
+| **Not running** on | Two readings of the game thread's CPU time in each frame |
+| **Who allocates** on | Two readings of the thread's memory count for each call that is timed, and up to about 7 MB of memory |
+
+You can leave them on. They are made for looking into a problem, so turn them off when you have your answer.
+
+---
+
+**Next:** [Lag from memory and garbage collection](Lag-memory-and-gc) · **See also:** [Settings](Settings), [Thread tracking](Thread-tracking), [Glossary](Glossary)

@@ -85,7 +85,7 @@ public sealed class OverviewTab : MonitorTab
         _available.Value = Look.Num(available, "0.0") + " ms";
         _availableAtWorst.Value = Look.Num(availableAtWorst, "0.0") + " ms";
         _frameP99.Value = Look.Num(latest?.FrameP99, "0.0") + " ms";
-        _players.Value = Look.Count(census?.OnlinePlayers);
+        _players.Value = Look.Count(census?.KnownPlayers);
         _ping.Value = Look.Num(census?.PingMean, "0.0") + " ms";
         _sending.Value = Look.Num(latest?.SentKb, "0") + " KB/s";
         _grids.Value = Look.Count(census?.Grids);

@@ -36,6 +36,11 @@ internal readonly struct CensusWalker : ICensusSource
     private static Process? s_process;
     private static bool s_noCpu;
 
+    /// <summary>Set on a cluster node, before the first pass. Null when everything here is the server's own.</summary>
+    internal static ICensusOwner? Owner { get; private set; }
+
+    internal static void OwnedBy(ICensusOwner? owner) => Owner = owner;
+
     /// <summary>Called once per frame, off the frame hook.</summary>
     public static void Step()
     {
@@ -57,6 +62,7 @@ internal readonly struct CensusWalker : ICensusSource
 
     public int Snapshot()
     {
+        Owner?.Begin();
         var entities = MyEntities.GetEntities();
         MakeRoom(entities.Count);
 
@@ -92,11 +98,19 @@ internal readonly struct CensusWalker : ICensusSource
         switch (entity)
         {
             case MyCubeGrid grid when !grid.IsPreview:
+                if (!Owns(grid.EntityId))
+                {
+                    Census.AddCopiedGrid(grid.EntityId, grid.BlocksCount, grid.BlocksPCU);
+                    break;
+                }
+
                 Census.AddGrid(FactionOfGrid(grid), grid.BlocksCount, grid.BlocksPCU, ((int)grid.Flags & (int)ConcealedFlag) != 0, grid.EntityId, OwnerOfGrid(grid), grid.IsStatic);
                 CountBlockTypes(grid);
                 break;
             case MyCharacter _:
-                Census.AddCharacter();
+                if (Owns(entity.EntityId))
+                    Census.AddCharacter();
+
                 break;
             case MyFloatingObject _:
                 Census.AddFloatingObject();
@@ -113,6 +127,15 @@ internal readonly struct CensusWalker : ICensusSource
         }
     }
 
+    private static bool Owns(long entityId)
+    {
+        if (Owner is not { } owner)
+            return true;
+
+        Census.AddLookup();
+        return owner.Owns(entityId);
+    }
+
     public void Finish()
     {
         MySession session = MySession.Static;
@@ -125,6 +148,13 @@ internal readonly struct CensusWalker : ICensusSource
 
             long identity = player.Identity.IdentityId;
             ulong peer = player.Id.SteamId;
+
+            if (Owner?.HasPlayer(peer) == false)
+            {
+                Census.AddPlayerElsewhere();
+                continue;
+            }
+
             int ping = pings != null && pings.Dictionary.TryGetValue(peer, out short value) ? value : -1;
 
             Census.AddPlayer(identity, FactionOf(session, identity), ping, peer, QueuedFor(peer));
@@ -142,6 +172,9 @@ internal readonly struct CensusWalker : ICensusSource
         Census.SetFactionCount(factions);
         Census.SetMemory(Environment.WorkingSet, GC.GetTotalMemory(false));
         ReadCpu();
+
+        if (Owner != null)
+            Census.SetOwnership(Owner.End(out bool playersKnown, out int? partitions), playersKnown, partitions);
     }
 
     // The grid's own count by type, which the game keeps up as blocks come and go, so no block is looked at. The

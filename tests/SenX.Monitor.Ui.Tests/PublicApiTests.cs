@@ -186,6 +186,18 @@ public sealed class PublicApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Rows_of_totals_and_samples_say_which_threads_they_ran_on()
+    {
+        TwoSamples();
+
+        IReadOnlyList<MonitorSample> samples = await SamplesAsync(MonitorList.Grids);
+        IReadOnlyList<MonitorRow> top = await _api.For(History).TopAsync(MonitorList.Grids, 5, CancellationToken.None).WaitAsync(s_wait);
+
+        Assert.Equal(2, top.Count);
+        Assert.All(samples[1].Lists[0].Rows.Concat(top), row => Assert.Equal(MonitorThread.Main, row.Thread));
+    }
+
+    [Fact]
     public async Task A_samples_rows_are_costliest_first_and_cut_to_the_top_asked_for()
     {
         TwoSamples();

@@ -334,6 +334,9 @@ internal static class RenderRunner
     // Far longer than the renders take, so a page that never settles fails the test rather than hanging it.
     private static readonly TimeSpan s_longest = TimeSpan.FromMinutes(10);
 
+    // Without a cost total by then, one isn't coming, and the Costs page's own check says so.
+    private static readonly TimeSpan s_longestForCosts = TimeSpan.FromMinutes(2);
+
     public static RenderReport Run(string folder, int historySeconds)
     {
         var report = new RenderReport();
@@ -418,7 +421,16 @@ internal static class RenderRunner
             string? refused = await services.Runs.StartAsync(servers.Connected()[0], new RunStartRequest { Seconds = 3, Clusters = true }, CancellationToken.None).ConfigureAwait(true);
             report.Notes.Add("Run start: " + (refused ?? "started"));
 
+            var waited = Stopwatch.StartNew();
             Pump(TimeSpan.FromSeconds(historySeconds));
+
+            // The cost totals come every 30 seconds, so on a busy machine the first can still be on its way.
+            string server = servers.Connected()[0].HistoryId;
+
+            while (services.Store.LatestGroups(server, HistoryDimension.BlockTypes).Count == 0 && waited.Elapsed < s_longestForCosts)
+                Pump(TimeSpan.FromMilliseconds(250));
+
+            report.Notes.Add("Costs after: " + waited.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s");
 
             foreach (string theme in Themes)
                 RenderTheme(services, theme, folder, report);

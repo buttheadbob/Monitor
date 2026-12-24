@@ -38,7 +38,7 @@ What net48 lacks is in `Shims`, as small stand-ins for what the shared files cal
 - **Torch can drop a `leave`.** When it writes a method back out, it drops the `leave` at the end of a `try` and uses the one the IL generator adds, which goes to the end of the handlers. If the original went somewhere else, the method changes: in `try { A(); return; } catch { } B();`, B would run after a success. One of Monitor's 54 methods has a `leave` like this, `MySandboxGame.Update`. Torch only drops one right before a handler, so Monitor's rewrites, drill-downs, audits and plugin timing all put a `nop` after it, which keeps it, and nothing ever reaches the `nop`. PatchCheck's `check --torch` lists the leaves Torch would drop, and the rewrite check in `tools/SenX.Monitor.Torch.Checks` proves none are left after Monitor's rewrite.
 - **Audits are one post-transpiler.** Once a method is whole, with its prefixes and suffixes in place, the clock can be read around them with no shims and no priorities. So an audit can't trip Torch's sort, and it works on a method on a generic class.
 - **Torch nests sibling catches.** It reads a `try` with several `catch` blocks as several tries and writes them back nested, so an exception thrown inside the first catch could reach the second. None of Monitor's 54 methods have this, and the tool checks. Drill-downs and plugin timing refuse a method that does. Audits don't need to, because a method being audited has already been rebuilt for the plugin that patched it.
-- **Fingerprints are Torch's own.** Its reader and Harmony's don't see quite the same instructions, so the Torch build has its own table, `src/SenX.Monitor.Torch/Worker/Fingerprints.Generated.cs`, which PatchCheck's `lock --torch` writes. Run it after a game update, as [Install](wiki/Install.md#after-a-game-update) says.
+- **Fingerprints are Torch's own.** Its reader and Harmony's don't see quite the same instructions, so the Torch build has its own table, `src/SenX.Monitor.Torch/Worker/Fingerprints.Generated.cs`, which PatchCheck's `lock --torch` writes. Run it after a game update, as [Build from source](wiki/Build-from-source.md#after-a-game-update) says.
 
 ```bash
 PatchCheck lock tools/patch-sites.json --torch "<Torch folder>" --update --csharp src/SenX.Monitor.Torch/Worker/Fingerprints.Generated.cs --namespace SenX.Monitor.Magnetar.Patching
@@ -132,7 +132,7 @@ What still needs a real server, in order:
 .\build.ps1 torch
 ```
 
-It raises the version shared with the Magnetar and Quasar builds first, as [Install](wiki/Install.md#build-from-source) says. A Release build writes `artifacts/torch/Monitor.zip`, which goes in Torch's `Plugins` folder. With `LocalPlugins` on in Torch's config, that's all it takes. With it off, Torch skips a zip that isn't listed in `torch.cfg`, so its GUID, `f58cf508-46b1-4964-9836-fd42429adbe0`, needs adding there, unless `torch.cfg` lists no plugins yet. To see the pages with no Torch or game:
+It raises the version shared with the Magnetar and Quasar builds first, as [Build from source](wiki/Build-from-source.md#versions) says. A Release build writes `artifacts/torch/Monitor.zip`, which goes in Torch's `Plugins` folder. With `LocalPlugins` on in Torch's config, that's all it takes. With it off, Torch skips a zip that isn't listed in `torch.cfg`, so its GUID, `f58cf508-46b1-4964-9836-fd42429adbe0`, needs adding there, unless `torch.cfg` lists no plugins yet. To see the pages with no Torch or game:
 
 ```bash
 dotnet run --project samples/TorchPreview/TorchPreview.csproj -c Release

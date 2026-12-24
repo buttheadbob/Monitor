@@ -12,6 +12,15 @@ public sealed record MonitorServer(string Id, string Name, string HistoryId, str
 {
     /// <summary>The agent behind this server, which is how Quasar's entity pages name it.</summary>
     public string AgentId { get; init; } = string.Empty;
+
+    /// <summary>The cluster this is a node of, by the id Quasar gives it, or empty for a server on its own.</summary>
+    public string ClusterId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// What stands for every node of its cluster together, wherever a server's id is taken. No server's own id begins
+    /// with a star. Empty for a server on its own.
+    /// </summary>
+    public string UniverseId => ClusterId.Length == 0 ? string.Empty : "*universe/" + ClusterId;
 }
 
 /// <summary>

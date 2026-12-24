@@ -1,0 +1,241 @@
+@using Microsoft.JSInterop
+@inherits TimedTab<InsideMemory>
+
+@* Times what one method calls, and then what one of those calls, and so on. *@
+<div class="monitor-notices">@Notices</div>
+
+<p class="monitor-hint">Looks inside a plugin, a mod or the game by timing what a method calls, with no help from whoever wrote it. This rebuilds the method while the server runs, so it takes a moment on the game thread, and it comes out by itself. It stops early if the timing costs too much.</p>
+
+@if (!Rights.Control)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Info">This needs permission to control servers.</QuasarInlineNotice>
+}
+else
+{
+    <form @onsubmit="SearchAsync" @onsubmit:preventDefault>
+        <div class="monitor-fields">
+            <QuasarTextField Label="Find" InputType="QuasarTextInputType.Search" Hint="Part of a method's, a plugin's or a mod's name" Autocomplete="off" @bind-Value="Now.Search" />
+            <QuasarNumberField T="int" Label="Time for this many seconds" Min="1" Max="120" @bind-Value="Now.Seconds" />
+        </div>
+        <QuasarButton Type="QuasarButtonType.Submit" Variant="QuasarVariant.Outlined" Loading="@_searching" Disabled="@(Now.Busy || _searching)">Search</QuasarButton>
+    </form>
+
+    @if (Now.Message != null)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">@Now.Message</QuasarInlineNotice>
+    }
+
+    @if (Now.Trail.Count > 0)
+    {
+        <nav class="monitor-row" aria-label="Methods looked inside">
+            @for (int index = 0; index < Now.Trail.Count; index++)
+            {
+                int step = index;
+                <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Disabled="@(Now.Busy || _searching)" aria-current="@(step == Now.Trail.Count - 1 ? "step" : null)" OnClick="@(() => BackToAsync(step))">@Now.Trail[step].Name</QuasarButton>
+            }
+        </nav>
+    }
+
+    @if (Now.Until != null && Now.Trail.Count > 0)
+    {
+        <p class="monitor-caption">Timing what @Now.Trail[^1].Name calls, @Left left.</p>
+    }
+
+    @* The count changes every second, so it isn't a status. This says once that it started and once that it ended. *@
+    <span class="monitor-visually-hidden" role="status">@(Now.Until != null ? "Timing." : Now.Result != null ? "Finished." : string.Empty)</span>
+
+    @if (Now.Result is { } result)
+    {
+        <div class="monitor-tiles">
+            <StatTile Label="Calls" Value="@(PageText.Num(result.CallsPerFrame, "0.##") + "/f")" />
+            <StatTile Label="Main" Value="@(PageText.Num(result.MainMs, "0.00") + " ms/f")" />
+            <StatTile Label="Work" Value="@(PageText.Num(result.WorkerMs, "0.00") + " ms/f")" />
+            <StatTile Label="Its own work" Value="@(PageText.Num(result.SelfMs, "0.00") + " ms/f")" Note="Not in anything it called" Hint="Main thread time not in anything it called." />
+            <StatTile Label="Peak" Value="@(PageText.Num(result.PeakMs, "0.00") + " ms")" />
+            <StatTile Label="Timing added" Value="@(PageText.Num(result.TimingMs, "0.00") + " ms/f")" />
+        </div>
+
+        @foreach (string notice in result.Notices)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">@notice</QuasarInlineNotice>
+        }
+
+        <QuasarTable T="InsideCall" Items="@result.Calls" Label="What it calls" ShowPager="false" Dense="true">
+            <HeaderContent>
+                <QuasarTableColumn T="InsideCall" Title="Calls" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                <QuasarTableColumn T="InsideCall" Title="Whose" SortBy="@(row => row.Whose)" CellText="@(row => row.Whose)" />
+                <QuasarTableColumn T="InsideCall" Title="Calls/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.CallsPerFrame)" CellText="@(row => PageText.Num(row.CallsPerFrame, "0.##"))" />
+                <QuasarTableColumn T="InsideCall" Title="Main ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.MainMs)" CellText="@(row => PageText.Num(row.MainMs, "0.00"))" />
+                <QuasarTableColumn T="InsideCall" Title="Work ms/f" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.WorkerMs)" CellText="@(row => PageText.Num(row.WorkerMs, "0.00"))" />
+                <QuasarTableColumn T="InsideCall" Title="Peak ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PeakMs)" CellText="@(row => PageText.Num(row.PeakMs, "0.00"))" />
+                <QuasarTableColumn T="InsideCall" Title="Thread" SortBy="@(row => row.MainPercent)">
+                    <CellTemplate Context="row"><ThreadTag Thread="@row.Thread" MainPercent="@row.MainPercent" MainMs="@row.MainMs" WorkerMs="@row.WorkerMs" /></CellTemplate>
+                </QuasarTableColumn>
+                <QuasarTableColumn T="InsideCall" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                    <CellTemplate Context="row">
+                        @if (row.Id.Length > 0)
+                        {
+                            <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Disabled="@(Now.Busy || _searching)" aria-label="@("Look inside " + row.Name)" OnClick="@(() => LookAsync(new InsideMethod(row.Id, row.Name, row.Whose)))">Look inside</QuasarButton>
+                        }
+                    </CellTemplate>
+                </QuasarTableColumn>
+            </HeaderContent>
+            <EmptyContent>It called nothing Monitor can time.</EmptyContent>
+        </QuasarTable>
+
+        <p class="monitor-hint">Time spent on other threads through tasks or timers shows as the call that started them, not the work itself.</p>
+    }
+    else if (Now.Found.Count > 0 && !Now.Busy)
+    {
+        <QuasarTable T="InsideMethod" Items="@Now.Found" RowKey="@(row => row.Id)" Label="Methods" Dense="true" ShowPager="@(Now.Found.Count > RowsShown)" RowsPerPage="@RowsShown">
+            <HeaderContent>
+                <QuasarTableColumn T="InsideMethod" Title="Method" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@(_ => "monitor-wrap")" />
+                <QuasarTableColumn T="InsideMethod" Title="Whose" SortBy="@(row => row.Whose)" CellText="@(row => row.Whose)" />
+                <QuasarTableColumn T="InsideMethod" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                    <CellTemplate Context="row"><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Disabled="@_searching" aria-label="@("Look inside " + row.Name)" OnClick="@(() => LookAsync(row))">Look inside</QuasarButton></CellTemplate>
+                </QuasarTableColumn>
+            </HeaderContent>
+        </QuasarTable>
+    }
+}
+
+@code {
+    private const int RowsShown = 50;
+
+    private bool _searching;
+
+    /// <summary>What to look for first, when another tab sent the reader here.</summary>
+    [Parameter] public string? StartWith { get; set; }
+
+    /// <summary>Changes each time <see cref="StartWith"/> is asked for, so asking again for the same one looks again.</summary>
+    [Parameter] public int StartVersion { get; set; }
+
+    protected override InsideMemory MemoryOf(string server) => Memory.Inside(server);
+
+    // The last result stays while the tabs change.
+    protected override async Task OnParametersSetAsync()
+    {
+        bool other = TakeUp();
+        bool again = ShouldAskAgain(other);
+
+        if (other)
+            _searching = false;
+
+        if (!Rights.Control)
+            return;
+
+        // What the server couldn't answer before is asked once it can.
+        if (again && !_searching && !ReadAgain())
+        {
+            Now.Unanswered = null;
+            Now.Message = null;
+            Now.Searched = Now.Found.Count > 0 || Now.Result != null;
+        }
+
+        if (StartWith is { } start && StartVersion != Now.AskedVersion)
+        {
+            Now.AskedVersion = StartVersion;
+            Now.Search = start;
+
+            // Searching once the timing ends would clear its result as it arrives, so that's left to the reader.
+            if (Now.Busy)
+                Now.Message = "Another method is being timed. " + start + " is in the search box for when that's done.";
+            else
+                await SearchAsync();
+        }
+        else if (!Now.Busy && !Now.Searched)
+        {
+            await SearchAsync();
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        // It takes a game frame, so someone who can only view shouldn't cost the server one.
+        if (!Rights.Control || Now.Busy || _searching)
+            return;
+
+        // The page can move to another server while this waits, so it keeps to the one it started on.
+        InsideMemory memory = Now;
+        _searching = true;
+        memory.ResultLeft = false;
+        memory.Result = null;
+        memory.Trail.Clear();
+        memory.Searched = true;
+
+        try
+        {
+            InsideFound found = await AskAsync<InsideFound>(MonitorOperations.InsideFind, new InsideSearch(ServerId, memory.Search), Closing);
+            memory.Found = found.Methods;
+            memory.Unanswered = found.Problem != null ? DateTime.UtcNow : null;
+            memory.Message = found.Problem ?? (found.Methods.Count == 0 ? "Nothing matches that." : null);
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed before the answer, so it looks again when it opens.
+            memory.Searched = false;
+        }
+        catch (JSException problem)
+        {
+            // What an earlier search found isn't what this one looked for.
+            memory.Found = [];
+            memory.Unanswered = DateTime.UtcNow;
+            memory.Message = "The search didn't work. " + MonitorClient.Reason(problem);
+        }
+        finally
+        {
+            if (ReferenceEquals(memory, Now))
+                _searching = false;
+        }
+    }
+
+    private Task BackToAsync(int step)
+    {
+        if (Now.Busy || _searching || step >= Now.Trail.Count)
+            return Task.CompletedTask;
+
+        InsideMethod method = Now.Trail[step];
+        Now.Trail.RemoveRange(step, Now.Trail.Count - step);
+        return LookAsync(method);
+    }
+
+    internal async Task LookAsync(InsideMethod method)
+    {
+        InsideMemory memory = Now;
+
+        // A search that ends late would take away what this says.
+        if (memory.Busy || _searching)
+            return;
+
+        memory.Result = null;
+        memory.Trail.Add(method);
+
+        // One that didn't begin was never looked inside.
+        if (!await BeginAsync(MonitorOperations.InsideBegin, new InsideRequest(ServerId, method.Id, method.Name, memory.Seconds)))
+            memory.Trail.RemoveAt(memory.Trail.Count - 1);
+    }
+
+    protected override async Task<bool> ReadResultAsync(InsideMemory memory, string server)
+    {
+        InsideView view = await AskAsync<InsideView>(MonitorOperations.InsideRead, new ServerRequest(server), Closing);
+
+        if (view.Running)
+        {
+            memory.FailedReads = 0;
+            return false;
+        }
+
+        // The server not answering comes this way too.
+        if (view.Problem != null && TryAgain(memory))
+            return false;
+
+        if (view.Problem != null)
+            LeaveResult(memory, view.Problem);
+        else if (view.Finished)
+            memory.Result = view;
+        else
+            memory.Message = "The server has no result for that. Try again.";
+
+        return true;
+    }
+}

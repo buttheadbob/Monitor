@@ -1,0 +1,89 @@
+@using Microsoft.JSInterop
+@inherits PageTab<ModsView>
+
+@* Time by whose code it is, and where one mod or plugin spends its own. *@
+<p class="monitor-hint">Time by whose code it is, from background totals, so use this for trends and a run to settle a cause. Open a row to see where that mod or plugin spends its time.</p>
+
+<TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+<ClientCharts View="mods" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
+    @if (View is { Mods.Count: 0 })
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">No mod or plugin code in the latest total. Totals arrive every 30 seconds while detail is on.</QuasarInlineNotice>
+    }
+
+    <div class="monitor-charts">
+        <ChartBox Id="mods" Title="Mods and plugins, costliest 6" Wide="true" Caption="@PageWords.TopLines" />
+    </div>
+
+    @if (View is { Mods.Count: > 0, Time: { } time } view)
+    {
+        <p class="monitor-caption">Latest total, @Zone.ClockOrDate(time)</p>
+        <CostTable Rows="@view.Mods" Label="Mods and plugins" NameTitle="Mod or plugin" ShowCalls="true" Opened="@_open" OnOpen="ToggleAsync" />
+    }
+</ClientCharts>
+
+<div class="monitor-details" @ref="_partsArea">
+    @if (_open is { } open)
+    {
+        <h2>Where @open spends its time</h2>
+
+        <ClientCharts View="modparts" Mod="@open" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live" @key="@open">
+            <div class="monitor-charts">
+                <ChartBox Id="modParts" Title="@("Inside " + open + ", costliest 6")" Wide="true" />
+            </div>
+        </ClientCharts>
+
+        @if (View?.Mod == open)
+        {
+            @if (View.Parts.Count == 0)
+            {
+                <p class="monitor-hint">Nothing from this one made the latest total's top rows.</p>
+            }
+            else
+            {
+                <CostTable Rows="@View.Parts" Label="@("Parts of " + open)" NameTitle="Part" ShowCalls="true" OnLookInside="@OnLookInside" />
+            }
+        }
+    }
+</div>
+
+@code {
+    private string? _open;
+    private ElementReference _partsArea;
+    private bool _scrollToParts;
+
+    /// <summary>Told a part's name, to look inside it on the Inside tab. Left out for a reader who may not.</summary>
+    [Parameter] public EventCallback<string> OnLookInside { get; set; }
+
+    protected override string Operation => MonitorOperations.ModsRead;
+
+    protected override object Request => new ModsRequest(ServerId, _open);
+
+    protected override void ServerChanged() => _open = null;
+
+    // Opening a mod brings its parts into view, under the list.
+    private Task ToggleAsync(string mod)
+    {
+        _open = mod == _open ? null : mod;
+        _scrollToParts = _open != null;
+        return AskAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollToParts)
+            return;
+
+        _scrollToParts = false;
+
+        try
+        {
+            await JS.InvokeVoidAsync("HTMLElement.prototype.scrollIntoView.call", _partsArea, new { behavior = "smooth", block = "start" });
+        }
+        catch (JSException)
+        {
+            // The parts are still there below the list.
+        }
+    }
+}

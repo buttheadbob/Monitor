@@ -21,6 +21,7 @@ internal static class SpikeReport
     private const int EventsInNet = 5;
     private const int TrendBars = 24;
     private const int TrendSeconds = 3600;
+    private const long IdleRowFreshSeconds = 5L;
 
     // Game chat has no room for a long list, and the Patches tab has them all.
     private const int HealthItemsShown = 10;
@@ -34,6 +35,21 @@ internal static class SpikeReport
 
     private static string N(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 
+    private static string NoData() =>
+        FrameEngine.Idle ? "This node runs no part of the world now, so there's nothing to show." : "Monitor has no data yet, try again in a second.";
+
+    // An idle node at full speed still keeps its seconds, so its figures aren't always old.
+    private static string IdleTitle(long unitsSinceStart) =>
+        FrameEngine.UnitsSinceStartNow() - unitsSinceStart < IdleRowFreshSeconds * Clock.UnitsPerSecond ? "Status, idle" : "Status, idle: from " + LagReport.Ago(unitsSinceStart) + " ago";
+
+    private static string Heading(long unitsSinceStart)
+    {
+        if (FrameEngine.Paused)
+            return "Status, paused";
+
+        return FrameEngine.Idle ? IdleTitle(unitsSinceStart) : "Status";
+    }
+
     /// <summary>The status readout. <paramref name="forLog"/> keeps the log's own number format, which other tools read.</summary>
     public static ChatReport Status(bool forLog = false)
     {
@@ -41,11 +57,11 @@ internal static class SpikeReport
             return "Monitor is waiting for the game to be ready.";
 
         if (!FrameEngine.TryReadLatest(out RollupRecord row))
-            return "Monitor has no data yet, try again in a second.";
+            return NoData();
 
         double frames = row.Frames > 0U ? row.Frames : 1d;
         string ms = forLog ? LogMs : ChatMs;
-        var report = new ChatReport().Title(FrameEngine.Paused ? "Status, paused" : "Status");
+        var report = new ChatReport().Title(Heading(row.UnitsSinceStart));
 
         report.Facts(
             Fig("Sim speed", N(row.SimSpeed, "0.00")),
@@ -203,6 +219,9 @@ internal static class SpikeReport
         return scope.Parent == Scope.Session ? 1 : 2;
     }
 
+    /// <summary>The players online, or a dash when a cluster node couldn't tell which are its own.</summary>
+    internal static string Players(uint online, uint elsewhere) => elsewhere == Census.PlayersUnknown ? "-" : N(online, "0");
+
     private static void AppendCensus(ChatReport report)
     {
         CensusRecord census = default;
@@ -213,7 +232,7 @@ internal static class SpikeReport
 
         report.Section("World");
         report.Facts(
-            Fig("Players", N(census.OnlinePlayers, "0")),
+            Fig("Players", Players(census.OnlinePlayers, census.PlayersElsewhere)),
             Fig("Factions", N(census.Factions, "0")),
             Fig("Ping", N(census.PingMeanTenths / 10d, "0.0") + " / " + N(census.PingWorst, "0"), "ms"),
             Fig("Grids", N(census.Grids, "0")),
@@ -364,7 +383,7 @@ internal static class SpikeReport
 
         if (window.Seconds == 0)
         {
-            problem = "Monitor has no data yet, try again in a second.";
+            problem = NoData();
             return false;
         }
 

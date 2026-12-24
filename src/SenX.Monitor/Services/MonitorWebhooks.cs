@@ -92,6 +92,17 @@ public sealed class MonitorWebhooks : BackgroundService
 
         incidents.Changed += (server, incident) => Queue(new WebhookJob(incident.Closed == null ? WebhookEvent.Opened : WebhookEvent.Closed, server, incident.Id));
         incidents.EvidenceArrived += (server, id, index) => Queue(new WebhookJob(WebhookEvent.EvidenceReady, server, id, index));
+        settings.WebhooksChanged += ForgetUnusedFailures;
+    }
+
+    // The address is a secret, so one that was replaced or removed isn't kept for its last failure.
+    private void ForgetUnusedFailures()
+    {
+        foreach (string url in _failures.Keys)
+        {
+            if (!_settings.UsesWebhook(url))
+                _failures.TryRemove(url, out _);
+        }
     }
 
     /// <summary>How long a freeze's post waits for its evidence before it goes without. A test shortens it.</summary>
@@ -104,6 +115,9 @@ public sealed class MonitorWebhooks : BackgroundService
 
     /// <summary>How many freezes' posts are held for their evidence. A test reads it.</summary>
     internal int Held => _held.Count;
+
+    /// <summary>How many webhooks have a failure kept. A test reads it.</summary>
+    internal int FailuresKept => _failures.Count;
 
     /// <summary>The last failed post to the webhook this server's alerts use now, if the last post to it failed.</summary>
     public WebhookFailure? LastFailure(string serverId) =>
@@ -362,6 +376,9 @@ public sealed class MonitorWebhooks : BackgroundService
         var failure = new WebhookFailure(DateTime.UtcNow, why.Meaning, why.Advice);
         _failures[url] = failure;
 
+        // It can have been replaced while the post was on its way.
+        ForgetUnusedFailures();
+
         // An alert that didn't arrive is something an admin needs to know, so this is written whatever the log setting. A
         // test says it was one, and which webhook, as the shared one isn't any one server's.
         if (testOf != null)
@@ -477,6 +494,11 @@ public sealed class MonitorWebhooks : BackgroundService
                 "Quasar was down when this lag ended, so how long it lasted isn't known.",
                 ColorEnded,
                 []) { Time = closed },
+            MonitorIncidents.EndedIdle => new WebhookEmbed(
+                server + ": lag ended, the node is idle",
+                Invariant($"{server} has no part of the world left to run, after {length} of lag. Lowest sim speed {incident.LowestSim:0.00}, worst frame {incident.WorstFrameMs:0} ms."),
+                ColorEnded,
+                []) { Time = closed },
             _ => new WebhookEmbed(
                 server + " restarted during lag",
                 "Ended by a server restart. Lag ran at least " + length + " before that.",
@@ -494,19 +516,7 @@ public sealed class MonitorWebhooks : BackgroundService
     private static string Clock(DateTime time) => time.ToString("HH:mm", CultureInfo.InvariantCulture) + " UTC";
 
     /// <summary>How long, such as "45 s", "12 min" or "17 h 41 min": the same as the page shows.</summary>
-    internal static string Minutes(TimeSpan length)
-    {
-        if (length.TotalSeconds < 60d)
-            return Math.Max(0d, length.TotalSeconds).ToString("0", CultureInfo.InvariantCulture) + " s";
-
-        if (length.TotalMinutes < 60d)
-            return Math.Floor(length.TotalMinutes).ToString("0", CultureInfo.InvariantCulture) + " min";
-
-        int hours = (int)length.TotalHours;
-        int minutes = length.Minutes;
-
-        return hours.ToString(CultureInfo.InvariantCulture) + " h" + (minutes > 0 ? " " + minutes.ToString(CultureInfo.InvariantCulture) + " min" : string.Empty);
-    }
+    internal static string Minutes(TimeSpan length) => SenX.Monitor.Components.Lengths.Text(length);
 
     private static List<WebhookField> Fields(IncidentResultResponse report)
     {

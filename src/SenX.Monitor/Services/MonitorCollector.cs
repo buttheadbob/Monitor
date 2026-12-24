@@ -28,8 +28,9 @@ public sealed class MonitorCollector(
     // A backlog comes in pieces. This stops one server taking over if something goes wrong.
     private const int MaxBatchesPerPull = 500;
 
-    // A server that always has more to send can't hold the others up for longer than this. What it hasn't sent yet is
-    // asked for at the next pull, from where this one reached.
+    // No more history is asked for after this long, so a server that always has more to send can't keep the others waiting.
+    // What it hasn't sent yet is asked for at the next pull, from where this one reached. One that has gone silent costs
+    // a single unanswered request, which Quasar's adapter gives up on after 10 seconds.
     private static readonly TimeSpan s_mostPullTime = TimeSpan.FromSeconds(10);
 
     private readonly ConcurrentDictionary<string, DateTime> _nextPull = new(StringComparer.Ordinal);
@@ -38,6 +39,13 @@ public sealed class MonitorCollector(
     private readonly ConcurrentDictionary<string, DateTime> _watched = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Server, HistoryDimension Kind, long Key), string> _names = new();
     private readonly ConcurrentDictionary<string, string> _problems = new(StringComparer.Ordinal);
+
+    // A healthy server's figures are never older than this, as it's pulled every 30 seconds.
+    private static readonly TimeSpan s_figuresLast = TimeSpan.FromSeconds(45);
+
+    // Which process each history's newest figures came from, by the id requests go to, and when. The id is empty once that
+    // process has gone.
+    private readonly ConcurrentDictionary<string, (string From, DateTime At)> _figuresFrom = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _startsNoted = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (long Started, long Version)> _triggersSent = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _allocsUnavailable = new(StringComparer.Ordinal);
@@ -48,6 +56,31 @@ public sealed class MonitorCollector(
 
     /// <summary>Why the last pull failed, if it did. Usually the worker isn't installed on that server.</summary>
     public string? Problem(string serverId) => _problems.GetValueOrDefault(serverId);
+
+    /// <summary>
+    /// True when a server's newest figures say nothing about now: it's back and hasn't sent any since it went away, or
+    /// reading it keeps failing, which <see cref="Problem"/> explains. A cluster gives a lost node's grids to other nodes
+    /// at once, so its old figures would count them twice.
+    /// </summary>
+    public bool OutOfDate(MonitorServer server) =>
+        _figuresFrom.TryGetValue(server.HistoryId, out (string From, DateTime At) figures)
+            ? !string.Equals(figures.From, server.Id, StringComparison.Ordinal)
+                || (_problems.ContainsKey(server.HistoryId) && DateTime.UtcNow - figures.At > s_figuresLast)
+            // Never read since this host started, so what there is was read back from disk.
+            : _problems.ContainsKey(server.HistoryId);
+
+    internal void NoteFigures(MonitorServer server) => NoteFigures(server, DateTime.UtcNow);
+
+    internal void NoteFigures(MonitorServer server, DateTime at) => _figuresFrom[server.HistoryId] = (server.Id, at);
+
+    internal void NoteGone(IReadOnlyList<MonitorServer> connected)
+    {
+        foreach (string history in _figuresFrom.Keys)
+        {
+            if (!connected.Any(server => string.Equals(server.HistoryId, history, StringComparison.Ordinal)))
+                _figuresFrom[history] = (string.Empty, default);
+        }
+    }
 
     /// <summary>
     /// True when the server's .NET version can't count the bytes each thread allocates, so "Who allocates" shows as
@@ -128,7 +161,10 @@ public sealed class MonitorCollector(
             Prune();
         }
 
-        foreach (MonitorServer server in servers.Connected())
+        IReadOnlyList<MonitorServer> connected = servers.Connected();
+        NoteGone(connected);
+
+        foreach (MonitorServer server in connected)
         {
             if (!Due(server.HistoryId, now))
                 continue;
@@ -156,7 +192,11 @@ public sealed class MonitorCollector(
     // Retention can't wait for someone to open a tab, because these hold player names and positions.
     private void Prune()
     {
-        store.PruneQuietServers();
+        foreach (string removed in store.PruneQuietServers())
+        {
+            incidents.Forget(removed);
+            _figuresFrom.TryRemove(removed, out _);
+        }
 
         // After that, because a server it removed has nothing left to prune.
         foreach (KnownServer server in store.KnownServers())
@@ -213,7 +253,12 @@ public sealed class MonitorCollector(
 
             // The world is still loading, so there's nothing yet, and no start to compare with the last one.
             if (batch.StartedUtcTicks == 0L)
+            {
+                if (_figuresFrom.ContainsKey(history))
+                    _figuresFrom[history] = (string.Empty, default);
+
                 return;
+            }
 
             // A restart or a replaced cluster node. Sequence numbers started again, and type keys now mean something else.
             if (position.StartedUtcTicks != 0L && batch.StartedUtcTicks != position.StartedUtcTicks)
@@ -227,12 +272,14 @@ public sealed class MonitorCollector(
 
             // Before anything reads a row's time, so one that can't be a time is never turned into one.
             store.DropImpossibleRows(history, batch);
+            BatchOrder.HoldEarlyMarkers(batch);
 
             await ResolveNamesAsync(server, batch, cancellationToken).ConfigureAwait(false);
             // Not stored, so nothing here acts on it, and the next pull asks again from the same place.
             if (!store.Add(history, batch, (kind, key) => NameOf(history, kind, key) ?? key.ToString(CultureInfo.InvariantCulture), (kind, key) => NameOf(history, kind, key)))
                 return;
 
+            NoteFigures(server);
             incidents.Apply(history, batch);
 
             NoteRuns(history, batch);

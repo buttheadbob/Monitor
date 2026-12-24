@@ -16,6 +16,10 @@ const WHOLE_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4
 const LONE_SPAN_SECONDS = 60;
 
 function timeRange(plot, min, max) {
+    // With one sample, the library asks for years after it rather than for no time at all.
+    if (loneSample(plot) && min !== null && min !== undefined)
+        max = min;
+
     return min !== null && min !== undefined && min === max ? [min - LONE_SPAN_SECONDS / 2, max + LONE_SPAN_SECONDS / 2] : [min, max];
 }
 
@@ -60,11 +64,11 @@ function rankColor(rank) {
     return `hsl(${hue.toFixed(1)} 62% ${RANK_LIGHTNESS[rank % RANK_LIGHTNESS.length]}%)`;
 }
 
-// Colours come from the host's palette, so a chart follows the theme. A hidden element resolves them, and what it said is kept
-// until the theme changes, because asking makes the page work out its styles again.
+// Colours come from the page's stylesheet, which has a set for a light theme and one for a dark one. A hidden element
+// resolves them, and what it said is kept until the theme changes, because asking makes the page work out its styles again.
 const resolved = new WeakMap();
 
-// What the colours are made from. If none of these has changed, no colour has.
+// With whether the theme is light or dark, what the colours go by. If none of these has changed, no colour has.
 const THEME_PROPERTIES = [
     "--quasar-palette-error", "--quasar-palette-warning", "--quasar-palette-primary", "--quasar-palette-secondary",
     "--quasar-palette-success", "--quasar-palette-info", "--quasar-palette-text-secondary", "--quasar-palette-table-lines",
@@ -73,7 +77,10 @@ const THEME_PROPERTIES = [
 // Reads the theme once, as a refresh starts. It forgets the colours kept for this board if the theme is not what it was.
 function readTheme(root) {
     const style = getComputedStyle(root);
-    const signature = THEME_PROPERTIES.map(name => style.getPropertyValue(name)).join("|") + "|" + style.color + "|" + style.colorScheme;
+    const signature = [
+        root.closest("[data-theme]")?.dataset.theme, style.color, style.colorScheme,
+        ...THEME_PROPERTIES.map(name => style.getPropertyValue(name)),
+    ].join("|");
     const kept = resolved.get(root);
 
     if (!kept || kept.signature !== signature) {
@@ -499,7 +506,7 @@ function selectingIn(element) {
 function drawNumbers(board, chart, lines, colors) {
     const details = board.root.querySelector(`[data-chart-numbers="${chart.id}"]`);
 
-    if (!details || chart.rows) {
+    if (!details) {
         return;
     }
 
@@ -522,20 +529,51 @@ function drawNumbers(board, chart, lines, colors) {
     }
 }
 
+// Takes away what was drawn from another address: its figures, and what its dashed lines were.
+function clearNumbers(board) {
+    for (const details of board.root.querySelectorAll("[data-chart-numbers]")) {
+        details.hidden = true;
+        setHtml(details.querySelector(".monitor-numbers-body"), "");
+    }
+
+    board.root.querySelectorAll(".monitor-marker-key").forEach(key => key.remove());
+}
+
+const MOMENT = new Intl.DateTimeFormat(NUMBERS, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// A timeline has no figures, only when each of its rows was there. Its times are the counts that found anyone.
+function timelineRows(chart, lines, colors) {
+    return lines.map((line, index) => {
+        const seen = chart.times.filter((time, at) => line.values[at] !== null && line.values[at] !== undefined);
+        const moment = time => time === undefined ? "-" : escapeHtml(MOMENT.format(new Date(time * 1000)));
+
+        return `<tr>${nameCell(line, colors[index])}<td>${moment(seen[0])}</td><td>${moment(seen.at(-1))}</td><td>${seen.length} of ${chart.times.length}</td></tr>`;
+    });
+}
+
+function nameCell(line, color) {
+    return `<td title="${escapeHtml(line.name)}"><i style="background:${color}"></i>${escapeHtml(line.name)}</td>`;
+}
+
 function fillNumbers(details, chart, lines, colors) {
-    const body = details.querySelector(".monitor-numbers-body");
-    const rows = lines.map((line, index) => {
+    const headings = chart.rows ? ["Name", "First seen", "Last seen", "Counts seen in"] : ["Name", "Min", "Average", "Max", "Latest"];
+    const rows = chart.rows ? timelineRows(chart, lines, colors) : figureRows(chart, lines, colors);
+    const head = headings.map(heading => `<th scope="col">${heading}</th>`).join("");
+
+    setHtml(details.querySelector(".monitor-numbers-body"), `<table class="monitor-table"><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table>`);
+}
+
+function figureRows(chart, lines, colors) {
+    return lines.map((line, index) => {
         const values = (line.measured ?? line.values).filter(value => value !== null && value !== undefined);
         const unit = line.unit ?? chart.unit;
         const show = value => escapeHtml(format(value, unit, chart.whole && !line.secondScale));
         const average = values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 
-        return `<tr><td title="${escapeHtml(line.name)}"><i style="background:${colors[index]}"></i>${escapeHtml(line.name)}</td>`
+        return `<tr>${nameCell(line, colors[index])}`
             + `<td>${show(values.length ? Math.min(...values) : null)}</td><td>${show(average)}</td>`
             + `<td>${show(values.length ? Math.max(...values) : null)}</td><td>${show(values.at(-1) ?? null)}</td></tr>`;
     });
-
-    setHtml(body, `<table class="monitor-table"><thead><tr><th>Name</th><th>Min</th><th>Average</th><th>Max</th><th>Now</th></tr></thead><tbody>${rows.join("")}</tbody></table>`);
 }
 
 function createPlot(board, entry, container, chart, lines, colors) {
@@ -694,6 +732,12 @@ function draw(board, chart) {
     const note = board.root.querySelector(`[data-chart-empty="${chart.id}"]`);
 
     if (note) {
+        // Every line can be measured and still be too small to be worth drawing, which isn't the same as no data.
+        const small = empty && lines.some(line => line.measured && line.measured.some(value => value !== null && value !== undefined));
+
+        note.textContent = small
+            ? "Nothing here reached " + chart.minimumToShow + chart.unit + ", so there is nothing to draw."
+            : "No data for this range yet.";
         note.hidden = !empty;
     }
 
@@ -984,6 +1028,7 @@ export function show(id, url, refreshMs) {
 
         board.charts.clear();
         board.numbers.clear();
+        clearNumbers(board);
         board.loaded = false;
         board.problem = null;
     }

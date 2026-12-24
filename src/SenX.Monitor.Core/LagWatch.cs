@@ -78,7 +78,14 @@ public static class LagWatch
         set => s_limits = value;
     }
 
-    /// <summary>Called once a second with the row just written, unless the server is paused.</summary>
+    /// <summary>Called once a second while the server has nothing to run. Whatever lag there was is over.</summary>
+    internal static void OnIdle()
+    {
+        s_slowSeconds = 0;
+        s_awaitingRecovery = false;
+    }
+
+    /// <summary>Called once a second with the row just written, unless the server is paused or idle.</summary>
     internal static void OnSecond(ref RollupRecord row, long now)
     {
         LagLimits limits = s_limits;
@@ -144,5 +151,6 @@ public static class LagWatch
         Tripped = null;
         JoinHitch = null;
         Markers.ForgetSpawn();
+        FrameEngine.Idle = false;
     }
 }

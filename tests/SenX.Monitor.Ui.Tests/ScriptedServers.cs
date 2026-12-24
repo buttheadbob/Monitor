@@ -98,8 +98,11 @@ internal sealed class ScriptedServers : IMonitorServers
     public Task<DrillRootsResponse> DrillRootsAsync(string serverId, DrillRootsRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    /// <summary>What starting an audit or a drill-down throws, when a test sets it.</summary>
+    public Exception? StartFails { get; set; }
+
     public Task<DrillStartResponse> StartDrillAsync(string serverId, DrillStartRequest request, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+        throw StartFails ?? new NotSupportedException();
 
     /// <summary>Which server each drill-down and audit result was asked of, in order.</summary>
     public List<string> ResultsAskedOf { get; } = [];
@@ -122,8 +125,17 @@ internal sealed class ScriptedServers : IMonitorServers
     public Task<PatchListResponse> ListPatchesAsync(string serverId, PatchListRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<AuditStartResponse> StartAuditAsync(string serverId, AuditStartRequest request, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    /// <summary>The audits a page asked for.</summary>
+    public List<AuditStartRequest> Audits { get; } = [];
+
+    public Task<AuditStartResponse> StartAuditAsync(string serverId, AuditStartRequest request, CancellationToken cancellationToken)
+    {
+        if (StartFails != null)
+            throw StartFails;
+
+        Audits.Add(request);
+        return Task.FromResult(new AuditStartResponse { Started = true });
+    }
 
     public Task<AuditResultResponse> AuditResultAsync(string serverId, AuditResultRequest request, CancellationToken cancellationToken)
     {

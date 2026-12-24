@@ -1,0 +1,316 @@
+@using Microsoft.JSInterop
+@inherits PageTab<RunsView>
+@inject IQuasarDialogService Dialogs
+
+@* The saved runs, one of them in full or two compared, and starting another. *@
+<TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+<p class="monitor-hint">A run times every call for its length, then puts detail back as it was. This is the accurate way to find a lag cause. Results stay here for as long as history is kept.</p>
+
+@if (View is { } view)
+{
+    @if (!view.Online)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">The server is offline, so a run can't start. Saved runs are still here.</QuasarInlineNotice>
+    }
+    else if (!Rights.Control)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Info">Starting a run needs permission to control servers.</QuasarInlineNotice>
+    }
+    else
+    {
+        <div class="monitor-fields">
+            <QuasarNumberField T="int" Label="Seconds" Min="1" Max="600" @bind-Value="_seconds" />
+            <QuasarSwitch Label="Also time physics clusters" Hint="@PageWords.PhysicsWarning" @bind-Value="_clusters" />
+            <QuasarTextField Label="Player" Hint="A name, an identity id or sid/STEAMID" Autocomplete="off" @bind-Value="_player" />
+            <QuasarTextField Label="Faction" Hint="A tag, a name or a faction id" Autocomplete="off" @bind-Value="_faction" />
+            <QuasarTextField Label="Block type" Hint="Part of a class name, such as Drill" Autocomplete="off" @bind-Value="_blockType" />
+        </div>
+        <div class="monitor-row">
+            <QuasarButton Loading="@_starting" Disabled="@(view.Running || _starting)" OnClick="StartAsync">@(view.Running ? "Measuring…" : "Start run")</QuasarButton>
+            <span class="monitor-hint">Leave Player, Faction and Block type empty to measure everything.</span>
+        </div>
+    }
+
+    @if (view.Ends is { } ends)
+    {
+        <QuasarInlineNotice>@(view.RunningBy.Length > 0 ? "A run by " + view.RunningBy : "A run") ends at @Zone.ClockSeconds(ends).</QuasarInlineNotice>
+    }
+
+    @if (_message != null)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">@_message</QuasarInlineNotice>
+    }
+
+    @if (view.Problem is { } problem)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">@problem</QuasarInlineNotice>
+    }
+
+    @if (_rows.Count == 0)
+    {
+        <p class="monitor-hint">@(view.Indexed ? "No saved runs on this server yet." : "Reading the saved runs. They show here in a moment.")</p>
+    }
+    else
+    {
+        <QuasarTable T="SavedRun" Items="@_rows" RowKey="@(row => row.Id)" Label="Saved runs" ShowPager="@(_rows.Count > RowsShown)" RowsPerPage="@RowsShown" RowClass="@((row, _) => row.Id == _shownId ? "monitor-current" : null)" RowAttributes="@(row => TableText.Current(row.Id == _shownId))">
+            <HeaderContent>
+                <QuasarTableColumn T="SavedRun" Title="When" SortBy="@(row => row.Time)" CellText="@(row => Zone.When(row.Time))" CellClass="@(_ => "monitor-when")" />
+                <QuasarTableColumn T="SavedRun" Title="Started by" SortBy="@(row => row.StartedBy)" CellText="@(row => row.StartedBy)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.StartedBy))" />
+                <QuasarTableColumn T="SavedRun" Title="Length" Align="QuasarAlign.End" SortBy="@(row => row.Seconds)" CellText="@(row => PageText.Num(row.Seconds, "0") + " s")" />
+                <QuasarTableColumn T="SavedRun" Title="Sim speed" Align="QuasarAlign.End" SortBy="@(row => row.SimSpeed)" CellText="@(row => PageText.Num(row.SimSpeed, "0.00"))" />
+                <QuasarTableColumn T="SavedRun" Title="Frame average" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.AverageFrameMs)" CellText="@(row => PageText.Num(row.AverageFrameMs, "0.0") + " ms")" />
+                <QuasarTableColumn T="SavedRun" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                    <CellTemplate Context="row">
+                        <span class="monitor-buttons">
+                            <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="@(() => OpenAsync(row.Id, scroll: true))" aria-label="@("View the run from " + Zone.When(row.Time))">View</QuasarButton>
+                            <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Disabled="@(_shown == null || row.Id == _shownId)" OnClick="@(() => CompareWithAsync(row))" aria-label="@("Compare the run from " + Zone.When(row.Time) + " with the one shown")">Compare</QuasarButton>
+                            @if (Rights.Control)
+                            {
+                                <QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" Tone="QuasarTone.Error" OnClick="@(() => DeleteAsync(row))" aria-label="@("Delete the run from " + Zone.When(row.Time))">Delete</QuasarButton>
+                            }
+                        </span>
+                    </CellTemplate>
+                </QuasarTableColumn>
+            </HeaderContent>
+        </QuasarTable>
+    }
+
+    <div class="monitor-details" @ref="_details">
+        @if (_problem != null)
+        {
+            <QuasarInlineNotice Severity="QuasarSeverity.Warning">@_problem</QuasarInlineNotice>
+        }
+
+        @if (_compared is { } compared)
+        {
+            <h2>Comparing with the run from @_comparedWith</h2>
+            <ComparedReport View="@compared" Page="runs-compare" Hint="Lists hold each run's top rows, so a dash means a row wasn't in that run's top, not that it cost nothing." />
+        }
+        else if (_shown is { } shown)
+        {
+            <RunReport Run="@shown" Zone="@Zone" />
+        }
+    </div>
+}
+
+@code {
+    private const int RowsShown = 25;
+
+    private int _seconds = 10;
+    private bool _clusters = true;
+    private string? _player = string.Empty;
+    private string? _faction = string.Empty;
+    private string? _blockType = string.Empty;
+    private bool _starting;
+    private string? _message;
+    private string? _problem;
+    private IReadOnlyList<SavedRun> _rows = [];
+    private string? _shownId;
+    private RunView? _shown;
+    private ComparedView? _compared;
+    private string? _comparedWith;
+
+    // Counts what was asked to be shown, so a slower answer to an earlier click doesn't replace a later one.
+    private int _comparing;
+
+    // Set while this page's own run goes on, to the newest run there was before it.
+    private bool _waiting;
+    private string? _newestBefore;
+    private ElementReference _details;
+    private bool _scrollToDetails;
+
+    [Parameter] public PageRights Rights { get; set; } = new(false, false, false);
+
+    protected override string Operation => MonitorOperations.RunsList;
+
+    protected override object Request => new ServerRequest(ServerId);
+
+    // One server's run is never left on show under another's name.
+    protected override void ServerChanged()
+    {
+        _rows = [];
+        _shownId = null;
+        _shown = null;
+        _compared = null;
+        _comparing++;
+        _message = null;
+        _problem = null;
+        _waiting = false;
+        _starting = false;
+    }
+
+    // Only a run this reader started takes over what's on show. Anyone else's, or one from a lag trip, just joins the list.
+    protected override async Task ArrivedAsync(RunsView view)
+    {
+        // The table draws itself again for a new list, so one that says the same as before is left alone.
+        if (!_rows.SequenceEqual(view.Rows))
+            _rows = view.Rows;
+
+        if (_waiting && !view.Running)
+        {
+            _waiting = false;
+
+            if (_rows.Count > 0 && _rows[0].Mine && _rows[0].Id != _newestBefore)
+            {
+                await OpenAsync(_rows[0].Id, scroll: true);
+                return;
+            }
+        }
+
+        if (_shownId == null && _rows.Count > 0)
+            await OpenAsync(_rows[0].Id, scroll: false);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollToDetails)
+            return;
+
+        _scrollToDetails = false;
+        await PageScroll.ToAsync(JS, _details);
+    }
+
+    private async Task StartAsync()
+    {
+        if (_starting || View is not { Running: false })
+            return;
+
+        string server = ServerId;
+        string? newest = _rows.Count > 0 ? _rows[0].Id : null;
+        _starting = true;
+        _message = null;
+
+        try
+        {
+            RunStarted started = await new MonitorClient(JS).AskAsync<RunStarted>(
+                MonitorOperations.RunBegin,
+                new RunStart(server, _seconds, _clusters) { Player = _player, Faction = _faction, BlockType = _blockType },
+                Closing);
+
+            if (server != ServerId)
+                return;
+
+            _message = started.Note;
+            _waiting = started.Now.RunningMine;
+            _newestBefore = newest;
+            await TakeAsync(started.Now);
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed, and the run goes on.
+        }
+        catch (JSException problem)
+        {
+            if (server == ServerId)
+                _message = MonitorClient.NotStarted("The run didn't start.", "The run may have started, and is in the list below when it's done.", problem);
+        }
+        finally
+        {
+            if (server == ServerId)
+                _starting = false;
+        }
+    }
+
+    private async Task OpenAsync(string id, bool scroll)
+    {
+        string server = ServerId;
+        _shownId = id;
+        _comparing++;
+        _compared = null;
+
+        try
+        {
+            RunView run = await new MonitorClient(JS).AskAsync<RunView>(MonitorOperations.RunRead, new RunRequest(server, id), Closing);
+
+            // Another run was picked while this one loaded, and the details must match the run that's marked.
+            if (server != ServerId || _shownId != id)
+                return;
+
+            // One asked for since can be here already, and stays.
+            _shown = run;
+            _problem = null;
+            _scrollToDetails = scroll;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (server != ServerId || _shownId != id)
+                return;
+
+            _shown = null;
+            _problem = "That run couldn't be opened. " + MonitorClient.Reason(problem);
+        }
+    }
+
+    internal async Task CompareWithAsync(SavedRun before)
+    {
+        if (_shownId is not { } after)
+            return;
+
+        string server = ServerId;
+        int asked = ++_comparing;
+
+        try
+        {
+            ComparedView compared = await new MonitorClient(JS).AskAsync<ComparedView>(MonitorOperations.RunsCompare, new RunCompareRequest(server, before.Id, after), Closing);
+
+            if (asked != _comparing || server != ServerId || _shownId != after)
+                return;
+
+            _compared = compared;
+            _comparedWith = Zone.When(before.Time);
+            _problem = null;
+            _scrollToDetails = true;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (asked == _comparing && server == ServerId && _shownId == after)
+                _problem = "Those runs couldn't be compared. " + MonitorClient.Reason(problem);
+        }
+    }
+
+    internal async Task DeleteAsync(SavedRun run)
+    {
+        string server = ServerId;
+
+        if (await Dialogs.ShowMessageBoxAsync("Delete this run?", "Delete the run from " + Zone.When(run.Time) + "? This can't be undone.", yesText: "Delete", cancelText: "Cancel") != true || server != ServerId)
+            return;
+
+        _message = null;
+        _problem = null;
+
+        try
+        {
+            RunsView now = await new MonitorClient(JS).AskAsync<RunsView>(MonitorOperations.RunDelete, new RunRequest(server, run.Id), Closing);
+
+            if (server != ServerId)
+                return;
+
+            if (run.Id == _shownId)
+            {
+                _shownId = null;
+                _shown = null;
+                _compared = null;
+            }
+
+            await TakeAsync(now);
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (server == ServerId)
+                _message = "The run wasn't deleted. " + MonitorClient.Reason(problem);
+        }
+    }
+}

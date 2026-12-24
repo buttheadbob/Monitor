@@ -1,0 +1,23 @@
+@using System.Globalization
+
+@* Which threads a row ran on: a word, and a bar split into game thread and worker time. *@
+@if (Thread.Length > 0)
+{
+    <span class="monitor-thread">
+        <span class="monitor-thread-tag monitor-thread-@Thread.ToLowerInvariant()">@Thread</span>
+        <span class="monitor-split" title="@Hint" aria-hidden="true"><span class="monitor-split-main" style="width: @(PageText.Num(MainPercent, "0.#"))%"></span></span>
+    </span>
+}
+
+@code {
+    /// <summary>"Main", "Worker" or "Mixed", or empty where the thread means nothing.</summary>
+    [Parameter, EditorRequired] public string Thread { get; set; } = string.Empty;
+
+    [Parameter] public double MainPercent { get; set; }
+
+    [Parameter] public double MainMs { get; set; }
+
+    [Parameter] public double WorkerMs { get; set; }
+
+    private string Hint => string.Create(CultureInfo.InvariantCulture, $"Game thread {MainMs:0.00} ms/f, work on other threads {WorkerMs:0.00} ms/f");
+}

@@ -1,0 +1,179 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* Where lag alerts are posted. A saved webhook's address never comes back to the page. *@
+<QuasarDisclosure Class="monitor-settings-one" Summary="Discord alerts">
+    <p class="monitor-hint">
+        Posts to a Discord webhook when lag is noticed, when the evidence is in, and when it ends.
+        @if (_now is { } view)
+        {
+            @(view.HasOwnWebhook ? "This server has its own webhook." : view.HasSharedWebhook ? "This server uses the webhook for all servers." : "No webhook is set for this server.")
+        }
+    </p>
+    @if (_failed)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">
+            <ChildContent>Monitor couldn't read how Discord alerts are set up.</ChildContent>
+            <ActionContent><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="LoadAsync">Try again</QuasarButton></ActionContent>
+        </QuasarInlineNotice>
+    }
+    @if (_now is { WatchingLag: false })
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">Lag watching is off, so nothing will be posted.</QuasarInlineNotice>
+    }
+    @if (_now?.FailedAt is { } failedAt)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">Last post failed at @Zone.ClockOrDate(failedAt): @_now.Failure</QuasarInlineNotice>
+    }
+
+    <div class="monitor-fields">
+        <QuasarTextField Label="Webhook URL" InputType="QuasarTextInputType.Password" Autocomplete="off" Hint="Never shown again once it's saved" @bind-Value="_webhook" />
+        <QuasarSwitch Label="For all servers" Hint="Servers with their own webhook keep it" @bind-Value="_forAll" />
+    </div>
+    <div class="monitor-row">
+        <QuasarButton Disabled="@Waits" OnClick="SaveWebhookAsync">Save webhook</QuasarButton>
+        <QuasarButton Disabled="@Waits" Variant="QuasarVariant.Outlined" OnClick="@(() => AskAsync(MonitorOperations.WebhookTest, new WebhookRequest(ServerId, _forAll)))">Send a test</QuasarButton>
+        <QuasarButton Disabled="@Waits" Variant="QuasarVariant.Outlined" Tone="QuasarTone.Error" OnClick="@(() => AskAsync(MonitorOperations.WebhookRemove, new WebhookRequest(ServerId, _forAll)))">@(_forAll ? "Remove the shared webhook" : "Remove this server's webhook")</QuasarButton>
+    </div>
+    <SaveNotes Lines="@_webhookNotes" />
+
+    <div class="monitor-fields">
+        <QuasarTextField Label="Quasar address for links in alerts" InputType="QuasarTextInputType.Url" Autocomplete="off" Placeholder="https://quasar.example.com/"
+                         Hint="Optional. For all servers. Each alert links to its incident here. Empty means no link." Disabled="@(_now == null)" @bind-Value="_link" />
+    </div>
+    <QuasarButton Disabled="@Waits" OnClick="SaveLinkAsync">Save address</QuasarButton>
+    <SaveNotes Lines="@_linkNotes" />
+</QuasarDisclosure>
+
+@code {
+    private readonly CancellationTokenSource _closing = new();
+    private DiscordView? _now;
+    private string? _webhook = string.Empty;
+    private string? _link = string.Empty;
+    private bool _forAll;
+    private bool _busy;
+    private bool _failed;
+    private string? _loadedServer;
+    private IReadOnlyList<string> _webhookNotes = [];
+    private IReadOnlyList<string> _linkNotes = [];
+
+    [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public ReaderClock Zone { get; set; } = new();
+
+    // Until it has read what's set up, an address saved or typed here could be one it was about to show.
+    private bool Waits => _busy || _now == null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedServer == ServerId)
+            return;
+
+        // An address typed for one server is never saved to the next one.
+        _loadedServer = ServerId;
+        _now = null;
+        _failed = false;
+        _webhook = string.Empty;
+        _webhookNotes = [];
+        _linkNotes = [];
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        string server = ServerId;
+
+        try
+        {
+            DiscordView view = await new MonitorClient(JS).AskAsync<DiscordView>(MonitorOperations.DiscordRead, new ServerRequest(server), _closing.Token);
+
+            if (server != ServerId)
+                return;
+
+            _now = view;
+            _link = view.LinkAddress;
+            _failed = false;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException)
+        {
+            if (server == ServerId)
+                _failed = true;
+        }
+    }
+
+    private async Task SaveWebhookAsync()
+    {
+        if (await AskAsync(MonitorOperations.WebhookSave, new WebhookSaveRequest(ServerId, _forAll, _webhook ?? string.Empty)))
+            _webhook = string.Empty;
+    }
+
+    internal async Task SaveLinkAsync()
+    {
+        // Looked at here first, because Quasar's audit log keeps what's sent, and a password or a webhook pasted in the
+        // wrong box shouldn't be in it.
+        if (!string.IsNullOrWhiteSpace(_link) && AlertLink.Problem(_link, out _) is { } problem)
+        {
+            Say(problem, link: true);
+            return;
+        }
+
+        if (await AskAsync(MonitorOperations.LinkSave, new LinkSaveRequest(ServerId, _link ?? string.Empty), link: true))
+            _link = _now?.LinkAddress ?? string.Empty;
+    }
+
+    // True when it was done.
+    private async Task<bool> AskAsync(string operation, object request, bool link = false)
+    {
+        if (_busy)
+            return false;
+
+        _busy = true;
+        string server = ServerId;
+
+        try
+        {
+            DiscordSaved answer = await new MonitorClient(JS).AskAsync<DiscordSaved>(operation, request, _closing.Token);
+
+            if (server != ServerId)
+                return false;
+
+            _now = answer.Now;
+            Say(answer.Note, link);
+            return answer.Done;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (JSException problem)
+        {
+            if (server == ServerId)
+                Say("That didn't work. " + MonitorClient.Reason(problem), link);
+
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Say(string note, bool link)
+    {
+        if (link)
+            _linkNotes = [note];
+        else
+            _webhookNotes = [note];
+    }
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

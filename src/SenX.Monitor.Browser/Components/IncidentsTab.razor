@@ -1,0 +1,346 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* The times a server lagged, with the evidence, and the settings for what counts as lag. *@
+<div class="monitor-notices">
+    @Notices
+
+    @if (_failed)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">Monitor couldn't read this server's incidents. It tries again by itself.</QuasarInlineNotice>
+    }
+</div>
+
+<p class="monitor-hint">Monitor watches for lag by itself, measures it, and keeps the evidence here, so a problem overnight can still be looked at in the morning.</p>
+
+@if (Rights.Settings)
+{
+    <LagSettings ServerId="@ServerId" />
+}
+
+@if (Rights.Discord)
+{
+    <DiscordSettings ServerId="@ServerId" Zone="@Zone" />
+}
+
+@if (_list == null)
+{
+    @if (!_failed)
+    {
+        <QuasarInlineNotice>Loading...</QuasarInlineNotice>
+    }
+}
+else if (_list.Count == 0)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Info">No lag noticed in the history kept.</QuasarInlineNotice>
+}
+else
+{
+    <QuasarTable T="IncidentRow" Items="@_list" RowKey="@(row => row.Id)" Label="Incidents" ShowPager="@(_list.Count > RowsShown)" RowsPerPage="@RowsShown" RowClass="@((row, _) => row.Id == _shown?.Id ? "monitor-current" : null)" RowAttributes="@(row => TableText.Current(row.Id == _shown?.Id))">
+        <HeaderContent>
+            <QuasarTableColumn T="IncidentRow" Title="When" SortBy="@(row => row.Opened)" CellText="@(row => Zone.When(row.Opened))" CellClass="@(_ => "monitor-when")" />
+            <QuasarTableColumn T="IncidentRow" Title="What" SortBy="@(row => row.Reason)" CellText="@(row => row.Reason)" />
+            <QuasarTableColumn T="IncidentRow" Title="Lasted" SortBy="@(row => row.Seconds ?? double.MaxValue)" CellText="@(row => row.Lasted)" />
+            <QuasarTableColumn T="IncidentRow" Title="Lowest sim" Align="QuasarAlign.End" SortBy="@(row => row.LowestSim)" CellText="@(row => PageText.Num(row.LowestSim, "0.00"))" />
+            <QuasarTableColumn T="IncidentRow" Title="Worst frame" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.WorstFrameMs)" CellText="@(row => PageText.Num(row.WorstFrameMs, "0.0") + " ms")" />
+            <QuasarTableColumn T="IncidentRow" Title="Actions" Sortable="false" Align="QuasarAlign.End">
+                <CellTemplate Context="row"><QuasarButton Size="QuasarSize.Small" Variant="QuasarVariant.Outlined" OnClick="@(() => ShowAsync(row.Id))" aria-label="@("View the incident from " + Zone.When(row.Opened))">View</QuasarButton></CellTemplate>
+            </QuasarTableColumn>
+        </HeaderContent>
+    </QuasarTable>
+}
+
+<div class="monitor-details" @ref="_details">
+    @if (_missing is { } why)
+    {
+        <QuasarInlineNotice Severity="QuasarSeverity.Warning">That incident couldn't be opened. @why</QuasarInlineNotice>
+    }
+
+    @if (_shown is { } shown)
+    {
+        <div class="monitor-row">
+            <h2>@shown.Reason, @Zone.When(shown.Opened)</h2>
+            <CopyButton Text="@shown.CopyText" />
+        </div>
+
+        <p class="monitor-hint">@shown.Outcome</p>
+
+        @if (shown.Unusual.Count > 0)
+        {
+            <p class="monitor-hint">Unusual for this server when it began: @string.Join("; ", shown.Unusual).</p>
+        }
+
+        <ClientCharts View="overview" ServerId="@ServerId" RangeMinutes="0" Live="false" From="@_from" To="@_to" @key="@shown.Id">
+            <div class="monitor-charts">
+                <ChartBox Id="cause" Title="What was using the frame" Wide="true" />
+            </div>
+        </ClientCharts>
+
+        @for (int index = 0; index < shown.Evidence.Count; index++)
+        {
+            EvidenceView evidence = shown.Evidence[index];
+
+            <QuasarDisclosure Open="@_opened.Contains(index)" Summary="@Title(evidence, index)" @key="@(shown.Id + "-" + index)">
+                @if (evidence.Problem is { } problem)
+                {
+                    <QuasarInlineNotice Severity="QuasarSeverity.Warning">@problem</QuasarInlineNotice>
+                }
+                else if (evidence.Waiting)
+                {
+                    <p class="monitor-hint">Still gathering the evidence.</p>
+                }
+                else
+                {
+                    @if (evidence.NoRun is { } reason)
+                    {
+                        <p class="monitor-hint">No run for this one, because @reason.</p>
+                    }
+
+                    <div class="monitor-columns">
+                        @if (evidence.Frames.Count > 0)
+                        {
+                            <section>
+                                <h2>Worst frames just before</h2>
+                                <QuasarTable T="SlowFrame" Items="@evidence.Frames" Label="Worst frames just before" ShowPager="false" Dense="true">
+                                    <HeaderContent>
+                                        <QuasarTableColumn T="SlowFrame" Title="Took most" SortBy="@(row => row.TookMost)" CellText="@(row => row.TookMost)" />
+                                        <QuasarTableColumn T="SlowFrame" Title="GC" SortBy="@(row => row.Collection)" CellText="@(row => row.Collection)" />
+                                        <QuasarTableColumn T="SlowFrame" Title="ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Ms)" CellText="@(row => PageText.Num(row.Ms, "0.0"))" />
+                                    </HeaderContent>
+                                </QuasarTable>
+                            </section>
+                        }
+
+                        @if (evidence.SlowCalls.Count > 0)
+                        {
+                            <section>
+                                <h2>Slowest single calls</h2>
+                                <SlowCallsTable Calls="@evidence.SlowCalls" />
+                            </section>
+                        }
+                    </div>
+
+                    @if (evidence.Run is { } run)
+                    {
+                        <RunReport Run="@run" Zone="@Zone" />
+                    }
+                }
+            </QuasarDisclosure>
+        }
+    }
+</div>
+
+@code {
+    private const int RowsShown = 25;
+
+    private static readonly TimeSpan s_around = TimeSpan.FromMinutes(5);
+
+    private readonly CancellationTokenSource _closing = new();
+    private List<IncidentRow>? _list;
+    private IncidentView? _shown;
+    private ElementReference _details;
+    private string? _wantedId;
+    private string? _missing;
+    private bool _failed;
+
+    // The evidence that opens by itself. One already open stays so when another turns out to be the worst.
+    private readonly HashSet<int> _opened = [];
+    private DateTime _from;
+    private DateTime _to;
+
+    internal DateTime ChartEnds => _to;
+    private (string Server, int Tick)? _read;
+    private int _shownVersion;
+    private int _asked;
+
+    // The read of the list still on its way, or zero.
+    private int _waiting;
+    private bool _scrollToDetails;
+    private CancellationToken _left;
+
+    [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public ReaderClock Zone { get; set; } = new();
+
+    [Parameter] public PageRights Rights { get; set; } = new(false, false, false);
+
+    /// <summary>Changes on each page refresh, and the list is read again for each.</summary>
+    [Parameter] public int Tick { get; set; }
+
+    /// <summary>An incident to open, such as the one the lag notice or a Discord alert points to.</summary>
+    [Parameter] public string? Show { get; set; }
+
+    /// <summary>Changes each time <see cref="Show"/> is asked for, so asking twice for the same one opens it again.</summary>
+    [Parameter] public int ShowVersion { get; set; }
+
+    /// <summary>Told which incident is on show, so the address can keep it.</summary>
+    [Parameter] public EventCallback<string> OnShown { get; set; }
+
+    [Parameter] public RenderFragment? Notices { get; set; }
+
+    // Taken once: Dispose disposes the source, and reading its token after that throws.
+    protected override void OnInitialized() => _left = _closing.Token;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        bool moved = _read?.Server != ServerId;
+
+        // Another server's incidents are never left on show under this one's name.
+        if (moved)
+        {
+            _list = null;
+            _shown = null;
+            _wantedId = null;
+            _missing = null;
+            _failed = false;
+        }
+
+        Task open = Task.CompletedTask;
+
+        if (ShowVersion != _shownVersion)
+        {
+            _shownVersion = ShowVersion;
+
+            if (Show is { } id)
+                open = OpenAsync(id);
+        }
+
+        // One still on its way is waited for, or where answers take longer than a tick none would ever be shown.
+        if (moved || (_waiting == 0 && _read != (ServerId, Tick)))
+        {
+            _read = (ServerId, Tick);
+            int asked = ++_asked;
+            _waiting = asked;
+            await ReadListAsync(asked);
+
+            // Evidence can arrive while it's on show, and the lag can end.
+            if (asked == _asked && !_left.IsCancellationRequested && _shown is { } shown && (shown.Closed == null || shown.Evidence.Any(evidence => evidence.Waiting)))
+                await ReadIncidentAsync(shown.Id);
+
+            if (_waiting == asked)
+                _waiting = 0;
+        }
+
+        await open;
+    }
+
+    private async Task ReadListAsync(int asked)
+    {
+        string server = ServerId;
+
+        try
+        {
+            List<IncidentRow> list = await new MonitorClient(JS).AskAsync<List<IncidentRow>>(MonitorOperations.IncidentsList, new ServerRequest(server), _left);
+
+            if (asked != _asked || server != ServerId)
+                return;
+
+            // The table draws itself again for a new list, so one that says the same as before is left alone.
+            if (_list == null || !_list.SequenceEqual(list))
+                _list = list;
+
+            _failed = false;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException)
+        {
+            if (asked == _asked)
+                _failed = true;
+        }
+    }
+
+    // Null when it's on show, and otherwise why it couldn't be read. That's empty when the reader has moved on to another.
+    private async Task<string?> ReadIncidentAsync(string id)
+    {
+        string server = ServerId;
+
+        try
+        {
+            IncidentView incident = await new MonitorClient(JS).AskAsync<IncidentView>(MonitorOperations.IncidentRead, new IncidentRequest(server, id), _left);
+
+            if (server != ServerId || id != _wantedId)
+                return string.Empty;
+
+            bool ended = _shown is { Closed: null } before && before.Id == incident.Id && incident.Closed != null;
+            _shown = incident;
+
+            // Once, when the lag ends, so the chart shows all of it.
+            if (ended)
+                Frame(incident);
+
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+            return string.Empty;
+        }
+        catch (JSException problem)
+        {
+            return MonitorClient.Reason(problem);
+        }
+    }
+
+    private async Task ShowAsync(string id)
+    {
+        await OpenAsync(id);
+
+        if (!_left.IsCancellationRequested)
+            await OnShown.InvokeAsync(id);
+    }
+
+    // The chart's window is worked out here and once more when the lag ends, because a chart whose window kept moving would be rebuilt on every refresh.
+    private async Task OpenAsync(string id)
+    {
+        _wantedId = id;
+        string server = ServerId;
+        _missing = null;
+
+        if (await ReadIncidentAsync(id) is { } why)
+        {
+            // Unless the reader has opened another since, which is then the one to show.
+            if (server == ServerId && _wantedId == id && !_left.IsCancellationRequested)
+            {
+                _missing = why;
+                _shown = null;
+            }
+
+            return;
+        }
+
+        if (_shown is not { } shown)
+            return;
+
+        _opened.Clear();
+        Frame(shown);
+        _scrollToDetails = true;
+    }
+
+    private void Frame(IncidentView incident)
+    {
+        _from = incident.Opened - s_around;
+        _to = (incident.Closed ?? DateTime.UtcNow) + s_around;
+        _opened.Add(incident.Worst);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollToDetails)
+            return;
+
+        _scrollToDetails = false;
+        await PageScroll.ToAsync(JS, _details);
+    }
+
+    private string Title(EvidenceView evidence, int index) => "Check " + PageText.Count(index + 1) + " at " + Zone.ClockSeconds(evidence.Time) + ": " + evidence.Found;
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

@@ -135,6 +135,12 @@ public class HistoryTests
     [InlineData("Asteroids", 19)]
     [InlineData("Planets", 20)]
     [InlineData("CpuTenths", 21)]
+    [InlineData("Ownership", 22)]
+    [InlineData("Partitions", 23)]
+    [InlineData("CopiedGrids", 24)]
+    [InlineData("CopiedBlocks", 25)]
+    [InlineData("CopiedPcu", 26)]
+    [InlineData("PlayersElsewhere", 27)]
     public void Census_fields_are_in_the_columns_the_reader_expects(string field, int column)
     {
         Assert.Equal(column * sizeof(uint), (int)Marshal.OffsetOf<CensusRecord>(field));
@@ -149,6 +155,68 @@ public class HistoryTests
     public void Group_fields_are_in_the_columns_the_reader_expects(string field, int column)
     {
         Assert.Equal(column * sizeof(uint), (int)Marshal.OffsetOf<GroupRecord>(field));
+    }
+
+    private readonly struct Node(bool playersKnown) : ICensusSource
+    {
+        public int Snapshot() => 2;
+
+        public void Visit(int index)
+        {
+            if (index == 0)
+                Census.AddGrid(3L, 100, 50, gridId: 71L, ownerId: 9L);
+            else
+                Census.AddCopiedGrid(72L, 400, 200);
+        }
+
+        public void Finish()
+        {
+            Census.AddPlayer(5L, 3L, 25);
+            Census.AddPlayerElsewhere();
+            Census.SetOwnership(CensusOwnership.Known, playersKnown, 4);
+        }
+    }
+
+    [Fact]
+    public void A_node_that_cant_tell_who_is_elsewhere_says_so_and_still_leaves_out_copies()
+    {
+        long from = Census.Rows.Head;
+        var node = new Node(false);
+        Census.MakeDue();
+        Census.Step(ref node, paused: false);
+
+        HistoryCensus row = Assert.Single(Pull(fromCensus: from).Census);
+
+        Assert.Null(row.PlayersElsewhere);
+        Assert.Equal((HistoryOwnership.Known, 1U, 1U), (row.Ownership, row.Grids, row.CopiedGrids));
+    }
+
+    [Fact]
+    public void A_cluster_nodes_copies_are_sent_apart_from_what_it_runs()
+    {
+        long from = Census.Rows.Head;
+        var node = new Node(true);
+        Census.MakeDue();
+        Census.Step(ref node, paused: false);
+
+        HistoryCensus row = Assert.Single(Pull(fromCensus: from).Census);
+
+        Assert.Equal((1U, 100U, 50U, 1U), (row.Grids, row.Blocks, row.Pcu, row.OnlinePlayers));
+        Assert.Equal((1U, 400U, 200U, 1U), (row.CopiedGrids, row.CopiedBlocks, row.CopiedPcu, row.PlayersElsewhere));
+        Assert.Equal((HistoryOwnership.Known, 4U), (row.Ownership, row.Partitions));
+
+        // A copy can cost time here, so its row still says how big it is, but nobody's total has it.
+        Assert.Equal(400U, Census.CountOf(72L).Blocks);
+        Assert.Equal(100U, Census.CountOf(3L).Blocks);
+    }
+
+    [Fact]
+    public void A_server_on_its_own_says_nothing_about_copies()
+    {
+        long from = Census.Rows.Head;
+        CensusPass();
+
+        Assert.Equal(HistoryOwnership.NotSaid, Assert.Single(Pull(fromCensus: from).Census).Ownership);
     }
 
     [Fact]

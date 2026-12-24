@@ -1,188 +1,591 @@
 # Reading the pages
 
-Quasar has a **Monitor** page in its menu. You need the **CanView** permission to open it.
+**In short:** This page explains every tab of the **Monitor** page in Quasar: what it is for, how to read each part, and what to click. If you want to try things out first, take the [tour](Example-quasar-tour).
 
-All pictures on this page come from Monitor's preview host with made-up data.
+## On this page
 
-Times on the page, in tables, tiles, headings and the charts alike, are in your browser's time zone, not the zone of the machine Quasar runs on. Discord alerts give times in UTC, and Discord shows each post's own time in your zone beside it. If the browser doesn't say its time zone within 3 seconds, times on the page are in UTC, and the page says so: "Times on this page are in UTC, because the browser didn't say its time zone in time. The charts use your own clock. Reload the page to try again."
+- [Before you start](#before-you-start)
+- [The controls at the top](#the-controls-at-the-top)
+- [Notices](#notices)
+- [Charts](#charts)
+- [Overview](#overview): is the server healthy?
+- [Tree](#tree): which part of the game uses the time?
+- [Costs](#costs): which grid, player or script uses the time?
+- [Mods](#mods): which mod or plugin uses the time?
+- [Network](#network): what is sent, and to whom?
+- [World](#world): who and what is in the world?
+- [Incidents](#incidents): what happened when it lagged?
+- [Compare](#compare): what changed between two times?
+- [Patches](#patches): which plugins change the game?
+- [Inside](#inside): what does one method spend its time on?
+- [Runs](#runs): measure exactly, and keep the result
+- [The Entities page](#the-entities-page): the cost beside each grid
+
+## Before you start
+
+You need the **CanView** permission to open the page. Some buttons need one more permission. This page says so where it matters, and [Permissions](Permissions) has the full list.
+
+Five words appear on almost every tab:
+
+- A **frame** is one step of the game. The server tries to run 60 of them each second.
+- **ms** is a millisecond, one thousandth of a second. A frame may take 16.67 ms. This is the [frame budget](Glossary#frame-budget).
+- **ms/f** is milliseconds per frame: the time something takes in each frame, on average.
+- **Sim speed** is how fast the game runs. 1.00 is full speed, and 0.50 is half speed.
+- The **game thread**, also called **Main**, is the one line of work that has to finish before the next frame can start. [Worker threads](Glossary#worker-thread) help beside it.
+
+Some pictures here come from a test server, and some show made-up data. The line under each picture says which.
 
 ## The controls at the top
 
+**What it is for:** pick the server, and pick how far back you look.
+
+![The top of the Monitor page: a server list, a range list, a Live switch, a link to Full charts, and a row of tabs below](images/page-header.png)
+
+*The controls and the row of tabs, on a test server.*
+
 | Control | What it does |
 |---|---|
-| Server | Picks the server. **All servers** at the top of the list shows every server on one page. See [All servers view](All-servers-view). Servers that are not connected are under **Offline**. |
-| Range | How far back the charts go: 5 minutes, 1 hour, 6 hours, 24 hours, 3 days or 7 days. You only see ranges that fit in the history you keep. Only tabs that use it show it. |
-| Live | When on, the charts and tables move with new data. Turn it off to hold them still while you study them. Only tabs that use it show it. The **Incidents** tab has no Live switch, and always keeps up. |
-| Full charts | Opens every chart for this server, with heatmaps and treemaps, in a window of its own. |
-| All servers | (With more than one server) opens every server together in a window of its own. It is hidden when **All servers** is picked in the list. |
+| **Server** | Picks the server. **All servers** shows them all on one page: see [All servers view](All-servers-view). A world that several servers run together is under **Universes**: see [Universe view](Universe-view). Servers that aren't connected are under **Offline**. When you pick another server, the page says "Loading..." and the tabs come back when it is ready. |
+| **Range** | How far back the charts go: 5 minutes, 1 hour, 6 hours, 24 hours, 3 days or 7 days. You only see the ranges that fit in the history you keep. |
+| **Live** | A switch. While it is on, the page moves with new data. Turn it off to hold the charts still while you study them. |
+| **Full charts** | Opens every chart of this server in a window of its own. See [The full charts](Lag-full-charts). |
+| **All servers** | Opens the charts of all servers in a window of its own. You see it when more than one server is connected. |
 
-**Keep history for** is now on the **Incidents** tab, under **History and logs**. See [Settings](Settings#history-and-logs).
+**Range** and **Live** show only on the tabs that use them: Overview, Tree, Costs, Mods, Network and World.
 
-Below the controls are the tabs. The tab, the server and the range are in the address, so a reload or a bookmark keeps them. The browser tab's title says the server and the tab, for example "Monitor: Main Overview".
+> **Tip:** The server, the tab and the range are in the page's address. Bookmark the page, or send the address to another admin, and it opens the same view.
 
-### A server that goes offline
+Times on the page are in your browser's time zone. If the browser doesn't say its time zone, the times are in UTC, and a notice tells you so. The charts can then show another time than the tables. Discord alerts give their times in UTC.
 
-If the server you are looking at goes offline, the page stays on it. A notice says "Offline since 03:12, showing history", and the history tabs keep working. Runs, audits and **Inside** need the server, so they are off until it comes back.
+## Notices
 
-### Notices
+A notice is a line of text in a box. It tells you about something that needs your eye. On Overview and Network it is under the tiles. On the other tabs it is under the row of tabs.
 
-Notices, such as lag going on or a server that isn't answering, sit in one place: under the tiles on Overview and Network, and under the tabs elsewhere. A notice coming or going never moves the tiles. The lag notice has **Open incident**, which opens the incident on the Incidents tab.
+| The notice says | What it means |
+|---|---|
+| "Monitor noticed lag at 13:30:31, and it hasn't recovered yet." | The server lags now. Click **Open incident** to see the evidence. |
+| "Offline since …, showing history." | The server isn't connected. You can still read its history. Runs, audits and **Inside** need it back online. **Patches** and **Inside** ask again by themselves when it is back, and every 30 seconds while it doesn't answer. |
+| "The server didn't answer, so the run may or may not have started." | The answer didn't come in time. Wait as long as the run takes, then look at the list on **Runs** before you start another. On **Patches** and **Inside** you can get the same message. There, wait, and then try again. |
+| "The server couldn't do that." | The reason is behind it. If it says that a plugin isn't loaded, see [Troubleshooting](Troubleshooting#the-page-says-this-server-isnt-answering-monitor-needs-its-worker-running-on-the-server). |
+| "This server isn't answering." | Quasar sees the server, but Monitor on it doesn't answer. Check that Monitor is installed there: see [Install](Install#check-that-it-works). |
+| "Its count of grids and players has stopped." | Monitor on that server can't count the world. The server's log says why. |
+| "Monitor couldn't get an answer from Quasar." | The page tries again by itself. |
+| "These figures are from the last answer…" | The newest answer didn't come. What you see is a little old. The page tries again by itself. |
+| "No servers are connected." | Start a server, or check its connection in Quasar. |
 
-### Charts
+## Charts
 
-- Drag across a chart to zoom in. A note says "Zoomed. Double-click a chart to go back.", with a **Reset zoom** button.
-- On the full board, dragging across a heatmap zooms too, and clicking a heatmap row shows only that row. Clicking a treemap box that holds parts, such as a mod, opens it. Escape goes back. From the keyboard, Up and Down choose a heatmap row and Enter shows only that row, and the arrow keys and Enter do the same for treemap boxes.
-- All the charts on a tab share one note, so two notes never sit in the same corner.
-- Before the first data arrives, the note says "Loading…". If Quasar can't be reached or is slow, the note says so, for example "Quasar took too long to answer. Trying again.", and the charts fade until new data arrives. With Live off, charts that failed to load try again every 10 seconds. While the browser tab is hidden, charts don't load, and they load what they missed when the tab is shown again. If the charts can't be drawn, the note says "Monitor couldn't draw these charts. Reload the page if this stays." If they can't start at all in your browser, the page says "Monitor couldn't start its charts in this browser. Reload the page to try again."
-- Under each chart, **Numbers** opens a small table with the least, average, most and latest value of each line. The table is filled in when you open it.
-- A line with nothing to draw stays in the legend, so a line you hid stays hidden.
-- Counts, such as players, blocks and PCU, always read as whole numbers.
-- A chart with only one sample shows it as a point in the middle of a minute.
-- On a narrow screen, names in tables stay on one line and end with "…". Point at a name to see all of it.
-- **Copy as text** and **GPS** say "Copied." when it worked. If your browser blocks copying, as it does on plain http, the text shows in a box for you to select and copy.
+All charts work the same way.
+
+- **Read a moment.** Point at a chart. The line of names under it shows the values at that moment.
+- **Zoom in.** Drag across a chart. The note says "Zoomed. Double-click a chart to go back." You can also click **Reset zoom**.
+- **Hide a line.** Click its name under the chart. Click the name again to bring it back.
+- **See the numbers.** Click **Numbers** under a chart. A small table opens with **Min**, **Average**, **Max** and **Latest** for each line.
+
+### The dashed lines
+
+A dashed vertical line marks an event. Point near it to read what happened. The names of the kinds are under the chart.
+
+| Name under the chart | What happened |
+|---|---|
+| **Lag** | Monitor noticed lag. |
+| **Save** | The world was saved. The text says how long it took, or that the save failed. Saves aren't drawn on ranges over 6 hours. |
+| **Restart** | The server started. |
+| **Plugin or mod change** | A plugin or mod was added, removed or updated. |
+| **Run or detail change** | A [run](Glossary#run) was made, or the background [detail](Glossary#detail) was changed. A run makes frames a little slower, so this explains a small bump. These lines aren't drawn on ranges over 6 hours. |
+| **Join hitch** | One long frame just after a player's character appeared. See [Join hitch](Join-hitch). |
+| **Thread jump** | Something moved between the game thread and worker threads. See [Thread tracking](Thread-tracking#thread-changes). |
+
+<details>
+<summary>What the chart notes mean</summary>
+
+| Note | What it means |
+|---|---|
+| "Loading…" | The first data is on its way. |
+| "No data for this range yet." | Monitor has nothing for that time. |
+| "Nothing here reached 0.1 ms/f, so there is nothing to draw." | Everything was measured, and all of it is too small to matter. |
+| "Quasar took too long to answer. Trying again." | The charts fade until new data arrives. They try again by themselves. |
+| "Everything here is too small to draw." | On a ring: there is data, but no part is big enough to see. |
+| "Can't reach Quasar. Trying again." | The same, when Quasar doesn't answer at all. |
+| "Busy with other long ranges. Trying again." | Quasar is reading long ranges for others. Wait, or pick a shorter range. |
+| "Signed out. Reload to sign in." | Your Quasar login ended. Reload the page. |
+| "Monitor couldn't draw these charts. Reload the page if this stays." | Reload the page. |
+| "Monitor couldn't start its charts in this browser. Reload the page to try again." | Reload the page, or try another browser. |
+
+While the browser tab is hidden, the charts don't load. They catch up when you come back.
+
+</details>
+
+<details>
+<summary>Copy as text, and GPS</summary>
+
+Some places have a **Copy as text** or a **GPS** button. The button says "Copied." when it worked. Some browsers block copying, for example when the page is on plain http. Then the text shows in a box, and you select and copy it yourself.
+
+</details>
 
 ## Overview
 
-![Overview tab with a sim speed gauge and number tiles at the top, and charts below](images/overview.png)
+**What it is for:** see in a few seconds if the server is healthy.
 
-*The Overview tab. At the top: a sim speed gauge and tiles with free frame time, frame p99, players, ping, data sent, grids, blocks, PCU, memory and GC mode. Below: what uses the frame against sim speed, sim speed, free frame time, what the game thread is doing now, and the latest events. A notice at the top says lag is going on.*
+![The Overview tab: a green sim speed gauge at 1.00, number tiles, a lag notice, charts of the frame, and a table of events](images/overview.png)
 
-The Overview tab is the place to start. It shows:
+*The Overview tab on a test server, with a range of 1 hour. A plugin began to use much more time at about 13:30, and sim speed fell.*
 
-- **A gauge and tiles**: sim speed over the last 30 seconds, free frame time (on average and in the worst 1% of frames), frame p99, players online, server ping, data sent, grids, blocks, PCU, memory and garbage collection mode. **GC mode** is the server's .NET garbage collection setting, such as "Server, SustainedLowLatency". It is worth a look when garbage collection pauses show up as lag. See [Glossary](Glossary). When no data came in for 30 seconds, the gauge says "No data since" and the time.
-- **What's using the frame, against sim speed**: the parts of the frame as coloured areas, with sim speed as a line. When an area grows and sim speed falls, that part is the problem.
-- **Sim speed** and **Available frame time** over the range.
-- **Main thread now**: what the game thread spends each frame on, and how much is idle.
-- **Unusual for this hour**: a notice that lists parts which cost more than usual for this hour of the day. See [Lag alerts and incidents](Lag-alerts-and-incidents#baselines).
-- **New or jumped**: a notice that lists up to 5 rows from the latest totals that cost at least 1 ms/f and are new for this server, or cost more than twice their usual. It is often the first sign of what changed.
-- **Thread changes**: things that moved between the game thread and worker threads. See [Thread tracking](Thread-tracking#thread-changes).
-- **Events**: the latest markers, such as saves, restarts, lag trips, join hitches and mod changes.
+### The gauge and the tiles
 
-### Chart markers
+The gauge **Sim speed, last 30 s** is green from 0.90, amber from 0.60, and red below that.
 
-Dashed lines on the charts mark events:
-
-| Marker | Meaning |
+| Tile | What it tells you |
 |---|---|
-| Lag noticed | A lag trip. |
-| World saved | A save ended. It shows how long the save took. Saves are not drawn on ranges over 6 hours. |
-| World save failed | A save failed. |
-| Server started | The server restarted. |
-| Plugin or mod changed | A plugin or mod was added, removed or updated. |
-| Run, Detail set to | A run started, or detail changed. Runs make frames a little slower, so the marker explains the bump. |
-| Join hitch | A long frame after a player spawned. It has its own colour. |
-| Thread change | Something moved between the game thread and worker threads. It has its own colour. |
+| **Available** | Room left in a frame, on average. Near 0 means the server has nothing to spare. |
+| **Available, worst 1%** | Room left in the slowest frames. This one falls first when trouble starts. |
+| **Frame p99** | 99% of frames were faster than this. Over 16.67 ms means some frames are too slow. |
+| **Players online** | Players on the server. |
+| **Server ping** | The delay between the server and its players, on average. |
+| **Sending** | Data sent to players, in KB each second. |
+| **Grids**, **Blocks**, **PCU** | How big the world is. [PCU](Glossary#pcu) is the game's own measure of how heavy blocks are. |
+| **Memory** | Memory the server uses. |
+| **GC mode** | How the server cleans up its memory. See [GC mode](Glossary#gc-mode). |
+
+A dash means Monitor doesn't know the value. With no fresh data, the gauge says "No data since" and a time. A [cluster](Glossary#cluster-quasar) node that has nothing to run says "Idle since" and a time.
+
+### The charts
+
+- **What's using the frame, against sim speed** is the most useful chart. Each part of the game is a coloured band. The dashed line is the frame budget. The sim speed line uses the scale on the right. When a band grows and sim speed falls, that band is your problem.
+- **Sim speed** shows how fast the game ran.
+- **Available frame time** shows the free time in the average frame and in the worst 1% of frames.
+- **Main thread now** is a ring that shows what the game thread does at the moment, and how much of the frame is free.
+- **Game thread not running** shows only when the setting [Not running](Advanced#not-running) is on.
+
+![The Overview tab during lag: an amber gauge at 0.75, a tile with 0.0 ms available, and a band that jumps over the dashed budget line](images/overview-lag.png)
+
+*The same test server while it lags, with a range of 5 minutes. The **Plugins** band jumps over the budget line, and sim speed falls at the same moment.*
+
+### The notices and tables
+
+- **Unusual for this hour** lists parts that cost more than they normally do at this hour of the day. Monitor needs at least two days of history to know what is normal. See [Baselines](Lag-alerts-and-incidents#baselines).
+- **New or jumped** lists up to 5 things that cost at least 1 ms/f and are new, or cost more than twice their usual. It is often the first sign of what changed.
+- **Thread changes** lists things that moved between the game thread and worker threads.
+- **Events** lists the latest saves, restarts, lag, runs and mod changes.
+
+**What to do next:** remember the name of the band that grew, and open [Tree](#tree) or [Costs](#costs).
 
 ## Tree
 
-Where frame time went over the range, as a tree. Click a part to open it.
+**What it is for:** find which part of the game uses the frame.
 
-| Column | Meaning |
+![The Tree tab: a table of indented parts with their time, their share of the frame, and the thread](images/tree.png)
+
+*The Tree tab on a test server, with every part open.*
+
+A part that is indented is inside the part above it. Click the arrow beside a part to close or open it.
+
+| Column | What it means |
 |---|---|
-| Total ms/f | Time in this part, including the parts inside it. |
-| Self ms/f | Time left after the parts inside it. A large Self means time that the parts below do not explain. |
-| Share of frame | Total as a share of the frame. An Advanced row, such as **Game thread not running**, is a share of the frame on the points that measured it. **Waiting for a core** is never more than Not running. |
-| Thread | All of the tree is game thread time. This column shows where the game thread waits for other threads: "Main, waits on workers" for Task wait and the two Parallel parts, and "Main, waits on physics threads" for the physics Step. |
+| **Part** | The part of the game. |
+| **Total ms/f** | Its time, with everything inside it. |
+| **Self ms/f** | The time that the parts inside it don't explain. |
+| **Share of frame** | Its total as a part of the whole frame. |
+| **Thread** | All of the tree is game thread time. "Main, waits on workers" and "Main, waits on physics threads" mark places where the game thread waits for others. |
+
+How to read it:
+
+1. Skip **Frame** and **Update**, because they hold everything else. Find the biggest **Total** below **Update**.
+2. Look at the parts inside it, and find the biggest there.
+3. Go on until **Self** is large. That is where the time goes.
+
+<details>
+<summary>What the main parts are</summary>
+
+| Part | What it is |
+|---|---|
+| **Network** | Reading and sending network data. |
+| **Plugins** | The update of each server plugin. |
+| **Session** | The world: everything below it belongs to the world's update. |
+| **Task wait** | The game thread waits for worker threads. |
+| **Components** | [Session components](Glossary#session-component): code that runs for the whole world, from the game and from mods. |
+| **Physics** | Movement and collisions. See [Lag from physics](Lag-physics). |
+| **Entities before**, **Entities after** | Grids, blocks and characters, updated before and after physics. |
+| **Replication send** | Working out what each player needs to receive. |
+| **Monitor** | What Monitor itself costs. Inside **Network** there is another **Monitor**: that one is the game's own network monitor. |
+
+The other names come from the game's code. You rarely need them. When one of them is big, this is the method of the game that takes the time:
+
+| Part | The method |
+|---|---|
+| **Invoke queue** | `MySandboxGame.ProcessInvoke`: work that other code left for the game thread to do |
+| **Client states** | `UpdateClientStateGroups` of the game's replication, which keeps players up to date |
+| **Replication before** | `UpdateBefore` of the replication |
+| **Parallel callbacks** | `Parallel.RunCallbacks`: what runs on the game thread when a worker thread is done |
+| **GPS** | `MyGpsCollection.Update` |
+| **Multiplayer tick** | `Tick` of the game's multiplayer code. **Replication send** is inside it |
+| **Block limits** | `MyPlayerCollection.SendDirtyBlockLimits` |
+| **Every 10**, **Every 100** | Updates that a block or grid asks for once in 10 or 100 frames |
+| **Entities simulate**, **Entities once** | `DispatchSimulate`, and `DispatchOnceBeforeFrame` |
+| **Cleanup** | `MyEntities.DeleteRememberedEntities`: taking removed objects out of the world |
+
+A part under 0.005 ms isn't shown. **n/a** means it wasn't measured. The **?** button next to it opens the page that explains why.
+
+</details>
+
+**What to do next:** if the time is in **Entities**, open [Costs](#costs). If it is in **Plugins** or **Components**, open [Mods](#mods).
 
 ## Costs
 
-At the top, **Where the time goes, by block type** shows the time of every block type over the range. It is the same whatever you pick in **List**.
+**What it is for:** put names to the time. Which grid, which player, which script?
 
-- Each block type is a band, and the bands sit on top of each other. The top of the stack is all the time blocks took.
-- A background total keeps its top 20 types. **All other types** is the time of every type it left out, so nothing is missing.
-- The time is main and worker time added up, in ms per frame.
-- The biggest type over the range is at the top, and the legend reads down the stack in the same order. **All other types** is last.
-- Each band has its own colour. Click a name in the legend to hide its band. The bands above it stay where they are.
-- A band too small to show is left out. The bands above it then sit on the bands below it, so none of them drops to zero.
+![The Costs tab: stacked bands of block types at the top, a list box set to Scripts, a ring, a line chart and a table](images/costs.png)
 
-Below it, **List** picks any background list: grids, block types, blocks, players, factions, scripts, session components, game logic, callbacks, entity types, RPCs and mods.
+*The Costs tab on a test server, with **List** set to **Scripts**.*
 
-- A donut chart shows the shares now: the top 8 by time, each in its own colour. It says "Top N by time" when it leaves rows out.
-- A line chart shows the top 6 over the range.
-- A table lists the rows, with Main, Work, Peak, Calls/f and the **Thread** column. For scripts, Calls/f is how many times each script ran per frame. Its caption says the time of the latest total, for example "Latest total, 03:12:30".
+1. Click **List**, and pick what you want to see.
+2. Look at the ring. It shows who has the biggest share now. **Top 6 by time** under it means that smaller rows aren't in the ring. They are in the table.
+3. Look at the line chart. It shows the 6 costliest over the range, so you see when something grew.
+4. Read the table for the numbers. Click a heading to sort by it.
 
-These are background numbers. They are good for trends. To find the cause of lag, use a run.
+| List | One row for each |
+|---|---|
+| **Grids** | Ship, station or other grid |
+| **Block types** | Kind of block, such as all assemblers |
+| **Block definitions** | Exact block, such as one size of one thruster |
+| **Players** | Owner of blocks |
+| **Factions** | Faction |
+| **Entity types** | Kind of object in the world |
+| **Session components** | Piece of code that runs for the whole world |
+| **Game logic** | Piece of mod code attached to a block or object |
+| **Callbacks** | Small piece of code that a grid or the game calls back, or puts off for later |
+| **RPCs** | Kind of message from players |
+| **Scripts** | Programmable block |
+| **Mods and plugins** | Mod or plugin |
 
-A list holds each background total's top 20. A dash means that row was not in the top of that stretch. It does not mean the row cost nothing. The time of the rows left out is kept too, but only the chart at the top shows it. It is never a row in a list, in chat, in Compare or in the API.
+| Column | What it means |
+|---|---|
+| **Main ms/f** | Time on the game thread. This is the time that slows a frame, so look here first. |
+| **Work ms/f** | Time on worker threads, added up. |
+| **Peak ms** | The slowest single call. |
+| **Calls/f** | How often it ran per frame. |
+| **Alloc KB/f** | Memory it used up per frame. This column shows only when [Who allocates](Advanced#who-allocates) is on. |
+| **Thread** | **Main**, **Worker** or **Mixed**. See [Thread tracking](Thread-tracking). |
+
+![The Costs tab with List set to Mods and plugins, where a plugin stands out in the ring and the line chart rises at 13:30](images/costs-mods.png)
+
+*The same tab with **Mods and plugins** picked, on the test server. The line chart shows when the plugin became expensive.*
+
+### Where the time goes, by block type
+
+The chart at the top stays the same whatever you pick in **List**. Each block type is a band, and the top of the stack is the time of all blocks together. **All other types** holds the types that are too small for the list, so nothing is missing. Click a name to hide its band.
+
+If the page says "No totals yet", wait 30 seconds. If the list stays empty, look on the **Patches** tab: another plugin may have changed the game code it comes from.
+
+> **Careful:** These numbers come from [background totals](Glossary#background-total). They are cheap estimates, made every 30 seconds, and they keep the top 20 rows. A row that isn't there can still cost a little. To be sure about a cause, start a [run](#runs).
 
 ## Mods
 
-Time by whose code it is: each mod, each plugin, and the game. Open a row with its arrow to see where that mod or plugin spends its time. The page scrolls to its parts below the list. With the CanControlServers permission, you can send a part to the **Inside** tab to look inside it.
+**What it is for:** see which mod or plugin uses the time, and which part of it.
+
+![The Mods tab: a line chart where one plugin rises at 13:30, a table of mods and plugins, and the parts of the opened plugin below](images/mods.png)
+
+*The Mods tab on a test server, with a plugin opened. Its line rises from about 2 ms to about 12 ms at 13:30.*
+
+1. Look at **Mods and plugins, costliest 6**. A line that jumps shows when something changed.
+2. In the table, click the arrow beside a mod or plugin. The page moves down to its parts.
+3. Read **Where … spends its time**. The part with the most time is the place to look.
+4. Click **Look inside** on a part to open it on the [Inside](#inside) tab. This needs the **CanControlServers** permission, and the server has to be online.
+
+Names start with **Mod:** or **Plugin:**. The game itself isn't in this list. It is in the lists of a run, as **Game**. See [Track a mod or a plugin](Example-mods-and-plugins).
 
 ## Network
 
-- **Sent and received** in KB/s, and **What's being sent** by kind (state sync, events, replication, other).
-- **RPCs from clients** and **RPCs sent**, with the costliest shown over time.
-- **Players now**: Down KB/s, Up KB/s, RPCs/s, Queued KB, Refused and Ping ms for each player. **Refused** is how many sends the network layer refused for that player since the server started.
+**What it is for:** find out why players see lag while sim speed is fine.
 
-Sim speed can read 1.00 while players rubberband. That usually shows here: a queue that keeps growing means a player cannot take what the server sends. EOS (Epic Online Services, the network layer some players connect through) does not report queued data, so those players always show 0 there.
+![The Network tab: tiles for data sent and received, charts by kind, and a table of players with ping and queue](images/network.png)
+
+*The Network tab with made-up data. One player has 87.9 KB waiting, which is far more than the others.*
+
+- The tiles **Sending**, **Receiving** and **RPCs from clients** show the traffic now. An [RPC](Glossary#rpc) is one message that asks the server to do something.
+- **Sent and received** shows the traffic over time.
+- **What's being sent** splits it by kind. **State sync** is positions and movement. **Events** are single messages. **Replication** is things that come into a player's view. **Other** is the rest.
+- **RPCs from clients** shows how many messages players send, and **RPCs received, costliest 6** shows which of them take the most time.
+
+### Players now
+
+The numbers are averages since the last count, about 30 seconds.
+
+| Column | What it means |
+|---|---|
+| **Down KB/s** | What the server sends to this player. |
+| **Up KB/s** | What this player sends to the server. |
+| **RPCs/s** | Messages from this player each second. |
+| **Queued KB** | Data that waits to be sent. If it keeps growing, the player's connection can't keep up. |
+| **Refused** | How many sends the network refused for this player since the last count, about 30 seconds ago. |
+| **Ping ms** | The delay between the server and this player. |
+
+Players who connect through [EOS](Glossary#eos) always show 0 for **Queued KB**, because EOS doesn't report it.
+
+Two more tables follow. **RPCs sent** lists the biggest messages the server sends, with **KB/s** and **Events/f**. **RPCs from clients** lists what players send, with its cost. **Look inside** opens the code behind a message.
+
+**What to do next:** see [Lag from the network](Lag-network).
 
 ## World
 
-- **Players online**, **Who was online**, **Online members by faction** and **Blocks by faction**.
-- **Total blocks**, **PCU** and **Server ping**, with the worst and the mean ping. Full charts also has **Blocks and concealment**, with active and concealed blocks. Concealed grids are grids that a concealment plugin has stopped, so they cost almost nothing.
-- **Grids: stations and ships**: two bands on top of each other. **Stations** are grids that can't move. **Ships and other moving grids** are all the rest. The top of the stack is every grid. A thin line shows **Concealed** grids, which are in the bands too.
-- **Blocks by type**: how many blocks of each type there are, over the range. A type is the game's kind of block, so every assembler counts as "Assembler", whatever its size or mod.
-  - It shows the 10 biggest types now as lines, and **Other types** for all the rest added together.
-  - **Armor and other simple blocks** is in the table, not on the chart. The game doesn't count blocks with no logic, such as armor, by type, so this is every block that isn't in a type. It is usually many times bigger than any type, so on the chart it would flatten the other lines.
-  - Below the chart, a table lists every type, with its count now and its change over the range shown. A type that is gone reads 0, with a minus change.
-  - On a cluster, each node counts the grids it holds. Nothing is added up across nodes.
-- **Costing time while offline**: owners who are not online, but whose grids still cost time.
-- **Capacity**: how frame time moved with the number of players, over all the history kept. This reads many files, so it runs only when you ask.
+**What it is for:** see who was online, how big the world is, and what is growing.
+
+![The World tab: a timeline of players, charts of blocks, grids and ping, and a ring of blocks by faction](images/world.png)
+
+*The World tab with made-up data.*
+
+- **Who was online** has one row for each player. A bar shows when they were on. **Numbers** under it shows **First seen** and **Last seen**.
+- **Players online**, **Total blocks**, **PCU** and **Server ping** show how these moved over the range. Ping has a line for the worst and one for the average.
+- **Grids: stations and ships** has a band for **Stations**, which can't move, and a band for **Ships and other moving grids**. The thin line **Concealed** counts grids that a [concealment](Glossary#concealed-grid) plugin has stopped. They are in the bands too.
+- **Blocks by faction** and **Online members by faction** show the shares of each faction.
+- **Blocks by type** shows the 10 biggest types as lines. The table below lists every type, with **Blocks now** and **Change** over the range. **Armor and other simple blocks** is only in the table, because it is so big that it would flatten the chart.
+- **Players online** and **Factions** are tables with who is on, and how much each faction has.
+
+### Costing time while offline
+
+This table lists owners who aren't online, but whose grids still cost time. It is a good place to start when you clean up a world. It only looks at the top 20 owners of the latest background total. If nobody there is offline, this table isn't shown.
+
+### Capacity
+
+Capacity answers: how many players can this server hold?
+
+1. Click **Work it out**. Monitor reads all the history it kept, so it can take a moment.
+2. Read the table. The columns are explained below.
+3. Read the sentence below. It says at about how many players the server reaches its frame budget.
+
+| Column | What it means |
+|---|---|
+| **Players** | How many players were online, in steps. |
+| **Frame ms** | The average frame time with that many players. |
+| **Worst 1% ms** | The slowest it got with that many players: 1% of the frames took longer than this. |
+| **Census passes** | How many counts of the world this row is made from. More is safer. |
+
+It can also say:
+
+- "There isn't enough history yet." Wait some days and try again.
+- "The history doesn't fit a line well enough to say where the limit is." The number of players isn't what decides your frame time.
+- The line "leaves no room in the frame budget for even one player". The world itself is too heavy. Look at what costs time first.
+
+> **Tip:** This is an estimate from the past. It gets better with more days of history, and with days that had many players.
 
 ## Incidents
 
-![Incidents tab with one incident open, showing its evidence](images/incidents.png)
+**What it is for:** see what happened when the server lagged, even if nobody was watching.
 
-*An open incident. At the top, what set it off and a chart of what used the frame around it. Below, the run Monitor started when it noticed the lag, with its lists as panels.*
+![The Incidents tab: closed setting panels at the top, and a table of four incidents with their times and a View button](images/incidents.png)
 
-Every lag event with its evidence, and the lag settings. It has no Live switch, and always keeps up. See [Lag alerts and incidents](Lag-alerts-and-incidents) and [Settings](Settings).
+*The Incidents tab on a test server, with four incidents. The 1 ms limit in two of them was set only for this test. That limit is off if you don't turn it on.*
+
+An [incident](Glossary#incident) is a record of one stretch of lag. Monitor opens it by itself and keeps the evidence.
+
+At the top are the settings, in panels that open with a click: **What counts as lag**, **What players can run**, **History and logs**, **Advanced** and **Discord alerts**. See [Settings](Settings). You need **CanEditConfigs** to read or change them, and **CanManageDiscord** for the Discord panel.
+
+The table shows **When** it began, **What** set it off, how long it **Lasted**, the **Lowest sim** speed and the **Worst frame**. Click **View** to open one.
+
+![An open incident: a sentence with the outcome, a chart of the frame around it, and tables of the worst frames](images/incident-open.png)
+
+*An open incident on the test server. Sim speed fell to 0.50 and recovered after 2 minutes.*
+
+Read an open incident from the top:
+
+1. The heading says what set it off, and when. The line below says if it recovered, and how bad it got.
+2. **What was using the frame** shows from 5 minutes before the lag began to 5 minutes after it ended. Look for the band that grew.
+3. Each **Check** panel holds the evidence of one moment. The worst one is open.
+4. **Worst frames just before** shows the slowest frames, and what took most of each.
+5. **Slowest single calls** shows the single calls that took longest. If there was a run, this is the last list inside it.
+6. The run below it lists grids, scripts, mods and more, with exact numbers.
+
+![The list Mods and plugins inside an incident, with Example plugin at the top at 12.02 ms per frame](images/incident-lists.png)
+
+*The same incident, further down. The list names the cause: a plugin with 12.02 ms/f.*
+
+**Copy as text** copies the incident for a ticket or a forum post.
+
+This tab has no **Range** and no **Live** switch. It always keeps up. See [Lag alerts and incidents](Lag-alerts-and-incidents).
 
 ## Compare
 
-Two stretches of history side by side, for example before and after a restart or a mod change. Pick an event to fill in the time before and after it. Changing **Minutes each side** compares again. **Same time yesterday** compares the last minutes with the same minutes a day earlier. While a comparison runs, the boxes can't be changed.
+**What it is for:** see what changed between two times, for example before and after an update.
 
-The tiles say how much each figure changed, as a number and a percentage, and whether that is better or worse. Both come from the figures as the tiles show them, so a change too small to show at the tile's precision reads "No change". The lists include mods and plugins, and entity types. Long stretches read a lot of history, so the button says "Working…" while it reads.
+![The Compare tab: boxes for two stretches of time, tiles that say better or worse, and lists with a change column](images/compare.png)
 
-These are background numbers. Use them for trends, and use a run to settle a cause.
+*The Compare tab on a test server. Sim speed went from 1.00 to 0.94, and the tile says it is worse.*
+
+1. In **Around**, pick an event, such as a restart. Monitor fills in the time before and after it, and compares at once.
+2. To look at more or less time, change **Minutes each side**.
+3. To set the times yourself, fill in the **Before** and **After** boxes, and click **Compare**.
+4. To check the last 30 minutes against the same 30 minutes yesterday, click **Same time yesterday**. **Minutes each side** changes the length.
+
+The tiles say how much each figure changed, and if that is better or worse. Below them, each list has **Before ms/f**, **After ms/f** and **Change**. Look for the biggest change. A dash means the row wasn't in the top 20 at that time. It doesn't mean it cost nothing.
+
+These are background numbers. To be sure about a cause, start a [run](#runs).
 
 ## Patches
 
-Which other plugins change the game's own methods, with the plugin names, and how many prefixes, postfixes and transpilers each method has. A prefix is a plugin's code that runs before the game's method, a postfix runs after it, and a transpiler rewrites the method's own code. See the [Glossary](Glossary).
+**What it is for:** see which plugins change the game's own code, and what that costs.
 
-With the CanControlServers permission you can start an **audit** of up to 8 methods. An audit measures what those changes cost by splitting each call into plugin prefixes, the original method and plugin postfixes. A method with several plugins shows their time together, because Monitor cannot tell one plugin's prefix from another's. While it runs, the page shows the seconds left.
+A plugin can add its own code to a method of the game. This is called a [patch](Glossary#patch). A **prefix** runs before the method, a **postfix** runs after it, and a **transpiler** rewrites the method itself.
 
-The list shows up to 200 methods. Type in **Find** and press Enter to find others. The last result stays when you switch tabs.
+![The Patches tab: an audit result, a table by plugin, and a list of patched methods with check boxes](images/patches.png)
 
-**Calls Monitor can't time** lists calls that are gone from methods another plugin rewrote. What runs there reads low or empty on every chart and run. The server is not affected.
+*The Patches tab on a test server, after an audit of two methods.*
+
+- **By plugin** counts the methods and patches of each plugin.
+- **Patched methods** lists each method. Type in **Find** to make the list shorter.
+- **Calls Monitor can't time** lists calls that are gone because another plugin rewrote the method. What runs there reads low or empty in Monitor. The server itself isn't affected. **Method rewritten by** names the plugin.
+- **Refresh** reads the list again.
+
+### Measure what the patches cost
+
+An **audit** splits a method's time into the plugins' code and the game's own code. It needs the **CanControlServers** permission.
+
+1. In the **Audit** column, tick the methods you want, up to 8.
+2. Set **Audit for this many seconds**, from 1 to 120.
+3. Click the button. It says how many you chose, such as **Audit 2 chosen**.
+4. Wait. The page shows the seconds left. Then read **Last audit** at the top.
+
+![The list of patched methods with two boxes ticked, and a button that says Audit 2 chosen](images/patches-audit.png)
+
+*Two methods are ticked, and the button says **Audit 2 chosen**. From a test server.*
+
+**Prefixes** and **Postfixes** are plugin code, and **Original** is the method itself with any transpiler changes in it. A method with such changes has **(transpiled)** after its name. When several plugins patch one method, their time is shown together.
 
 ## Inside
 
-Looks inside a method by timing what it calls. It works the same way as [`!monitor drill`](Commands#monitor-drill-name). You need the CanControlServers permission.
+**What it is for:** find which call inside a method takes the time.
 
-This rebuilds the method while the server runs, so it takes a moment on the game thread. It comes out by itself, and it stops early if the timing costs too much. While it times, the page shows the seconds left. Press Enter in **Find** to search. The last result stays when you switch tabs.
+You need the **CanControlServers** permission. The chat command [`!monitor drill`](Commands#monitor-drill-name) does the same.
 
-The table of every server that used to be the **Servers** tab is now in the [All servers view](All-servers-view#the-table).
+1. Type part of the name of a method, a plugin or a mod in **Find**, and click **Search**, or press Enter.
+
+   ![The Inside tab with a search box and one method found](images/inside-found.png)
+
+   *A search on a test server found one method.*
+
+2. Click **Look inside** beside the method. Monitor times it, 10 seconds if you don't change the box **Time for this many seconds**. The page shows the seconds left.
+
+   ![The Inside tab while it times a method, with 7 seconds left](images/inside-timing.png)
+
+   *Timing on the test server, with 7 seconds left.*
+
+3. Read the result. Each row is a call that the method makes. The biggest **Main** is where the time goes.
+
+   ![The result: tiles for the method, and a table with one call that uses all of its time](images/inside-result.png)
+
+   *On the test server, one call uses all of the time.*
+
+4. Click **Look inside** on that row to go one step deeper. The buttons above the result take you back.
+
+   ![One step deeper: the calls inside the call, with a notice that the figures read high](images/inside-callee.png)
+
+   *One step deeper on the test server. A notice says that timing made these figures read high.*
+
+**Its own work** is time in the method itself, not in anything it called. When it is large, you have found the place. The tiles and the other columns are explained in [Find which method call is slow](Example-method-calls).
+
+| Notice | What it means |
+|---|---|
+| "It never ran in that time, or the compiler built it into whatever calls it." | Look inside the method that calls it. |
+| "It stopped early, because timing this was costing the server too much." | Monitor protects the server. What you see covers a shorter time. |
+| "Another method is being timed…" | Your new search waits in the box. Click **Search** when the timing is done. |
+| "Timing added enough here that these figures read high." | Use the figures to compare rows, not as exact times. |
+
+> **Careful:** Monitor rebuilds the method while the server runs. That takes a moment on the game thread. It is taken out again by itself.
+
+See [Find which method call is slow](Example-method-calls).
 
 ## Runs
 
-![Runs tab with a finished run shown as panels in two columns](images/runs-panels.png)
+**What it is for:** measure everything exactly for a few seconds, and keep the result.
 
-*A finished run. Each list is a panel in one of two columns. Click a panel's heading to open or close it.*
+A **run** times every call on the server. It is the best way to find a cause. The server gets a little slower while it lasts, and the result says by how much.
 
-- **Start run** (with the CanControlServers permission). A run times every call for its length, then puts detail back as it was. This is the accurate way to find a lag cause. While one is going, the page says "A run by NAME ends at 03:12:40".
-- The table of saved runs: every run, also the ones admins start from chat and the ones from lag trips. Players' tests aren't kept. **When** is when it ran, and **Started by** names who started it, or says **Lag** for a run from a lag trip. Results stay for as long as history is kept.
-- A run you started opens by itself when it finishes. Someone else's run, or one from a lag trip, only joins the list.
-- **View** opens a run and scrolls to it. Its heading says when it ran, how long, and who started it.
-- **Compare**: pick a second run to compare with.
-- **Delete** asks first, because it can't be undone.
-- **Copy as text**: copies the result for a forum post or a ticket, with the server's name and every list. Each row starts with `M`, `W` or `M+W`, and the text says once what they mean. It is in a code block, so names can't ping anyone in Discord.
+### Start a run
 
-The lists sit in two columns of panels, and in one column on a narrow screen. Your browser remembers which panels are open. "Mods and plugins" always sits above "Entity types". Long names end with "…". Point at a name to see all of it.
+You need the **CanControlServers** permission.
+
+![The form on the Runs tab: seconds, a switch for physics clusters, boxes for player, faction and block type, and Start run](images/runs-start.png)
+
+*The form on a test server.*
+
+1. Leave **Seconds** at 10, or type a number from 1 to 600.
+2. Leave the other boxes empty to measure everything.
+3. Click **Start run**. The page says when it ends.
+4. Wait. A run you started opens by itself.
+
+![The Runs tab while a run is going, with a line that says when it ends](images/runs-going.png)
+
+*A run is going on the test server. It ends at 13:41:24.*
+
+<details>
+<summary>The other boxes</summary>
+
+| Box | What it does |
+|---|---|
+| **Also time physics clusters** | A switch, on by default. Times each group of close objects by itself. See [Lag from physics](Lag-physics). |
+| **Player** | Measures only blocks this player owns. Type a name, an identity ID, or `sid/` and a Steam ID. |
+| **Faction** | Measures only blocks of this faction. Type a tag, a name or an ID. |
+| **Block type** | Measures only blocks whose class name holds this text, such as `Drill`. |
+
+</details>
+
+### Read the result
+
+![A finished run: a row of tiles, and lists in panels in two columns](images/runs-result.png)
+
+*A finished run on the test server, with a sim speed of 0.79.*
+
+First the tiles:
+
+| Tile | What it means |
+|---|---|
+| **Measured** | How long the run was, and how many frames it saw. |
+| **Sim speed** | The average during the run. |
+| **Frame average**, **Frame worst** | The average and the slowest frame. |
+| **Timing added** | How much the run itself added to each frame. |
+| **Main waiting** | How long the game thread waited for worker threads. |
+| **Parallel work** | Work on the worker threads, added up. It isn't frame time. |
+| **Not running** | Shows only when [Not running](Advanced#not-running) is on. |
+| **Coverage** | How much of the time fits in the lists. Near 100% is good. |
+
+Then the lists. Each list is a panel. Click its heading to open or close it. Your browser remembers which are open. Start with the list that matches what you know: **Grids**, **Scripts**, or **Mods and plugins**. **GPS** on a grid copies a line that you paste into the game to get a marker.
+
+**Copy as text** copies the whole run. Each row starts with `M` for the game thread, `W` for worker threads, or `M+W` for both.
+
+### Saved runs
+
+![The table of saved runs, with who started each one and buttons to view, compare and delete](images/runs.png)
+
+*Saved runs on the test server.*
+
+The table holds runs from this page, runs that admins start from chat, and runs that Monitor starts when it notices lag. For those, **Started by** says **Lag**. **Trusted network** is Quasar's name for someone it lets in without signing in. Tests that players make aren't kept.
+
+- **View** opens a run.
+- **Compare** puts a run beside the one that is open. The run you click is **Before**, and the open run is **After**. So open the slow run with **View** first, then click **Compare** on the quiet run. A plus then means it got slower.
+- **Delete** asks first. It can't be undone, and it needs **CanControlServers**.
+
+![Two runs compared: tiles with both values, and lists with a change column](images/runs-compare.png)
+
+*Two runs of the test server side by side. The time physics clusters take isn't compared.*
+
+Runs stay for as long as you keep history. See [Settings](Settings#history-and-logs).
 
 ## The Entities page
 
-Monitor also adds to Quasar's own **Entities** page:
+**What it is for:** see the cost of a grid where you already look at your grids.
 
-- An **ms/f** column for each grid, from the latest background total.
-- A **Profile** button that times one grid for 10 seconds. Only users with the CanControlServers permission see it. After a click, the result shows next to the button, with a link to the Runs tab.
+This page isn't a tab of Monitor. It is Quasar's own **Entities** page, and Monitor adds two things to it.
+
+![Quasar's Entities page with a column ms/f and a Profile button on each grid](images/entities.png)
+
+*The Entities page of a test server.*
+
+- **ms/f** is what the grid costs per frame, on the game thread and worker threads together. It comes from the latest background total. A dash means the grid wasn't in the top 20.
+- **Profile** times one grid for 10 seconds. You see it when you have the **CanControlServers** permission.
+
+![The Entities page after a click on Profile, with the text Measuring this grid for 10 seconds and a link to the Runs tab](images/entities-profile.png)
+
+*After a click on **Profile**, on the test server. **Open the Runs tab** takes you to the full result.*
+
+---
+
+**Next:** [The full charts](Lag-full-charts) · **See also:** [A tour of the page](Example-quasar-tour), [Glossary](Glossary), [Find lag](Find-lag)

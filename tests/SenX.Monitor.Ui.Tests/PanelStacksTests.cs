@@ -1,4 +1,4 @@
-using SenX.Monitor.Contracts;
+using SenX.Monitor.Components;
 using Xunit;
 
 namespace SenX.Monitor.Ui.Tests;

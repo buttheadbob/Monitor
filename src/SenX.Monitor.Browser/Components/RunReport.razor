@@ -1,0 +1,58 @@
+@* A run's figures and lists. *@
+<div class="monitor-row">
+    <h2>@Heading</h2>
+    <CopyButton Text="@Run.CopyText" />
+</div>
+
+<div class="monitor-tiles">
+    <StatTile Label="Measured" Value="@(PageText.Num(Run.Seconds, "0.0") + " s")" Note="@(PageText.Count(Run.Frames) + " frames")" />
+    <StatTile Label="Sim speed" Value="@PageText.Num(Run.SimSpeed, "0.00")" />
+    <StatTile Label="Frame average" Value="@(PageText.Num(Run.AverageFrameMs, "0.0") + " ms")" />
+    <StatTile Label="Frame worst" Value="@(PageText.Num(Run.WorstFrameMs, "0.0") + " ms")" />
+    <StatTile Label="Timing added" Value="@(PageText.Num(Run.TimingMs, "0.00") + " ms/f")" Note="What measuring cost" />
+    <StatTile Label="Main waiting" Value="@(PageText.Num(Run.MainWaitMs, "0.00") + " ms/f")" Note="Game thread waiting for workers"
+              Hint="Game thread time spent waiting for worker threads, which is the only way their time costs the frame. It includes handing the work out, so it can read slightly high." />
+    <StatTile Label="Parallel work" Value="@(PageText.Num(Run.ParallelMs, "0.00") + " ms/f")" Note="Worker time, not frame time"
+              Hint="Worker thread time in the game's parallel updates, summed across workers. It isn't frame time." />
+    @if (Run.NotRunningMs is { } notRunning)
+    {
+        <StatTile Label="Not running" Value="@(PageText.Num(notRunning, "0.00") + " ms/f")" Help="@HelpLinks.NotRunning" />
+    }
+    <StatTile Label="Coverage" Value="@(PageText.Num(Run.CoveragePercent, "0.0") + "%")" Note="Time that fits in the lists" />
+</div>
+
+@foreach (string notice in Run.Notices)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Warning">@notice</QuasarInlineNotice>
+}
+
+<PanelGrid Page="runs" Items="@_panels" />
+
+@code {
+    private RunView? _shown;
+    private List<PanelGrid.PanelItem> _panels = [];
+
+    [Parameter, EditorRequired] public RunView Run { get; set; } = new();
+
+    [Parameter, EditorRequired] public ReaderClock Zone { get; set; } = new();
+
+    // Such as "Run of 2026-11-15 03:12 · 10 s · started by Sam", in the reader's own time.
+    private string Heading => "Run" + (Run.Started is { } started ? " of " + Zone.When(started) : string.Empty)
+        + " · " + PageText.Num(Run.Seconds, "0") + " s"
+        + (Run.StartedBy.Length > 0 ? " · started by " + Run.StartedBy : string.Empty);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_shown, Run))
+            return;
+
+        _shown = Run;
+        _panels = Run.Lists.Select(list => new PanelGrid.PanelItem(list.Title, list.Rows.Count, @<CostTable Rows="@list.Rows" Kind="@list.Kind" Label="@list.Title" />, list.Group)).ToList();
+
+        if (Run.SlowCalls.Count > 0)
+        {
+            IReadOnlyList<SlowCall> calls = Run.SlowCalls;
+            _panels.Add(new PanelGrid.PanelItem("Slowest single calls", calls.Count, @<SlowCallsTable Calls="@calls" />));
+        }
+    }
+}

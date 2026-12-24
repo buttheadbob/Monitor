@@ -1,121 +1,109 @@
 # Lag from memory and garbage collection
 
-Some lag is not slow code. It is a pause. The game makes small temporary objects all the time, and when there are too many, the .NET garbage collector (GC) stops the game for a moment to clean them up. Players feel a freeze, then it carries on. The frame lists often look fine, because the code that was running during the pause is usually not the cause. The code that made the garbage, earlier, is.
+**In short:** when the game stops for a moment and no list explains it, check whether memory cleaning is the cause, and find the code that makes the garbage.
 
-Signs of this kind of lag:
+The game makes many small objects in memory and throws them away. .NET, the system the game runs on, has a cleaner for this. It is called the **garbage collector**, or **GC**. When it cleans, it can stop the game for a moment.
 
-- Sim speed is fine on average, but there are short freezes, with long frames in between.
-- The worst frame, **Frame max** or **Frame worst**, is far above the average frame.
-- The lists show nothing large, or they show something different each time.
+The code that runs during the stop is usually not to blame. The code that made the garbage, earlier, is. So the normal lists often show nothing.
 
-## The first look
+## On this page
 
-`!monitor status` has a **Memory** part:
+- [Is it this kind of lag?](#is-it-this-kind-of-lag)
+- [Check whether it is memory](#check-whether-it-is-memory)
+- [Find who makes the garbage](#find-who-makes-the-garbage)
+- [What the numbers mean](#what-the-numbers-mean)
+- [If it is not memory](#if-it-is-not-memory)
+- [What to do about it](#what-to-do-about-it)
 
-```text
-**Memory**
-`GC mode ` **Workstation, Interactive**
-`Gen 0/1/2` **0 / 0 / 0**
-`Allocated` **4337 KB/s**
-```
+## Is it this kind of lag?
 
-- **GC mode** is the server's .NET garbage collection setting. See the [Glossary](Glossary).
-- **Gen 0/1/2** is how many garbage collections of each kind ran in the last second. Gen 2 is the full, slow one. A server that shows Gen 2 collections often is pausing often.
-- **Allocated** is the memory the server allocated in that second.
+It may be when you see one or more of these:
 
-On the example server there were no collections in that second, so it reads `0 / 0 / 0`.
+- Short freezes, while sim speed is fine on average.
+- **Frame worst** in a run is far above **Frame average**.
+- The lists show nothing big, or something different each time.
 
-The full board in Quasar (the **Full charts** button) has a chart called **Garbage collections each second**. If its Gen 2 collections line up with the freezes, the cause is memory.
+> **Tip:** Was the freeze just after a player joined? That is most likely a [join hitch](Join-hitch). Was it at the moment of a save? Look for the **Save** line on the charts. It shows when **Range** is 6 hours or less.
 
-## Who makes the garbage
+## Check whether it is memory
 
-To find out which code allocates, turn on the Advanced measurement **Who allocates**. It is off by default, and while it is off it costs nothing.
+**On the page:**
 
-```text
-!monitor advanced allocs on
-```
+1. Click **Full charts** at the top of the page. A new window opens.
+2. Find the chart **Garbage collections each second**. It has three lines. **Gen 2** is the full, slow kind of cleaning.
+3. Compare it with the chart **Frame time**. If a slow frame comes at the same time as **Gen 2**, the cause is memory.
+4. Did Monitor notice the lag? Open the **Incidents** tab and click **View**. In the table **Worst frames just before**, the column **GC** says `Gen 0`, `Gen 1` or `Gen 2` when there was cleaning in that frame. A dash means there was none.
 
-```text
-Who allocates is on until the server restarts, or until Quasar sends its settings again. See it with !monitor top allocs, or add --alloc to a run.
-```
+**In chat,** type `!monitor status` and find **Memory**:
 
-In Quasar, open the **Incidents** tab, open **Advanced**, tick it and click **Save**, and the setting stays after a restart. See [Advanced](Advanced).
+![Quasar's Chat page with the end of the reply to monitor status. Under Memory it says GC mode Workstation, Interactive, Gen 0/1/2 0 / 0 / 0 and Allocated 4382 KB/s.](images/chat-status.png)
 
-### In a run
+*The end of a `!monitor status` reply on a test server. There was no cleaning in that second.*
 
-Add `--alloc` to a list command. The list is ordered by memory allocated, in KB per frame:
+| Line | Meaning |
+|---|---|
+| **GC mode** | How the server's .NET is set to clean |
+| **Gen 0/1/2** | How many cleanings of each kind ran in the last second |
+| **Allocated** | How much memory the game thread used up for new objects in that second |
 
-```text
-!monitor scripts --alloc
-```
+The reply is about one second only. Type it a few times, or use the chart.
 
-```text
-### Scripts
-`Not running` **0.70 ms/f**
-*Every call was timed.*
-> `Alloc KB/f Main Work` Script
-> ` 0.2 0.15 0.00` 'pb-outlier' in 'pb-average'
-> ` 0.2 0.61 0.00` 'pb-average' in 'pb-average'
-> ` 0.2 0.00 0.00` 'pb-update1' in 'pb-timed'
-> ` 0.0 0.00 0.00` 'pb-fault' in 'pb-fault'
-> ` 0.0 0.15 0.00` 'pb-single' in 'pb-single'
-> ` 0.0 1.20 0.00` 'pb-instant' in 'pb-instant'
-*Alloc KB/f is KB allocated per frame. Main and Work are ms/f.*
-```
+## Find who makes the garbage
 
-**Alloc KB/f** is kilobytes allocated in every frame. At 60 frames a second, 100 KB/f is about 6 MB of garbage every second. On the example server the largest is 0.2 KB/f, which is nothing, so no script here makes garbage.
+This needs an extra measurement called **Who allocates**. It is off until you turn it on.
 
-What to look for on a real server: a row with a **small Main but a large Alloc KB/f**. It runs quickly, so it never shows in the time lists, but it makes work for the garbage collector. That row is the likely cause of the pauses.
+**On the page:**
 
-The same option works on `grids`, `blocktypes`, `blocks`, `players`, `factions`, `session`, `entities`, `logic`, `callbacks` and `mods`.
+1. Open the **Incidents** tab. The settings need permission to edit configs.
+2. Open **Advanced**.
+3. Turn on **Who allocates**.
+4. Click **Save**.
 
-### In the background
+![The Advanced settings with two switches, Not running and Who allocates, both on, and the button Save.](images/settings-advanced.png)
 
-```text
-!monitor top allocs
-```
+*The **Advanced** settings on a test server. Both extra measurements are on.*
 
-This shows the code that allocated the most in the latest background total, up to 5 rows each for grids, block types, scripts, session components, game logic, callbacks and mods. Right after you turn the measurement on, it says so:
+5. Wait a minute. Then open the **Costs** tab. The table has a new column, **Alloc KB/f**.
+6. Click the heading **Alloc KB/f** to put the biggest first.
+7. Look at each list under **List**: **Scripts**, **Mods and plugins**, **Grids** and the others.
 
-```text
-Who allocates is on. The first total that measures it arrives within a minute.
-```
+![The Costs tab with the list Mods and plugins. The column Alloc KB/f shows 1.5 for Mod: unnamed and 0.3 for Mod: WeaponCore.](images/costs-mods.png)
 
-Wait a minute and type it again.
+*The Mods and plugins list on a test server, with the column **Alloc KB/f**. The biggest is 1.5 KB per frame, which is very little.*
 
-On the **Costs** tab in Quasar, the **Alloc KB/f** column shows the same over time. Choose **Order: Allocations** to put the biggest first.
+**In chat:**
 
-![The Costs tab ordered by allocations](images/advanced-costs-allocations.png)
+1. Type `!monitor advanced allocs on`.
+2. Wait a minute, then type `!monitor top allocs`. You see up to 5 rows for each kind of code.
+3. For exact numbers, add `--alloc` to a list command, such as `!monitor scripts --alloc`. The list is then in order of memory.
 
-*The Costs tab with the order set to allocations. This picture uses made-up data.*
+`--alloc` works with `grids`, `blocktypes`, `blocks`, `players`, `factions`, `scripts`, `session`, `entities`, `logic`, `callbacks` and `mods`.
 
-## Was the game thread held up?
+## What the numbers mean
 
-If the frame is slow and no list explains it, the game thread may have been stopped by something else. The second Advanced measurement, **Not running**, shows how long it was off its CPU core in the middle of a frame, for any reason: waiting for its own worker threads, a lock, the disk, a garbage collection, or the machine being busy.
+**Alloc KB/f** is how many kilobytes of new memory the row uses in every frame. At 60 frames a second, 100 KB/f is about 6 MB each second.
 
-```text
-!monitor advanced notrunning on
-```
+- **Small Main, large Alloc KB/f:** this is what you are looking for. The code is quick itself, so the time lists don't show it, but it makes work for the cleaner.
+- **All rows are small:** the garbage is not coming from code Monitor times.
+- **n/a:** it couldn't be measured there. See [Not available](Advanced#not-available).
 
-Runs then show a **Not running** figure. In the reply above it reads `0.70 ms/f`. That is the time per frame the game thread was not on its core. A value near 0 means the game thread kept working all the time, so look in the lists for the cause. A value of several ms, mostly during lag, means something held it up. [Advanced](Advanced#not-running) has a table of what each pattern means.
+## If it is not memory
 
-## Turn them off again
+The game thread can also be stopped by something else: a lock, the disk, its own helper threads, or another program on the same machine. A second extra measurement, **Not running**, shows for how long.
 
-Both measurements cost something while they run, so turn them off when you have your answer:
+1. Turn on **Not running** in the same place, or type `!monitor advanced notrunning on`.
+2. Start a run on the **Runs** tab while it lags.
+3. Read the tile **Not running**.
 
-```text
-!monitor advanced allocs off
-!monitor advanced notrunning off
-```
+Near 0 means that the game thread was working the whole time, so the cause is in the lists. Several ms means that something held it up. [Advanced](Advanced#not-running) has a table of what each pattern means.
 
-```text
-Who allocates is off.
-```
+## What to do about it
 
-## A short checklist
+1. **A script is at the top:** tell its owner. See [Lag from a slow script](Lag-slow-script).
+2. **A mod or plugin is at the top:** check for an update, and send its author the numbers. See [Lag from a mod or a plugin](Lag-mod-or-plugin).
+3. **Measure again** after the change.
+4. **Turn both measurements off** when you are done. They cost a little while they are on. In chat: `!monitor advanced allocs off` and `!monitor advanced notrunning off`.
 
-1. `!monitor status`: is **Frame max** far above the average, and are there Gen 2 collections?
-2. `!monitor advanced allocs on`, wait a minute, then `!monitor top allocs`.
-3. Find the row with the large **Alloc KB/f**. Use `--alloc` on the list it belongs to for exact numbers.
-4. If the cause is a script or a mod, see [Lag from a slow script](Lag-slow-script) or [Lag from a mod or a plugin](Lag-mod-or-plugin).
-5. `!monitor advanced allocs off`.
+---
+
+**Next:** [Advanced](Advanced) · **See also:** [Find lag](Find-lag), [The full charts](Lag-full-charts), [Glossary](Glossary)

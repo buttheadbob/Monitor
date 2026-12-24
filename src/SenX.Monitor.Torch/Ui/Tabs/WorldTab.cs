@@ -228,20 +228,21 @@ public sealed class WorldTab : MonitorTab
         if (report.Rows.Count == 0)
             return "There isn't enough history yet.";
 
+        if (report.PlayersAtBudget == 0)
+            return "A straight line through this leaves no room in the frame budget for even one player. Treat it as a guide, because load doesn't always grow in a straight line.";
+
         return report.PlayersAtBudget is { } players
             ? "A straight line through this reaches the frame budget at about " + players.ToString(CultureInfo.InvariantCulture) + " players. Treat it as a guide, because load doesn't always grow in a straight line."
             : "The history doesn't fit a line well enough to say where the limit is.";
     }
 
-    private List<ChartSlice> Slices(WorldNow world, Func<HistoryFaction, double> value) => world.Factions
-        .OrderByDescending(value)
-        .Take(SlicesShown)
-        .Select(faction =>
-        {
-            string name = NameFor(HistoryDimension.Factions, faction.FactionId);
-            return new ChartSlice(name, ChartColors.For(name), value(faction));
-        })
-        .ToList();
+    private List<ChartSlice> Slices(WorldNow world, Func<HistoryFaction, double> value)
+    {
+        List<HistoryFaction> factions = world.Factions.OrderByDescending(value).Take(SlicesShown).ToList();
+        List<string> names = factions.ConvertAll(faction => NameFor(HistoryDimension.Factions, faction.FactionId));
+        List<string> colors = ChartColors.Apart(names);
+        return factions.Select((faction, index) => new ChartSlice(names[index], colors[index], value(faction))).ToList();
+    }
 
     private string NameFor(HistoryDimension kind, long key) =>
         Services.Collector.NameOf(ServerId, kind, key) ?? key.ToString(CultureInfo.InvariantCulture);

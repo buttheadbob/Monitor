@@ -1,0 +1,85 @@
+@inherits PageTab<NetworkView>
+
+@* What the server and its players send each other. *@
+<p class="monitor-hint">Bytes are counted all the time, as they're handed to Steam or EOS and as they arrive. Sim speed can read 1.00 while players rubberband, and that usually shows here: a queue that keeps growing means a player can't take what the server's sending.</p>
+
+<ClientCharts View="network" ServerId="@ServerId" RangeMinutes="@RangeMinutes" Live="@Live">
+    @if (View is { SentKb: { } sent, ReceivedKb: { } received, RpcsIn: { } rpcs })
+    {
+        <div class="monitor-tiles">
+            <StatTile Label="Sending" Value="@(PageText.Num(sent, "0.0") + " KB/s")" />
+            <StatTile Label="Receiving" Value="@(PageText.Num(received, "0.0") + " KB/s")" />
+            <StatTile Label="RPCs from clients" Value="@(PageText.Num(rpcs, "0") + "/s")" />
+        </div>
+    }
+
+    <TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+    <div class="monitor-charts">
+        <ChartBox Id="traffic" Title="Sent and received" />
+        <ChartBox Id="trafficKinds" Title="What's being sent" />
+        <ChartBox Id="rpcRate" Title="RPCs from clients" />
+        <ChartBox Id="rpcs" Title="RPCs received, costliest 6" Caption="@PageWords.TopLines" />
+    </div>
+</ClientCharts>
+
+@if (View is { } view)
+{
+    <div class="monitor-columns">
+        <section>
+            <h2>Players now</h2>
+            <p class="monitor-hint">Averages since the last census, about 30 seconds. Steam reports what's queued, and EOS doesn't, so EOS players always show 0 there.</p>
+            <QuasarTable T="NetworkPlayer" Items="@view.Players" Label="Players now" ShowPager="false" Dense="true">
+                <HeaderContent>
+                    <QuasarTableColumn T="NetworkPlayer" Title="Player" SortBy="@(row => row.Name)" CellText="@(row => row.Name)" CellClass="@TableText.NameClass" CellAttributes="@(row => TableText.Whole(row.Name))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="Down KB/s" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.DownKb)" CellText="@(row => PageText.Num(row.DownKb, "0.0"))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="Up KB/s" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.UpKb)" CellText="@(row => PageText.Num(row.UpKb, "0.0"))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="RPCs/s" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Rpcs)" CellText="@(row => PageText.Num(row.Rpcs, "0.#"))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="Queued KB" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.QueuedKb)" CellText="@(row => PageText.Num(row.QueuedKb, "0.0"))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="Refused" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.Refused)" CellText="@(row => PageText.Count(row.Refused))" />
+                    <QuasarTableColumn T="NetworkPlayer" Title="Ping ms" Align="QuasarAlign.End" InitialDescending="true" SortBy="@(row => row.PingMs)" CellText="@(row => PageText.Num(row.PingMs, "0"))" />
+                </HeaderContent>
+                <EmptyContent>Nobody online</EmptyContent>
+            </QuasarTable>
+        </section>
+
+        <section>
+            <h2>RPCs sent</h2>
+            <p class="monitor-hint">Bytes across everyone who got each one, from the latest total. This is what to look at when events are most of what's being sent. State sync and replication aren't RPCs, so they aren't here.</p>
+            @if (view.SentTime is { } sentTime)
+            {
+                <p class="monitor-caption">Latest total, @Zone.ClockOrDate(sentTime)</p>
+                <CostTable Rows="@view.Sent" Kind="RunListKind.Sent" Label="RPCs sent" NameTitle="RPC" />
+            }
+            else
+            {
+                <QuasarInlineNotice Severity="QuasarSeverity.Info">@NoRpcs</QuasarInlineNotice>
+            }
+        </section>
+
+        <section>
+            <h2>RPCs from clients</h2>
+            <p class="monitor-hint">From background totals, so use this for trends and <code>!monitor rpcs</code> or a run to settle a cause. Each one's time covers checking it and running it.</p>
+            @if (view.ReceivedTime is { } receivedTime)
+            {
+                <p class="monitor-caption">Latest total, @Zone.ClockOrDate(receivedTime)</p>
+                <CostTable Rows="@view.Received" Label="RPCs from clients" NameTitle="RPC" ShowCalls="true" OnLookInside="@OnLookInside" />
+            }
+            else
+            {
+                <QuasarInlineNotice Severity="QuasarSeverity.Info">@NoRpcs</QuasarInlineNotice>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    private const string NoRpcs = "No RPCs in the latest total. Totals arrive every 30 seconds while detail is on.";
+
+    /// <summary>Told an RPC's name, to look inside it on the Inside tab. Left out for a reader who may not.</summary>
+    [Parameter] public EventCallback<string> OnLookInside { get; set; }
+
+    protected override string Operation => MonitorOperations.NetworkRead;
+
+    protected override object Request => new ServerRequest(ServerId);
+}

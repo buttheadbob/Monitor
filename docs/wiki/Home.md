@@ -1,80 +1,56 @@
 # Monitor
 
-Monitor shows what slows down a Space Engineers dedicated server.
+**In short:** Monitor shows what slows down a Space Engineers dedicated server. It tells you which grids, blocks, scripts, mods and players use the most time, while the server runs.
 
-It measures the server while the server runs, and it keeps working during the worst lag. It tells you which grids, blocks, scripts, mods and players cost the most time.
+You don't need to know anything about programming to use it. If you can open a web page and read a table, you can find the cause of most lag.
 
-![The Monitor page in Quasar, Overview tab, with made-up data](images/overview.png)
+![Quasar with Monitor open. Monitor is in the menu on the left. The page shows a sim speed gauge, tiles with numbers, a notice that Monitor noticed lag, and a chart of coloured bands.](images/quasar-menu.png)
 
-*The Overview tab in Quasar. The top row shows sim speed, the free time in each frame, frame times and players. The charts below show what uses the frame over time. All data in this picture is made up.*
+*Monitor is a page inside Quasar, the web page you manage your servers with. This is a test server.*
 
-## The two parts
+## Where do you want to start?
+
+| I want to… | Go to |
+|---|---|
+| Understand what lag is, in plain words | [What lag is](Lag-explained) |
+| Put Monitor on my servers | [Install](Install) |
+| Try it for the first time | [Quick start](Quick-start) |
+| Find out why my server lags right now | [Find lag: start here](Find-lag) |
+| Find out why it lagged last night | [Lag that comes and goes](Lag-comes-and-goes) |
+| Get a message in Discord when it lags | [Discord alerts](Discord-alerts) |
+| Check my own ship. I'm a player, not an admin | [Check your own grids](Lag-your-own-grids) |
+| See everything Monitor can do | [All features](Features) |
+| Look up a word I don't know | [Glossary](Glossary) |
+| Use Monitor's numbers in my own plugin | [API](API) |
+| Fix a problem with Monitor itself | [Troubleshooting](Troubleshooting) |
+
+## The two parts of Monitor
 
 | Part | Where it runs | What it does |
 |---|---|---|
-| Magnetar plugin | On each server that uses the Magnetar plugin loader | Measures the server. Answers chat commands. Notices lag. |
-| Quasar plugin | In the Quasar server manager | Keeps history. Draws charts. Opens incidents. Sends Discord alerts. Shows all servers on one page. |
+| Magnetar plugin | On each game server. [Magnetar](Glossary#magnetar) is the program that loads plugins into the server. | Measures the server. Notices lag. Answers the chat commands that start with `!monitor`. |
+| Quasar plugin | In [Quasar](Glossary#quasar), the web page that manages your servers | Keeps the history. Draws the charts. Saves the evidence of lag. Posts to Discord. |
 
-You can use the Magnetar plugin alone. Then all chat commands work, and the server keeps about one hour of history in memory. With Quasar you also get charts, history for up to 7 days, incidents and alerts.
+Use both when you can. The Magnetar plugin also works alone: then you use the chat commands, and the server remembers about the last hour.
 
-## Status
+## What you can find out
 
-Pre-release.
+- **Is the server healthy?** One look at the [Overview tab](Reading-the-pages#overview).
+- **Which part of the game uses the time?** Physics, grids, scripts, plugins and more, side by side.
+- **Whose grid, script or mod is it?** Lists with names, owners and factions. The biggest is at the top.
+- **When did it start, and what changed?** Charts over time, with a mark for each restart, save, and mod or plugin change.
+- **What happened while I was asleep?** Monitor notices lag by itself, measures it, and keeps the evidence.
 
-A Torch build exists as source code, but it is not supported. Quasar and Magnetar are the supported platforms.
+[All features](Features) lists everything, with the place to find it.
 
-## Find lag
+## Status and links
 
-Start with [Find lag](Find-lag). It shows the method, step by step, with real replies. Then pick the page that matches what you see:
-
-| What you see | Page |
-|---|---|
-| A script at the top, or a stutter every few seconds | [Lag from a slow script](Lag-slow-script) |
-| A grid or a player at the top | [Lag from a grid or a player](Lag-slow-grid) |
-| A mod or a plugin at the top | [Lag from a mod or a plugin](Lag-mod-or-plugin) |
-| Physics is the biggest part of the frame | [Lag from physics](Lag-physics) |
-| Players rubberband and sim speed is 1.00 | [Lag from the network](Lag-network) |
-| Short freezes with long frames in between | [Lag from memory and garbage collection](Lag-memory-and-gc) |
-| It lags only sometimes, or at night | [Lag that comes and goes](Lag-comes-and-goes) |
-| You want to see inside one method | [Look inside a method](Lag-look-inside) |
-| You want to see everything over time | [The full charts](Lag-full-charts) |
-| You are a player | [Check your own grids](Lag-your-own-grids) |
-
-## Examples
-
-Worked examples, with replies and pictures, for every feature:
-
-| Page | Shows |
-|---|---|
-| [Find laggy grids and players](Example-grids-and-players) | Every option of the list commands, `top`, the Costs tab and the Entities page. |
-| [Track a mod or a plugin](Example-mods-and-plugins) | Finding a slow mod or plugin, and following it over time. |
-| [Find which method call is slow](Example-method-calls) | Look inside a method, the Inside tab, and patch audits. |
-| [Set it up, and every option](Example-setup-and-options) | Every setting, in Quasar and in chat. |
-| [A tour of the Monitor page](Example-quasar-tour) | Every tab, with something to try on each. |
-
-## Pages in this wiki
-
-| Page | Read it when you want to |
-|---|---|
-| [Install](Install) | Install Monitor in Quasar and on your Magnetar servers. |
-| [Quick start](Quick-start) | Find out what is slow in five minutes. |
-| [Find lag](Find-lag) | Learn the method for finding any kind of lag, with examples. |
-| [Commands](Commands) | See every chat command, with examples of the replies. |
-| [Reading the pages](Reading-the-pages) | Understand each tab of the Monitor page in Quasar. |
-| [Lag alerts and incidents](Lag-alerts-and-incidents) | Learn how Monitor notices lag, and what it keeps as evidence. |
-| [Join hitch](Join-hitch) | Learn why a long frame after a player joins is not an alert. |
-| [Thread tracking](Thread-tracking) | Learn what Main, Worker and Mixed mean. |
-| [All servers view](All-servers-view) | Watch every server on one page. |
-| [Settings](Settings) | Change what counts as lag, what players can run, and how much history to keep. |
-| [Advanced](Advanced) | Find out why frames are slow when no list shows a cause, and which code makes memory garbage. |
-| [API](API) | Use Monitor's data from your own plugin. |
-| [Troubleshooting](Troubleshooting) | Fix a problem. |
-| [Comparison](Comparison) | See everything Monitor does on one page, and how it sits beside Quasar's own monitoring. |
-| [FAQ](FAQ) | Find short answers to common questions. |
-| [Glossary](Glossary) | Look up a word. |
-
-## Links
+Monitor is a pre-release. Quasar and Magnetar are the supported platforms. A build for Torch exists as source code, but it isn't supported.
 
 - Source code: https://github.com/buttheadbob/Monitor
-- Issues: https://github.com/buttheadbob/Monitor/issues
+- Report a problem: https://github.com/buttheadbob/Monitor/issues
 - License: MIT
+
+---
+
+**Next:** [What lag is](Lag-explained) · **See also:** [Install](Install), [Quick start](Quick-start)

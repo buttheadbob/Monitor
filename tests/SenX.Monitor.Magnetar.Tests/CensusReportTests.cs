@@ -102,6 +102,21 @@ public sealed class CensusReportTests
         Assert.DoesNotContain("Most common block types", page, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(CensusOwnership.Alone, null)]
+    [InlineData(CensusOwnership.Known, "These are this node's own.")]
+    [InlineData(CensusOwnership.Unknown, "The cluster couldn't say")]
+    [InlineData(CensusOwnership.WorldAuthority, "World Authority")]
+    public void On_a_cluster_it_says_whose_these_are(CensusOwnership ownership, string? note)
+    {
+        CensusRecord row = s_row;
+        row.Ownership = (uint)ownership;
+        string page = Joined(CensusReport.Build(row, [], "25 s").Render(ChatStyle.Discord));
+
+        foreach (string each in new[] { "These are this node's own.", "The cluster couldn't say", "World Authority" })
+            Assert.Equal(each == note, page.Contains(each, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Before_the_first_pass_it_says_when_one_comes()
     {

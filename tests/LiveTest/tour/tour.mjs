@@ -4,16 +4,19 @@
 //
 // A step is a feature. It passes when what it should show is on the page, fails when it is not or when the page throws, and the run
 // exits with 1 if any step failed. A step name given as the second argument runs only the steps whose names start with it, and several can be given with commas.
+// A name that no step starts with fails the run.
 // The result of every step is also written to tour-log.txt beside the screenshots.
 import { writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { launch, sleepMs } from "./driver.mjs";
+import { auditProblem, isPicked, newIncidents, outcome, prefixesIn, tabNeeds, tabProblems } from "./outcome.mjs";
 
 const out = process.argv[2];
-const only = (process.argv[3] ?? "").split(",").filter(Boolean);
+const only = prefixesIn(process.argv[3]);
 const server = "monitorlive";
 const page = await launch(out);
 const log = [];
+const ran = [];
 let n = 1;
 let failures = 0;
 
@@ -35,7 +38,7 @@ async function chatAsk(command, done, within = 20000) {
     // The same command typed twice in one second would have the same row.
     if (command === lastChat) await sleepMs(1200);
     lastChat = command;
-    expect(await page.fill(".mud-autocomplete input", command, 0), `no command box on the Chat page for ${command}`);
+    expect(await page.fill(".chat-console-card input[list]", command, 0), `no command box on the Chat page for ${command}`);
     await sleepMs(500);
     expect(await page.clickText("button", "Run"), `no Run button for ${command}`);
     const until = Date.now() + within;
@@ -55,9 +58,33 @@ function expect(condition, message) {
     if (!condition) throw new Error(message);
 }
 
+// Looks until there is something to see or the time is up, and returns what it saw last.
+async function waitFor(look, within) {
+    const until = Date.now() + within;
+    for (;;) {
+        const seen = await look();
+        if (seen || Date.now() >= until) return seen;
+        await sleepMs(500);
+    }
+}
+
+// The page's figures by name, and the cells of every row of its tables by the table's name. Quasar has written a table's name on the table itself, and
+// before that on the box around it.
+const figures = () => page.evaluate(`Object.fromEntries([...document.querySelectorAll(".monitor-surface .monitor-stat")].map(s => [s.querySelector("span")?.textContent.trim(), s.querySelector("b")?.textContent.trim() ?? ""]))`);
+const tables = () => page.evaluate(`Object.fromEntries([...document.querySelectorAll(".monitor-surface table")].map(t => { const box = t.closest(".quasar-table-wrap"); return [t.getAttribute("aria-label") ?? box?.getAttribute("label") ?? box?.getAttribute("aria-label") ?? "", [...t.tBodies].flatMap(b => [...b.rows]).map(r => [...r.cells].map(c => c.textContent.trim()))]; }))`);
+const notices = () => page.evaluate(`[...document.querySelectorAll(".monitor-surface .quasar-notice")].map(n => n.textContent.trim()).join(" | ")`);
+
+// A comparison shows these three once it has worked. When it is refused, the page says why.
+async function compared() {
+    const wanted = ["Sim speed", "Frame average", "Frame worst"];
+    const shown = await waitFor(async () => { const all = await figures(); return wanted.every(label => /\d/.test(all[label] ?? "")) ? all : null; }, 30000);
+    expect(shown, `the comparison does not show ${wanted.join(", ")}. The page says: ${await notices() || "nothing"}`);
+    return wanted.map(label => `${label} ${shown[label]}`).join(", ");
+}
+
 async function step(name, fn) {
-    if (only.length && !only.some(prefix => name.startsWith(prefix))) return;
-    if (!only.length && (name.startsWith("examples") || name.startsWith("views"))) return; // these make the wiki's examples, so they run only when named
+    if (!isPicked(name, only)) return;
+    ran.push(name);
     page.step = name;
     try {
         const note = await fn();
@@ -72,11 +99,13 @@ async function step(name, fn) {
     }
 }
 
-const dialog = () => page.evaluate(`(() => { const d = document.querySelector("dialog"); return d ? { open: d.open, modal: d.matches(":modal"), named: !!d.getAttribute("aria-labelledby"), text: d.innerText, active: document.activeElement?.innerText } : null; })()`);
-const settingsOpen = () => page.evaluate(`document.querySelectorAll("details.monitor-settings").forEach(d => d.open = true)`);
-const saveIn = heading => page.evaluate(`(() => { const d = [...document.querySelectorAll("details.monitor-settings")].find(x => new RegExp(${JSON.stringify(heading)}, "i").test(x.querySelector("summary")?.innerText ?? "")); const b = [...d.querySelectorAll("button")].find(x => /^save/i.test(x.innerText.trim())); b.scrollIntoView({ block: "center" }); b.click(); })()`);
+const dialog = () => page.evaluate(`(() => { const d = document.querySelector("dialog"); return d ? { open: d.open, modal: d.matches(":modal"), named: !!(d.getAttribute("aria-labelledby") || d.getAttribute("aria-label")), text: d.innerText, active: document.activeElement?.innerText.trim() || document.activeElement?.getAttribute("aria-label") } : null; })()`);
+// The settings' sections are Quasar's own disclosures, which follow a details element that was opened from outside.
+const settingsParts = ".monitor-settings-list > details, details.monitor-settings-one";
+const settingsOpen = () => page.evaluate(`document.querySelectorAll(${JSON.stringify(settingsParts)}).forEach(d => d.open = true)`);
+const saveIn = heading => page.evaluate(`(() => { const d = [...document.querySelectorAll(${JSON.stringify(settingsParts)})].find(x => new RegExp(${JSON.stringify(heading)}, "i").test(x.querySelector("summary")?.innerText ?? "")); const b = [...d.querySelectorAll("button")].find(x => /^save/i.test(x.innerText.trim())); b.scrollIntoView({ block: "center" }); b.click(); })()`);
 const webhookBox = 'input[type=password], input[placeholder*="webhook" i], input[placeholder*="discord" i]';
-const saveWebhook = () => page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(webhookBox)}); const b = [...box.closest("details, section, div").querySelectorAll("button")].find(x => /^save/i.test(x.innerText.trim())); b.scrollIntoView({ block: "center" }); b.click(); return !!b; })()`);
+const saveWebhook = () => page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(webhookBox)}); const b = [...box.closest("details").querySelectorAll("button")].find(x => /^save/i.test(x.innerText.trim())); b.scrollIntoView({ block: "center" }); b.click(); return !!b; })()`);
 
 try {
     // ---- Getting in: Quasar must treat this browser as a trusted one, or every page below is its sign-in page.
@@ -84,7 +113,9 @@ try {
         await page.go("/monitor", 5000);
         await shot("monitor-opens");
         expect(page.url().includes("/monitor"), `Quasar sent the browser to ${page.url()}, not to Monitor`);
-        expect((await text()).includes("Monitor"), "the Monitor page did not open");
+        // Quasar's own menu says Monitor too, and the heading is there before the page has an answer. The tabs are drawn only with a server.
+        const own = await page.evaluate(`document.querySelector(".monitor-surface")?.textContent ?? ""`);
+        expect(own.includes("Overview"), `Monitor's page has no tabs. It says: ${own.replace(/\s+/g, " ").trim().slice(0, 300)}`);
     });
 
     // ---- Runs: start a measuring run, watch it, read its report
@@ -131,11 +162,12 @@ try {
         expect(d?.open && d.modal, "the question is not a modal dialog");
         expect(d.named, "the dialog has no name");
         expect(d.text.includes("can't be undone"), "the dialog does not say it can't be undone");
-        expect(d.active === "Cancel", `focus is on '${d.active}', not on Cancel`);
+        // Quasar's dialog puts the focus on its first button, which closes it. Either way, Enter must not delete.
+        expect(["Cancel", "Close dialog"].includes(d.active), `focus is on '${d.active}', not on a button that cancels`);
         await page.clickText("dialog button", "Cancel");
         await sleepMs(800);
         await shot("runs-delete-cancelled");
-        expect(!(await dialog()).open, "Cancel did not close the dialog");
+        expect(!(await dialog())?.open, "Cancel did not close the dialog");
         expect(await buttons("View") === before, "Cancel deleted a run");
         await page.clickText("button", "Delete", 0);
         await sleepMs(1000);
@@ -148,6 +180,14 @@ try {
     // ---- Inside: search for a method that runs on every frame, look inside it, then look inside one of the calls it made.
     // A method that never runs reads 0 calls and says so, so a result only counts when it has calls and names what was called.
     const calls = () => page.evaluate(`parseFloat(document.querySelector(".monitor-stat b")?.innerText ?? "0")`);
+    // Waits for the look that was just started. The last result goes when one starts, so what shows after the timing is this one's.
+    async function lookedInside(shotOfTiming) {
+        const timing = async () => (await text()).includes("Timing what ");
+        expect(await waitFor(timing, 15000), `the page never said it was timing. It says: ${await notices() || "nothing"}`);
+        if (shotOfTiming) await shot(shotOfTiming, { full: true });
+        const done = await waitFor(async () => !(await timing()) && /\d/.test((await figures())["Timing added"] ?? ""), 60000);
+        expect(done, `no result was shown. The page says: ${await notices() || "nothing"}`);
+    }
     const click = label => page.evaluate(`(() => { const b = document.querySelector('button[aria-label="Look inside ${label}"]'); if (b) b.click(); return !!b; })()`);
     await step("inside", async () => {
         await tab("Inside");
@@ -202,7 +242,11 @@ try {
 
         await run("!probe player", ["the game finds the player by Steam id: True, same identity: True", "grids owned: 3", "grid: pb-light"]);
         await untilAnswered("!probe as monitor mine", a => a.includes("Your grids"));
-        const mine = await ask("!probe as monitor mine", a => a.includes("Your grids") || a.includes("again in"), 8000);
+        // The wait is 5 seconds, and the Chat page can take longer than that to show a reply. So once the first wait is over, the command is sent
+        // twice without waiting for an answer in between.
+        await sleepMs(6000);
+        await ask("!probe as monitor mine", () => true, 0);
+        const mine = await ask("!probe as monitor mine", a => a.includes("again in"), 30000);
         await shot("player-mine");
         expect(mine.includes("You can ask again in"), `a second !monitor mine straight away was not held back: ${mine.slice(0, 400)}`);
         await run("!probe as monitor status", ["You do not have permission"]);
@@ -245,15 +289,16 @@ try {
         const rows = () => page.evaluate(`[...document.querySelectorAll(".admin-chat-row")].map(r => r.innerText)`);
         const reply = row => row.split("\n").slice(1).join("\n").replace(/^\[Console\] Server: ?/, "");
         let saved = 0;
+        let kept = 0;
         async function capture(slug, command, { needs = [], within = 90000, quiet = 5000 } = {}) {
             // A reply that is already saved is kept, so a run that stopped part way can be run again. Delete the folder to take them all again.
-            if (existsSync(join(out, "examples", `${slug}.txt`))) return "";
+            if (existsSync(join(out, "examples", `${slug}.txt`))) { kept++; return ""; }
             for (let tries = 0; tries < 8; tries++) {
                 const echoOf = list => { for (let i = list.length - 1; i >= 0; i--) if (list[i].split("\n").slice(1).join("\n").trim() === `[Console] Server: ${command}`) return i; return -1; };
                 const earlier = await rows();
                 const earlierEcho = earlier[echoOf(earlier)];
                 const repliesOf = list => { const at = echoOf(list); return at >= 0 && list[at] !== earlierEcho ? list.slice(at + 1) : null; };
-                expect(await page.fill(".mud-autocomplete input", command, 0), `no command box for ${command}`);
+                expect(await page.fill(".chat-console-card input[list]", command, 0), `no command box for ${command}`);
                 await sleepMs(500);
                 expect(await page.clickText("button", "Run"), `no Run button for ${command}`);
                 const until = Date.now() + within;
@@ -363,12 +408,13 @@ try {
         await capture("set-advanced", "!monitor advanced");
         await capture("set-stop-nothing", "!monitor stop");
         await capture("set-cleangps", "!monitor cleangps");
-        return `${saved} replies saved to examples/`;
+        if (saved === 0) return `NOTHING NEW: all ${kept} replies were already in examples/ and were kept, so no command was run`;
+        return `${saved} replies saved to examples/${kept ? `, and ${kept} that were already there kept` : ""}`;
     });
 
     // ---- Views: the screens that the wiki's guides show. Not part of the default run (name it to run it: node tour.mjs <folder> views).
     await step("views", async () => {
-        const pick = (label, text) => page.evaluate(`(() => { const l = [...document.querySelectorAll("label")].find(x => x.innerText.trim().startsWith(${JSON.stringify(label)})); const s = l?.querySelector("select"); if (!s) return false; const o = [...s.options].find(x => x.text.trim() === ${JSON.stringify(text)}); if (!o) return false; s.value = o.value; s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+        const pick = (label, text) => page.pickLabel(label, text);
         const press = selector => page.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (b) b.click(); return !!b; })()`);
 
         // Costs: every list
@@ -388,13 +434,18 @@ try {
         await sleepMs(1500);
         await shot("mods-opened", { full: true });
 
-        // Tree: the first part opened, then the first part of that
+        // Tree: every part is open at first. Closing the frame hides what's in it, and opening it brings that back.
         await tab("Tree");
         await sleepMs(2500);
-        await press("button.monitor-tree-toggle");
+        const treeRows = () => count("table tbody tr");
+        const open = await treeRows();
+        expect(await press("button.monitor-tree-toggle[aria-expanded=true]"), "the Tree tab has no part to close");
         await sleepMs(1000);
-        await press("button.monitor-tree-toggle[aria-expanded=false]");
+        const closed = await treeRows();
+        expect(closed < open, `closing a part of the tree left ${closed} of ${open} rows`);
+        expect(await press("button.monitor-tree-toggle[aria-expanded=false]"), "the closed part can't be opened");
         await sleepMs(1000);
+        expect(await treeRows() === open, "opening the part again didn't bring its rows back");
         await shot("tree-opened", { full: true });
 
         await tab("World");
@@ -404,28 +455,28 @@ try {
         // Quasar's own Entities page, with Monitor's column and button
         await page.go("/entities", 6000);
         await shot("entities", { full: true });
-        if (await page.clickText("button", "Profile", 0)) {
-            await sleepMs(16000);
-            await shot("entities-profile", { full: true });
-        }
+        expect(await page.clickText("button", "Profile", 0), "the Entities page has no Profile button");
+        const profiled = await waitFor(() => page.evaluate(`document.querySelector(".monitor-profile-note")?.textContent.trim() ?? ""`), 20000);
+        expect(profiled.includes("Measuring"), `Profile did not start a run. It says: ${profiled || "nothing"}`);
+        await sleepMs(16000);
+        await shot("entities-profile", { full: true });
 
         // The settings, one section at a time
         await tab("Incidents");
         await sleepMs(2500);
         for (const [heading, slug] of [["What counts as lag", "lag"], ["What players can run", "players"], ["History and logs", "history"], ["Advanced", "advanced"], ["Discord alerts", "discord"]]) {
-            await page.evaluate(`document.querySelectorAll("details.monitor-settings").forEach(d => d.open = new RegExp(${JSON.stringify("^" + heading)}, "i").test(d.querySelector("summary")?.innerText ?? ""))`);
+            await page.evaluate(`document.querySelectorAll(${JSON.stringify(settingsParts)}).forEach(d => d.open = new RegExp(${JSON.stringify("^" + heading)}, "i").test(d.querySelector("summary")?.innerText ?? ""))`);
             await sleepMs(800);
             await shot(`settings-${slug}`, { full: true });
         }
 
         // Compare, around the first event on the list
         await tab("Compare");
-        await sleepMs(2500);
-        const around = await page.evaluate(`(() => { const s = [...document.querySelectorAll("select")][0]; if (!s || s.options.length < 2) return false; s.value = s.options[1].value; s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
-        if (around) {
-            await sleepMs(6000);
-            await shot("compare-event", { full: true });
-        }
+        const around = () => page.evaluate(`(() => { const s = [...document.querySelectorAll("select")].find(x => x.options[0]?.text === "Pick an event"); if (!s || s.options.length < 2) return false; s.value = s.options[1].value; s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+        expect(await waitFor(around, 20000), "the Compare tab has no event to pick");
+        await compared();
+        await sleepMs(1000);
+        await shot("compare-event", { full: true });
 
         // Look inside the example plugin's part, from the Mods tab, which is where a reader would start. Then inside the biggest call it makes.
         await tab("Mods");
@@ -436,26 +487,30 @@ try {
         // The Mods tab opens the Inside tab with the method found. Starting it is a second click.
         await sleepMs(3500);
         await shot("inside-mod-found", { full: true });
-        expect(await press('table.monitor-table button[aria-label^="Look inside"]'), "the Inside tab did not list the method");
-        await sleepMs(3000);
-        await shot("inside-mod-timing", { full: true });
-        await sleepMs(14000);
+        expect(await press('.quasar-table-wrap button[aria-label^="Look inside"]'), "the Inside tab did not list the method");
+        await lookedInside("inside-mod-timing");
         await shot("inside-mod-result", { full: true });
         expect(!(await text()).includes("It never ran"), "Look inside says the example plugin's update never ran");
-        expect(await press('table.monitor-table button[aria-label^="Look inside"]'), "the result has no Look inside for a call");
-        await sleepMs(14000);
+        expect(await press('.quasar-table-wrap button[aria-label^="Look inside"]'), "the result has no Look inside for a call");
+        await lookedInside();
         await shot("inside-mod-callee", { full: true });
+        expect(!(await text()).includes("It never ran"), "Look inside says the call it listed never ran");
     });
 
-    // ---- Views: Compare, with the two stretches set by hand: before the example plugin was switched on, and after.
+    // ---- Views: Compare, with the two stretches set by hand: the four minutes before the last two, and the last two.
+    // They are short and recent because the server may have been up for only a few minutes, and a stretch with no history is refused.
     await step("views-compare", async () => {
         await tab("Compare");
         await sleepMs(2500);
-        const set = (index, value) => page.evaluate(`(() => { const i = [...document.querySelectorAll("input[type=datetime-local]")][${index}]; if (!i) return false; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
-        expect(await set(0, "2026-11-27T18:03") && await set(1, "2026-11-27T18:08") && await set(2, "2026-11-27T18:11") && await set(3, "2026-11-27T18:16"), "the Compare tab has no time boxes");
-        expect(await page.evaluate(`(() => { const b = [...document.querySelectorAll("button")].find(x => x.innerText.trim() === "Compare" && x.closest("div.monitor-row")?.querySelector("input[type=datetime-local]")); if (b) b.click(); return !!b; })()`), "no Compare button");
-        await sleepMs(8000);
+        // The boxes are on the browser's own clock.
+        const now = Date.now();
+        const set = (index, minutesAgo) => page.evaluate(`(() => { const i = [...document.querySelectorAll("input[type=datetime-local]")][${index}]; if (!i) return false; const at = new Date(${now - minutesAgo * 60000}); i.value = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 19); i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+        expect(await set(0, 6) && await set(1, 2) && await set(2, 2) && await set(3, 0), "the Compare tab has no time boxes");
+        expect(await page.evaluate(`(() => { const b = [...document.querySelectorAll("button")].find(x => x.innerText.trim() === "Compare" && x.getAttribute("role") !== "tab"); if (b) b.click(); return !!b; })()`), "no Compare button");
+        const shown = await compared();
+        await sleepMs(1000);
         await shot("compare-plugin", { full: true });
+        return shown;
     });
 
     // ---- Patches: audit
@@ -464,16 +519,24 @@ try {
         await shot("patches-list", { full: true });
         const boxes = await count('input[type=checkbox][aria-label^="Audit "]');
         expect(boxes >= 10, `only ${boxes} patched methods are listed`);
-        await page.evaluate(`[...document.querySelectorAll('input[type=checkbox][aria-label^="Audit "]')].slice(0, 2).forEach(el => el.click())`);
+        // The last audit stays on the page while the next one runs, so this one lasts another time than the one shown.
+        const lastAudit = () => page.evaluate(`(() => { const h = [...document.querySelectorAll(".monitor-surface h2")].find(x => x.textContent.trim().startsWith("Last audit")); return h ? { heading: h.textContent.trim(), rows: [...h.closest("section").querySelectorAll("tbody tr")].map(r => [...r.cells].map(c => c.textContent.trim())) } : null; })()`);
+        const heading = seconds => `Last audit, over ${seconds} s`;
+        const seconds = (await lastAudit())?.heading === heading(8) ? 9 : 8;
+        const methods = await page.evaluate(`[...document.querySelectorAll('input[type=checkbox][aria-label^="Audit "]')].slice(0, 2).map(el => { el.click(); return el.getAttribute("aria-label").slice("Audit ".length); })`);
         await sleepMs(800);
-        await page.fill("input[type=number]", "8", 0);
-        await page.clickText("button", "Audit");
+        await page.fill("input[type=number]", String(seconds), 0);
+        expect(await page.clickText("button", "Audit"), "no Audit button");
         await sleepMs(3500);
         await shot("patches-auditing");
         expect((await text()).includes("Auditing"), "the page did not say it was auditing");
-        await sleepMs(14000);
+        const audit = await waitFor(async () => { const last = await lastAudit(); return last?.heading === heading(seconds) ? last : null; }, 60000);
         await shot("patches-audit-result", { full: true });
-        expect(!/Auditing, \d+ s left/.test(await text()), "the audit never finished");
+        expect(audit, `the audit of ${seconds} s never showed its result`);
+        expect(!(await text()).includes("Auditing, "), "the page still says it is auditing");
+        expect(methods.length > 0, "no method was picked for the audit");
+        const wrong = methods.map(method => auditProblem(audit.rows, method)).filter(Boolean);
+        expect(wrong.length === 0, wrong.join("; "));
     });
 
     // ---- Settings
@@ -482,9 +545,9 @@ try {
         await settingsOpen();
         await sleepMs(800);
         await shot("incidents-settings-open", { full: true });
-        expect(await count("details.monitor-settings") >= 5, "the settings sections are missing");
+        expect(await count(settingsParts) >= 5, "the settings sections are missing");
         expect(await count(webhookBox) >= 1, "no webhook box");
-        expect(await count("small[id^=monitor-hint-]") >= 10, "the field hints are missing");
+        expect(await count(".monitor-surface .quasar-input-hint") >= 10, "the field hints are missing");
     });
     await step("discord-notes", async () => {
         await tab("Incidents");
@@ -502,17 +565,33 @@ try {
         expect((await text()).includes("Removed this server's webhook"), "the webhook was not removed");
     });
     await step("advanced-measurements", async () => {
-        await tab("Incidents");
-        await settingsOpen();
-        await page.evaluate(`[...document.querySelectorAll("label")].filter(l => /not running|who allocates/i.test(l.innerText)).forEach(l => { const c = l.querySelector("input[type=checkbox]"); if (c && !c.checked) c.click(); })`);
-        await sleepMs(500);
-        await saveIn("advanced");
-        await sleepMs(1500);
+        const boxes = "[...document.querySelectorAll('label')].filter(l => /not running|who allocates/i.test(l.innerText)).map(l => l.querySelector('input[type=checkbox]'))";
+        const ticked = () => page.evaluate(`${boxes}.map(c => c?.checked)`);
+        // Opens the page anew, so what it shows is what the server has saved.
+        async function saved() {
+            await tab("Incidents");
+            await settingsOpen();
+            await waitFor(async () => (await ticked()).length === 2, 20000);
+            return ticked();
+        }
+        async function save(on) {
+            await page.evaluate(`${boxes}.forEach(c => { if (c && c.checked !== ${on}) c.click(); })`);
+            await sleepMs(500);
+            await saveIn("advanced");
+            const said = () => page.evaluate(`[...document.querySelectorAll(${JSON.stringify(settingsParts)})].some(d => /advanced/i.test(d.querySelector("summary")?.innerText ?? "") && [...d.querySelectorAll("[role=status]")].some(s => s.textContent.includes("Saved.")))`);
+            expect(await waitFor(said, 15000), `turning the two measurements ${on ? "on" : "off"} was not saved`);
+        }
+        const before = await saved();
+        expect(before.length === 2, `the Advanced section has ${before.length} of its two measurements`);
+        // One that an earlier run left on would still be on if saving did nothing.
+        if (before.some(Boolean)) {
+            await save(false);
+            expect((await saved()).every(on => on === false), "the two measurements did not stay off after a reload");
+        }
+        await save(true);
         await shot("advanced-saved");
-        await tab("Incidents");
-        await settingsOpen();
-        const ticked = await page.evaluate(`[...document.querySelectorAll("label")].filter(l => /not running|who allocates/i.test(l.innerText)).map(l => l.querySelector("input[type=checkbox]")?.checked)`);
-        expect(ticked.length === 2 && ticked.every(Boolean), "the two measurements did not stay on after a reload");
+        const after = await saved();
+        expect(after.length === 2 && after.every(on => on === true), "the two measurements did not stay on after a reload");
     });
     // ---- Chat commands: Quasar's Chat page runs a "!" command on the server as an admin, and the reply comes back as console lines.
     // The commands for players alone (mine, test) need a player in the game, so the console is told so and nothing more is checked of them.
@@ -546,48 +625,76 @@ try {
         expect(all.includes("### Physics"), "the physics run's result never came back");
     });
 
-    await step("lag-settings", async () => {
-        await tab("Incidents");
+    // The incidents listed, newest first, or null while the list is still being read. The list shows 25 at a time.
+    const incidents = async () => {
+        const rows = (await tables())["Incidents"];
+        if (rows) return rows.map(([when, what, lasted]) => ({ when, what, lasted }));
+        return (await text()).includes("No lag noticed") ? [] : null;
+    };
+    const listed = async () => { const rows = await waitFor(incidents, 20000); expect(rows, `the incidents were not listed. The page says: ${await notices() || "nothing"}`); return rows; };
+    async function saveLagLimits(p95) {
         await settingsOpen();
-        // A frame p95 over 1 ms is always true, so the watch trips after the seconds in a row
-        const set = async (label, value) => {
-            const index = await page.evaluate(`[...document.querySelectorAll("input[type=number]")].findIndex(i => (i.closest("label")?.innerText ?? "").toLowerCase().includes(${JSON.stringify(label)}))`);
-            expect(index >= 0, "no field " + label);
-            await page.fill("input[type=number]", value, index);
-        };
-        await set("frame p95 over", "1");
-        await set("for", "3");
-        await set("run for", "5");
-        await set("at most every", "60");
+        const set = async (label, value) => expect(await page.fillLabel(label, value), "no field " + label);
+        // A slow computer can bring sim speed under its usual limit first, so that is set as low as it goes.
+        await set("Sim speed under", "0.1");
+        await set("Or frame p95 over, in ms", p95);
+        await set("For this many seconds", "3");
+        await set("Run for this many seconds", "5");
+        await set("At most every this many seconds", "60");
         await saveIn("what counts as lag");
-        await sleepMs(1500);
+        expect(await waitFor(async () => (await text()).includes("Saved."), 15000), "the lag settings were not saved");
+    }
+    // The incidents there were before the lag watch was set to trip. The new one can open before the next step begins, so they are read here.
+    let earlier = null;
+    async function provokeLag() {
+        await tab("Incidents");
+        // Lag that an earlier run provoked never ends by itself, and while it lasts no other incident opens. With the limit off it ends after a minute.
+        if ((await listed()).some(incident => incident.lasted === "Still going")) {
+            await saveLagLimits("0");
+            const over = await waitFor(async () => { const rows = await incidents(); return rows && !rows.some(incident => incident.lasted === "Still going"); }, 180000);
+            expect(over, "an earlier incident is still going, so no new one can open");
+            await tab("Incidents");
+        }
+        const before = await listed();
+        // A frame p95 over 1 ms is always true, so the watch trips after the seconds in a row.
+        await saveLagLimits("1");
+        earlier = before;
+    }
+    await step("lag-settings", async () => {
+        await provokeLag();
         await shot("lag-settings-saved");
-        expect((await text()).includes("Saved."), "the lag settings were not saved");
     });
     await step("lag-incident", async () => {
-        await sleepMs(75000);
+        if (!earlier) await provokeLag();
         await tab("Incidents");
+        // Two alerts are at least the cooldown apart, and the one before can be from when that was five minutes.
+        const opened = await waitFor(async () => newIncidents(earlier, await incidents() ?? []).find(incident => incident.what.includes("Frame p95 over")), 330000);
+        const rows = await listed();
+        const at = rows.findIndex(row => row.when === opened?.when && row.what === opened?.what);
         await shot("incidents-list-with-incident", { full: true });
-        expect((await text()).includes("Frame p95 over"), "the lag watch opened no incident");
-        expect(await page.clickText("button", "View", 0), "no View button for the incident");
-        await sleepMs(3500);
+        expect(opened, `the lag watch opened no new incident. There were ${earlier.length}, and now there are ${rows.length}, the latest: ${rows[0] ? `${rows[0].when} ${rows[0].what}` : "none"}`);
+        expect(at >= 0 && await page.clickText('button[aria-label^="View the incident from"]', "View", at), "no View button for the incident");
+        // The run comes after the lag was noticed, and the page fills the incident in as its evidence arrives.
+        const wanted = [["Worst frames just before", "the incident has no worst frames"], ["Check 1", "the incident has no evidence check"], ["started by Monitor", "no run followed the lag"]];
+        await waitFor(async () => { const t = await text(); return wanted.every(([words]) => t.includes(words)); }, 90000);
+        await sleepMs(1000);
         await shot("incident-detail", { full: true });
         const t = await text();
-        expect(t.includes("Worst frames just before"), "the incident has no worst frames");
-        expect(t.includes("Check 1"), "the incident has no evidence check");
-        expect(t.includes("started by Monitor"), "no run followed the lag");
+        for (const [words, problem] of wanted) expect(t.includes(words), problem);
+        return `${opened.when}, ${opened.what}`;
     });
 
     // ---- Every tab again, with history, Not running and Who allocates on
-    for (const t of ["Overview", "Tree", "Costs", "Mods", "Network", "World"]) {
+    for (const [t, needs] of Object.entries(tabNeeds)) {
         await step(`tab-${t}`, async () => {
             await tab(t);
+            const own = () => page.evaluate(`document.querySelector(".monitor-surface")?.innerText ?? ""`);
+            const problems = async () => tabProblems({ text: await own(), figures: await figures(), tables: await tables(), canvases: await count("canvas") }, needs);
+            await waitFor(async () => (await problems()).length === 0, 30000);
             await sleepMs(2500);
             await shot(`tab-${t.toLowerCase()}`, { full: true });
-            const body = await text();
-            expect(body.length > 300, "the page is nearly empty");
-            expect(!/unhandled error|something went wrong/i.test(body), "the page shows an error");
-            if (t === "Overview") expect(await count("canvas") >= 3, "the Overview has no charts");
+            const wrong = await problems();
+            expect(wrong.length === 0, `the ${t} tab does not show what it should: ${wrong.join("; ")}`);
         });
     }
     await step("overview-ranges", async () => {
@@ -601,7 +708,7 @@ try {
         await tab("Compare");
         await page.clickText("button", "Same time yesterday");
         await sleepMs(500);
-        await page.evaluate(`[...document.querySelectorAll("button")].filter(b => b.innerText.trim() === "Compare" && b.closest("div.monitor-row")?.querySelector("input[type=datetime-local]")).forEach(b => b.click())`);
+        await page.evaluate(`[...document.querySelectorAll("button")].filter(b => b.innerText.trim() === "Compare" && b.getAttribute("role") !== "tab").forEach(b => b.click())`);
         await sleepMs(4000);
         await shot("compare-result", { full: true });
         const t = await text();
@@ -710,15 +817,25 @@ try {
         return `${page.violations.length} other finding(s) are in axe-report.json`;
     });
     await step("browser-console", async () => {
+        // Named by itself it would have no pages to judge, so it opens them.
+        const alone = ran.length === 1;
+        if (alone) {
+            for (const t of [...Object.keys(tabNeeds), "Incidents", "Compare", "Patches", "Inside", "Runs"]) await tab(t);
+            await page.go(`/monitor/board?server=${server}&minutes=60`, 7000);
+        }
         const problems = page.messages.filter(m => /exception|error/i.test(m));
         const distinct = [...new Set(problems)];
         expect(problems.length === 0, `${problems.length} problem(s) in the browser console, ${distinct.length} different: ${distinct.slice(0, 3).join(" | ")}`);
-        return page.ignored.count > 0 ? `${page.ignored.count} stylesheet refusal(s) came from the screenshot tool and were not counted` : undefined;
+        const notes = [];
+        if (alone) notes.push("no other step ran, so it opened every tab and the board itself, and nothing on them was clicked");
+        if (page.ignored.count > 0) notes.push(`${page.ignored.count} stylesheet refusal(s) came from the screenshot tool and were not counted`);
+        return notes.join("; ");
     });
 } finally {
-    log.push(failures === 0 ? "ALL STEPS PASSED" : `${failures} STEP(S) FAILED`);
+    const { passed, text: ending } = outcome(ran, only, failures);
+    log.push(ending);
     writeFileSync(`${out}/tour-log.txt`, log.join("\n") + "\n");
-    console.log(log[log.length - 1]);
+    console.log(ending);
     await page.close();
-    process.exitCode = failures === 0 ? 0 : 1;
+    process.exitCode = passed ? 0 : 1;
 }

@@ -11,7 +11,7 @@ namespace SenX.Monitor.Magnetar.Reporting;
 
 /// <summary>
 /// What's in the world, from the latest census pass, for !monitor census. It reads what the pass kept, so it answers at
-/// once and costs the game nothing. On a cluster node it counts what that node holds.
+/// once and costs the game nothing. On a cluster node it counts what that node runs itself, when the cluster can say.
 /// </summary>
 internal static class CensusReport
 {
@@ -52,6 +52,13 @@ internal static class CensusReport
                 Fig("PCU", N(row.Pcu)),
                 Fig("Concealed grids", N(row.ConcealedGrids)),
                 Fig("Concealed blocks", N(row.ConcealedBlocks)));
+
+        if ((CensusOwnership)row.Ownership == CensusOwnership.Known)
+            report.Note("These are this node's own. It also holds copies of " + N(row.CopiedGrids) + " of other nodes' grids, with " + N(row.CopiedBlocks) + " blocks.");
+        else if ((CensusOwnership)row.Ownership == CensusOwnership.WorldAuthority)
+            report.Note("This node is the cluster's World Authority. It runs no grids itself, so what it counts belongs to other nodes.");
+        else if ((CensusOwnership)row.Ownership == CensusOwnership.Unknown)
+            report.Note("The cluster couldn't say which grids are this node's own, so copies of other nodes' grids can be in these counts.");
 
         List<(string Name, uint Blocks)> top = types
             .Where(type => type.Name != BlockTypeNames.SimpleBlocks && type.Name != BlockTypeNames.OtherTypes)

@@ -4,11 +4,26 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <QuasarPluginAbstractionsProject Condition="'$(QuasarPluginAbstractionsProject)' == ''">../../../quasar/Quasar.Plugin.Abstractions/Quasar.Plugin.Abstractions.csproj</QuasarPluginAbstractionsProject>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SenX.Monitor\SenX.Monitor.csproj" />
+    <ProjectReference Include="..\..\src\SenX.Monitor.Quasar\SenX.Monitor.Quasar.csproj" />
     <ProjectReference Include="..\..\src\SenX.Monitor.Core\SenX.Monitor.Core.csproj" />
+  </ItemGroup>
+
+  <!-- A build against Quasar's own DLLs. They aren't passed on by the projects above, and nothing supplies them when this runs. -->
+  <ItemGroup Condition="'$(QuasarPluginAbstractionsAssembly)' != '' and Exists('$(QuasarPluginAbstractionsAssembly)')">
+    <Reference Include="Quasar.Plugin.Abstractions" HintPath="$(QuasarPluginAbstractionsAssembly)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(QuasarUiAbstractionsAssembly)' != '' and Exists('$(QuasarUiAbstractionsAssembly)')">
+    <Reference Include="Quasar.Ui.Abstractions" HintPath="$(QuasarUiAbstractionsAssembly)" />
+  </ItemGroup>
+
+  <!-- Quasar's own stylesheet and script come from the quasar checkout this builds against, so the controls look as they do there. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="QuasarFiles" Value="$([System.IO.Path]::GetFullPath('$([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(QuasarPluginAbstractionsProject)))/../../Quasar/wwwroot'))" />
   </ItemGroup>
 
 </Project>

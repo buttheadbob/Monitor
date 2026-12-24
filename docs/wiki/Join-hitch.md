@@ -1,52 +1,86 @@
 # Join hitch
 
-A **join hitch** is one long frame just after a player's character spawns. Monitor does not count it as lag.
+**In short:** a join hitch is one long freeze just after a player spawns. It is normal, so Monitor doesn't send an alert for it. This page helps you tell it from real lag.
 
 ## Why it happens
 
-When a player's character spawns, the game loads the voxel files for the asteroids near it. The first time after a server start, this loading runs on the game thread. One frame can then take several seconds, and everyone on the server feels a short freeze.
+When a player's character spawns, the game loads the files of the asteroids near it. The first time after a server start, the [game thread](Glossary#game-thread) does this loading. The game thread also runs the game, so everyone waits. One [frame](Glossary#frame) can then take several seconds.
 
-This is normal game behaviour. It is not lag that an admin can fix. An alert for it would only teach admins to ignore alerts.
+An admin can't fix this. An alert for it would only teach you to ignore alerts.
 
-## What Monitor does
-
-- A spike in the 15 seconds after a player's character spawns is a join hitch.
-- A join hitch gives no alert, no run and no incident. It does not start the cooldown.
-- Monitor only looks for join hitches when it would look for a spike: while **Watch for lag** is on and **Or one frame over** isn't 0, from 30 seconds after the world is ready, and not while a run is going. At other times a join hitch isn't recorded.
-- With **Debug logs** on, the server log gets one line, for example:
-
-  ```text
-  Monitor noticed a join hitch: one frame took 6786 ms just after a character spawned. That's the game loading voxel files, so there's no alert or run.
-  ```
-
-- The charts show a **Join hitch** marker in its own colour.
-- The APIs report a `JoinHitch` event. See [API](API).
-
-## What still counts as lag
-
-Only single spikes are excused. If sim speed stays low, or frames stay slow, during the 15 seconds after a spawn, that is still lag, and Monitor trips as usual.
-
-## Players only
-
-Only real players open the grace window. NPCs and bots, for example from Modular Encounters Systems (MES), do not. A server with many NPC spawns would otherwise excuse spikes almost all the time.
-
-## Change the grace window
-
-In Quasar, open the Monitor page, the **Incidents** tab, then **What counts as lag**. The setting is **Not within N s of a spawn**.
-
-| Value | Effect |
-|---|---|
-| 15 | The default |
-| 1 to 120 | A shorter or longer window |
-| 0 | Off: every spike after a spawn is lag |
-
-## How to tell a join hitch from real lag
+## Join hitch or real lag?
 
 | Join hitch | Real lag |
 |---|---|
 | One long frame | Many slow frames, or low sim speed for seconds |
 | Right after a player spawns | At any time |
-| Mostly after a server start, when asteroids are first loaded | Again and again |
-| Join hitch marker on the chart | Lag noticed marker and an incident |
+| Mostly after a server start | Again and again |
+| A **Join hitch** marker on the chart | A **Lag** marker, and an incident |
 
-If players complain about freezes when someone joins long after a restart, look at the Join hitch markers on the Overview chart. Many markers mean many first-time asteroid loads, for example from players who spawn in new places.
+To check it yourself:
+
+1. Open the Monitor page in Quasar and pick your server.
+2. Open the **Overview** tab.
+3. Pick a **Range** that covers the time of the freeze.
+4. Look for dashed vertical lines on the charts. Each one marks an event, and each kind has its own colour. The names of the kinds are under the chart.
+
+> **Tip:** Do players complain about freezes long after a restart? Look for many **Join hitch** markers. They mean that many asteroids are loaded for the first time, for example because players spawn in new places.
+
+## What Monitor does
+
+A very long frame in the 15 seconds after a player's character spawns counts as a join hitch. These 15 seconds are the **grace window**. Then:
+
+- there is no alert, no [run](Glossary#run) and no incident;
+- the wait between two alerts (the [cooldown](Glossary#cooldown)) doesn't start;
+- the charts get a **Join hitch** marker.
+
+## What still counts as lag
+
+Only single long frames are excused. If sim speed stays low, or frames stay slow, in the 15 seconds after a spawn, that is lag. Monitor alerts you as usual.
+
+Only real players open the grace window. NPCs and bots, for example from Modular Encounters Systems (MES), don't. Otherwise a server with many NPC spawns would excuse long frames almost all the time.
+
+## Change the grace window
+
+1. Open the Monitor page in Quasar, then the **Incidents** tab.
+2. Open **What counts as lag**.
+3. Change **Not within this many seconds of a spawn**.
+4. Click **Save**.
+
+You should see **Saved.** You need the right to edit configs. See [Permissions](Permissions).
+
+| Value | What it does |
+|---|---|
+| 15 | The default |
+| 1 to 120 | A shorter or longer window |
+| 0 | Off: a very long frame after a spawn is lag |
+
+![The What counts as lag form, with Not within this many seconds of a spawn set to 15](images/settings-lag.png)
+
+*The lag settings on a test server, with their default values.*
+
+<details>
+<summary>When Monitor looks for join hitches, and what it writes down</summary>
+
+Monitor looks for a join hitch only when it would look for a long frame at all:
+
+- **Watch for lag** is on;
+- **Or one frame over, in ms** isn't 0;
+- the world has been ready for 30 seconds;
+- no run is going.
+
+At other times a join hitch isn't recorded.
+
+With **Debug logs** on, the server log gets one line, for example:
+
+```text
+Monitor noticed a join hitch: one frame took 6786 ms just after a character spawned. That's the game loading voxel files, so there's no alert or run.
+```
+
+Other plugins get a `JoinHitch` event. See [API](API).
+
+</details>
+
+---
+
+**Next:** [Lag alerts and incidents](Lag-alerts-and-incidents) · **See also:** [Settings](Settings#lag-settings), [Lag that comes and goes](Lag-comes-and-goes)

@@ -1,150 +1,277 @@
 # Example: a tour of the Monitor page
 
-Everything Monitor knows is on the **Monitor** page in Quasar, one tab for each kind of question. This page goes through the tabs in order. Each has a picture and a few things to try. Use it to find the tab that answers your question.
+**In short:** This is a hands-on tour. Open the **Monitor** page in Quasar beside this page, follow the short steps, and check that you see what the text says. You can't break anything: the steps that measure on the server are marked.
 
-The pictures come from a small example server. The reference for every control is [Reading the pages](Reading-the-pages).
+## On this page
+
+- [Before you start](#before-you-start)
+- [Overview: is the server healthy now?](#overview-is-the-server-healthy-now)
+- [Tree: where the frame goes](#tree-where-the-frame-goes)
+- [Costs: grids, players, scripts and more](#costs-grids-players-scripts-and-more)
+- [Mods: owners of code, over time](#mods-owners-of-code-over-time)
+- [Network: sent, received, queued](#network-sent-received-queued)
+- [World: what is in it](#world-what-is-in-it)
+- [Incidents: what happened while you were away](#incidents-what-happened-while-you-were-away)
+- [Compare: before and after](#compare-before-and-after)
+- [Patches: who changes the game](#patches-who-changes-the-game)
+- [Inside: look into a method](#inside-look-into-a-method)
+- [Runs: measure now, keep the result](#runs-measure-now-keep-the-result)
+- [Entities: the cost of each grid](#entities-the-cost-of-each-grid)
+- [The full board](#the-full-board)
 
 ## Before you start
 
-At the top of the page:
+You need Monitor installed ([Install](Install)), a server that is running, and the **CanView** permission. For **Inside**, **Runs**, the audit and **Profile** you also need **CanControlServers**. See [Permissions](Permissions).
 
-- **Server** picks the server. **All servers** shows every server together.
-- **Range** is how far back the charts go, from 5 minutes to 7 days, as far as you keep history.
-- **Live** keeps the charts moving. Turn it off to hold them still while you study them.
-- **Full charts** opens the full board in a window of its own. See [The full charts](Lag-full-charts).
+One word to know: a **frame** is one step of the game. The server tries to run 60 each second, so each may take 16.67 ms. Everything on the page is about who uses that time.
 
-The tab, the server and the range are in the address, so a bookmark or a link keeps them. Send the link to another admin.
+![The top of the Monitor page with the server list, the range list, the Live switch and the tabs](images/page-header.png)
+
+*The top of the page, on a test server.*
+
+**Try this:**
+
+1. Click **Monitor** in Quasar's menu.
+2. In **Server**, pick your server.
+3. In **Range**, pick **1 hour**.
+4. Turn **Live** off, wait a few seconds, and turn it on again.
+
+**You should see:** the charts stand still while **Live** is off, and move again when it is on.
 
 ## Overview: is the server healthy now?
 
-![The Overview tab](images/example/tab-overview.png)
+![The Overview tab: a green gauge at 1.00, number tiles, a notice about lag, and charts](images/overview.png)
 
-*The Overview tab: a sim speed gauge and tiles at the top, and charts of what uses the frame below.*
+*The Overview tab of a test server.*
 
-Start here. The gauge and tiles show sim speed, free frame time, frame p99, players, ping, memory and more.
+**Try this:**
 
-Try this:
+1. Look at the gauge. It shows [sim speed](Glossary#sim-speed), and 1.00 is full speed.
+2. Look at the tile **Available, worst 1%**. It is the room left in the slowest frames.
+3. In **What's using the frame, against sim speed**, find the thickest band. Its name is under the chart.
+4. Drag across a part of that chart.
+5. Double-click the chart.
 
-- Look at **What's using the frame, against sim speed**. When an area grows and sim speed falls, that area is the problem.
-- Set **Range** to 24 hours, and look for a bump at the same time each day.
-- Read **Unusual for this hour** and **New or jumped**: they name the rows that cost more than usual.
+**You should see:** the charts zoom in to the part you dragged over, and go back when you double-click.
+
+**What it tells you:** a green gauge and a few ms available mean the server is fine. If a band grows while sim speed falls, that band is the problem.
 
 ## Tree: where the frame goes
 
-![The Tree tab, opened down two levels](images/example/tree-opened.png)
+![The Tree tab: a table of indented parts with their time](images/tree.png)
 
-*The Tree tab, with parts opened. Each part shows its own time, and the time of the parts inside it.*
+*The Tree tab of a test server. Parts inside another part are indented.*
 
-The frame as a tree. Click a part to open it. **Total** includes the parts inside, and **Self** is what is left after them.
+**Try this:**
 
-Try this: open the biggest part, then the biggest part inside it, until a **Self** is large. That is where the time is spent.
+1. Click the **Tree** tab.
+2. Find the biggest number under **Total ms/f**, below **Update**.
+3. Look at the parts inside it, and find the biggest there.
+4. Click the arrow beside a part you don't need.
+
+**You should see:** the part closes, and the table gets shorter.
+
+**What it tells you:** when a part has a large **Self ms/f**, the time is spent right there.
 
 ## Costs: grids, players, scripts and more
 
-![The Costs tab, with scripts](images/example/costs-scripts.png)
+![The Costs tab with Scripts picked: a ring, a line chart and a table](images/costs-scripts.png)
 
-*The Costs tab with List set to Scripts.*
+*The Costs tab of a test server, with **List** set to **Scripts**.*
 
-Pick a list: grids, block types, block definitions, players, factions, entity types, session components, game logic, callbacks, RPCs, scripts, mods and plugins. A donut shows the shares now, a line chart shows the top 6 over time, and a table has the numbers.
+**Try this:**
 
-Try this:
+1. Click the **Costs** tab.
+2. In **List**, pick **Scripts**.
+3. In the table, click the heading **Peak ms**.
+4. In **List**, pick **Players**.
 
-- Pick **Scripts**, and find the script with the biggest **Peak**.
-- Pick **Players** to see whose grids cost the most.
-- Turn on **Who allocates**, and set **Order** to **Allocations** to rank by memory.
+**You should see:** first the script with the slowest single call at the top, and then the players whose blocks cost the most.
 
-See [Find laggy grids and players](Example-grids-and-players).
+**What it tells you:** who to talk to. See [Find laggy grids and players](Example-grids-and-players).
+
+> **Tip:** An empty list isn't an error. It means nothing in it cost enough to show.
 
 ## Mods: owners of code, over time
 
-![The Mods tab](images/example/mods-opened.png)
+![The Mods tab: a plugin's line rises at 13:30, and the parts of that plugin are listed below](images/mods.png)
 
-*The Mods tab with a mod opened to show its parts.*
+*The Mods tab of a test server. One plugin became expensive at about 13:30.*
 
-Time by whose code it is: the game, each mod, each plugin. Open a row with its arrow to see the parts inside it. **Look inside** sends a part to the Inside tab.
+**Try this:**
 
-Try this: find a step in a line, and ask what changed then. See [Track a mod or a plugin](Example-mods-and-plugins).
+1. Click the **Mods** tab.
+2. Look for a line that jumps.
+3. In the table, click the arrow beside the first row.
+
+**You should see:** the page moves down to the parts of that mod or plugin, with a chart of their own.
+
+**What it tells you:** which mod or plugin, and which part of it. If a line jumped, ask what changed at that time. See [Track a mod or a plugin](Example-mods-and-plugins).
 
 ## Network: sent, received, queued
 
-![The Network tab](images/example/tab-Network.png)
+![The Network tab: tiles, charts, and a table of players where one has a long queue](images/network.png)
 
-*The Network tab. This example server has no players, so the lines are flat.*
+*The Network tab with made-up data. One player has 87.9 KB waiting.*
 
-Sent and received data, what is being sent by kind, the costliest messages, and a table of players with their ping and queue.
+**Try this:**
 
-Try this: when a player says it rubberbands and sim speed is 1.00, look for a queue that keeps growing. See [Lag from the network](Lag-network).
+1. Click the **Network** tab.
+2. Find the table **Players now**.
+3. Compare **Queued KB** and **Ping ms** of the players.
+
+**You should see:** one row for each player online, or "Nobody online".
+
+**What it tells you:** if players jump back while they move and sim speed is 1.00, look for a player whose queue keeps growing. See [Lag from the network](Lag-network).
 
 ## World: what is in it
 
-![The World tab](images/example/world.png)
+![The World tab: who was online, then charts of blocks, grids and ping, and a ring of blocks by faction](images/world.png)
 
-*The World tab.*
+*The World tab with made-up data.*
 
-Players online, blocks, PCU, ping, stations and ships, blocks by type, and the owners whose grids cost time while they are offline.
+**Try this:**
 
-Try this: use **Costing time while offline** to find grids that are never used and still cost.
+1. Click the **World** tab, and set **Range** to **24 hours**.
+2. Look at **Who was online**.
+3. Look for **Costing time while offline**. It is only there when an owner who is away costs enough to be in the top 20. If you don't see it, go on.
+4. Scroll to **Capacity**, and click **Work it out**.
+
+**You should see:** a bar for each player's time online, perhaps a list of owners who are away but still cost time, and an estimate of how many players the server can hold. On a new server it can say "There isn't enough history yet."
 
 ## Incidents: what happened while you were away
 
-![The Incidents tab with the incident list](images/example/incidents-settings-open.png)
+![The Incidents tab with four incidents in a table](images/incidents.png)
 
-*The Incidents tab. The settings are on this tab, and the incidents are below them.*
+*The Incidents tab of a test server.*
 
-Every time Monitor noticed lag, it opened an incident and kept the evidence. **View** opens one.
+**Try this:**
 
-Try this: open the latest incident, and read **Worst frames just before**, then the run's lists. See [Lag that comes and goes](Lag-comes-and-goes). The settings are in [Set it up, and every option](Example-setup-and-options).
+1. Click the **Incidents** tab.
+2. Click **View** on the latest one.
+3. Read the line under its heading.
+4. Look at the chart **What was using the frame**.
+
+**You should see:** the time from 5 minutes before the lag began to 5 minutes after it ended, and the evidence below it.
+
+If the page says "No lag noticed in the history kept.", your server had none.
+
+![An open incident with its outcome, its chart, and the worst frames](images/incident-open.png)
+
+*An open incident of the test server. The band that grew is the cause.*
+
+See [Lag that comes and goes](Lag-comes-and-goes).
 
 ## Compare: before and after
 
-![The Compare tab, before and after](images/example/compare-plugin.png)
+![The Compare tab with tiles that say worse, and lists with a change column](images/compare.png)
 
-*The Compare tab. The tiles say how much each figure changed, and the tables say which rows changed.*
+*The Compare tab of a test server.*
 
-Two stretches of history side by side. Pick an event in **Around**, or use **Same time yesterday**.
+**Try this:**
 
-Try this: after a mod update or a restart, pick the event and look for the row that changed.
+1. Click the **Compare** tab.
+2. Click **Same time yesterday**. It compares the last 30 minutes with the same 30 minutes yesterday.
+3. Read the tiles.
+4. In the lists, find the biggest number under **Change**.
+
+**You should see:** each tile says how much the figure changed, and if that is better or worse. If your server has no history from yesterday, the page tells you so.
+
+**What it tells you:** after an update or a restart, pick that event in **Around**, and you see what it changed.
 
 ## Patches: who changes the game
 
-![The Patches tab](images/example/patches-list.png)
+![The Patches tab with two methods ticked and the button Audit 2 chosen](images/patches-audit.png)
 
-*The Patches tab, with the patched methods.*
+*The Patches tab of a test server, with two methods ticked.*
 
-Which other plugins change the game's own methods, and how much each costs. Tick up to 8 methods and start an **audit**.
+A plugin can add its own code to the game's methods. This tab lists them.
 
-Try this: audit a method that a list showed as hot. See [Look inside a method](Example-method-calls).
+**Try this:**
+
+1. Click the **Patches** tab.
+2. Read **By plugin**.
+3. Tick two methods in the **Audit** column, and click **Audit 2 chosen**. 
+
+> **Careful:** The audit measures on the server for the seconds in the box. Monitor rebuilds the two methods while the server runs.
+
+**You should see:** the seconds count down, and then a table **Last audit** with the plugins' time beside the game's own time.
+
+If no plugin patches the game, the page says "No other plugin has patched anything on this server."
 
 ## Inside: look into a method
 
-![The Inside tab with a result](images/example/inside-mod-result.png)
+> **Careful:** This tab rebuilds a method while the server runs, which takes a moment on the game thread. Try it at a quiet time first.
 
-*The Inside tab, after looking inside a plugin's update.*
+![The Inside tab with a result: tiles, and the calls inside the method](images/inside-result.png)
 
-Look inside a method by timing what it calls. Search for a name, press **Look inside**, and follow the biggest call down. See [Find which method call is slow](Example-method-calls).
+*The Inside tab of a test server. One call uses all of the time.*
+
+**Try this:**
+
+1. Click the **Inside** tab.
+2. Type the name of one of your plugins in **Find**, and press Enter.
+3. Click **Look inside** on a row whose name ends in **Update**.
+4. Wait until the seconds are over.
+
+**You should see:** a table of the calls it makes, with the time of each.
+
+**What it tells you:** click **Look inside** on the biggest one, and go on until **Its own work** is large. See [Find which method call is slow](Example-method-calls).
 
 ## Runs: measure now, keep the result
 
-![The Runs tab with a finished run](images/example/runs-first-result.png)
+> **Careful:** A run makes the server a little slower while it lasts.
 
-*The Runs tab with a finished run, shown as panels.*
+![A finished run with tiles, and lists in panels](images/runs-result.png)
 
-**Start run** times every call for as long as you choose, then shows the lists. Every run is kept, also the ones started from chat and from lag trips. **Compare** puts two runs side by side.
+*A finished run on a test server.*
 
-Try this: start a run when the server is busy, and compare it with a run from a quiet time.
+**Try this:**
+
+1. Click the **Runs** tab.
+2. Leave **Seconds** at 10, and click **Start run**.
+3. Wait. The result opens by itself.
+4. Click the heading of a panel, such as **Grids**.
+
+**You should see:** the panel opens or closes. Your browser remembers it for next time.
+
+**What it tells you:** these are the most exact numbers Monitor has. Do one run when the server is quiet and one when it is slow, open the slow one with **View**, and click **Compare** on the quiet one. A plus then means it got slower.
 
 ## Entities: the cost of each grid
 
-![The Entities page](images/example/entities.png)
+![Quasar's Entities page with a column ms/f and Profile buttons](images/entities.png)
 
-*Quasar's Entities page, with Monitor's ms/f column.*
+*Quasar's Entities page, on a test server.*
 
-Monitor adds a cost column to each grid on Quasar's own Entities page, and a **Profile** button that times one grid for 10 seconds. See [Find laggy grids and players](Example-grids-and-players).
+**Try this:**
+
+1. Open **Entities** in Quasar's menu.
+2. Find the column **ms/f**.
+3. Click **Profile** on a grid. This is a run of 10 seconds for that grid.
+
+> **Careful:** A run makes the server a little slower while it lasts.
+
+**You should see:** "Measuring this grid for 10 seconds.", and a link **Open the Runs tab**.
+
+A dash under **ms/f** means the grid wasn't among the 20 costliest.
 
 ## The full board
 
-![The full board](images/example/board-top.png)
+![The full board: tiles, gauges and charts in a dark window](images/board-top.png)
 
-*The full board: every chart for the server in one window.*
+*The top of the full board of a test server.*
 
-Heatmaps and treemaps show when something cost time and how big it is. See [The full charts](Lag-full-charts).
+**Try this:**
+
+1. Go back to the **Monitor** page, and click **Full charts**.
+2. Scroll to **Where it goes**.
+3. In **Grids over time**, click the name of a row.
+4. Press Escape.
+
+**You should see:** a line for that row above its cells, and then all rows again.
+
+**What it tells you:** when each grid cost time, and how big it is beside the others. See [The full charts](Lag-full-charts).
+
+---
+
+**Next:** [The full charts](Lag-full-charts) · **See also:** [Reading the pages](Reading-the-pages), [Find lag](Find-lag), [Glossary](Glossary)

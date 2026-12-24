@@ -29,6 +29,11 @@ function saveToggle(event) {
     if (!(panel instanceof HTMLDetailsElement) || !panel.dataset.panel)
         return;
 
+    // A panel added open says so with a toggle of its own. That can come before its grid is here to give it its saved
+    // state, and would then be saved over it.
+    if (![...grids.values()].some(grid => grid.root.contains(panel)))
+        return;
+
     try {
         localStorage.setItem(key(panel.dataset.panel), panel.open ? "1" : "0");
     } catch {

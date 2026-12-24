@@ -1,0 +1,222 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* Two stretches of one server's history side by side. *@
+<div class="monitor-notices">@Notices</div>
+
+<p class="monitor-hint">Compares two stretches of history, such as before and after a restart or a mod change. These are background numbers, so use them for trends, and use a run to settle a cause.</p>
+
+@* All of it is held while a comparison works, so its result never shows under another event or other minutes. *@
+<div class="monitor-fields">
+    <QuasarSelect T="int" Label="Around" Items="@_events" Value="@_event" ValueChanged="PickEventAsync" Disabled="@_working" />
+    <QuasarNumberField T="int" Label="Minutes each side" Min="1" Max="@MostMinutesText" Value="@_minutes" ValueChanged="PickMinutesAsync" Disabled="@_working" />
+</div>
+
+@* Quasar has a date field and a time field, and none for both at once, so these are the browser's own. *@
+<div class="monitor-row monitor-stretches">
+    <label class="monitor-moment">Before, from <input type="datetime-local" @bind="_beforeFrom" disabled="@_working" /></label>
+    <label class="monitor-moment">Before, to <input type="datetime-local" @bind="_beforeTo" disabled="@_working" /></label>
+    <label class="monitor-moment">After, from <input type="datetime-local" @bind="_afterFrom" disabled="@_working" /></label>
+    <label class="monitor-moment">After, to <input type="datetime-local" @bind="_afterTo" disabled="@_working" /></label>
+</div>
+
+<div class="monitor-row">
+    <QuasarButton Loading="@_working" Disabled="@_working" OnClick="CompareAsync">Compare</QuasarButton>
+    <QuasarButton Variant="QuasarVariant.Outlined" Disabled="@_working" OnClick="YesterdayAsync">Same time yesterday</QuasarButton>
+</div>
+
+@if (_message != null)
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Warning">@_message</QuasarInlineNotice>
+}
+
+@if (_compared is { } compared)
+{
+    <ComparedReport View="@compared" Page="compare" Hint="A list holds each background total's top 20, so a dash means a row wasn't in that stretch's top, not that it cost nothing." />
+}
+
+@code {
+    private const int NoEvent = -1;
+    private const int MostMinutes = 1440;
+    private const string MostMinutesText = "1440";
+
+    private readonly CancellationTokenSource _closing = new();
+    private IReadOnlyList<CompareEvent> _happened = [];
+    private List<QuasarOption<int>> _events = [new(NoEvent, "Pick an event")];
+    private int _event = NoEvent;
+    private int _minutes = 30;
+
+    // What Monitor put in the boxes, in UTC. When the clocks go back an hour comes twice, and a box can't say which one it
+    // means, so a box the reader hasn't changed is asked for by this.
+    private (DateTime BeforeFrom, DateTime BeforeTo, DateTime AfterFrom, DateTime AfterTo) _filled;
+
+    // The boxes show the time on the reader's own clock, and are turned back into UTC to be asked for.
+    private DateTime _beforeFrom;
+    private DateTime _beforeTo;
+    private DateTime _afterFrom;
+    private DateTime _afterTo;
+    private string? _message;
+    private string? _loadedServer;
+    private bool _working;
+
+    // Counts comparisons, so one for the server before is dropped when it comes back.
+    private int _run;
+    private ComparedView? _compared;
+
+    [Parameter, EditorRequired] public string ServerId { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public ReaderClock Zone { get; set; } = new();
+
+    [Parameter] public RenderFragment? Notices { get; set; }
+
+    protected override void OnInitialized()
+    {
+        DateTime now = Whole(DateTime.UtcNow);
+        Fill(now.AddHours(-2), now.AddHours(-1), now.AddHours(-1), now);
+    }
+
+    private void Fill(DateTime beforeFrom, DateTime beforeTo, DateTime afterFrom, DateTime afterTo)
+    {
+        _filled = (beforeFrom, beforeTo, afterFrom, afterTo);
+        _beforeFrom = Zone.ToReader(beforeFrom);
+        _beforeTo = Zone.ToReader(beforeTo);
+        _afterFrom = Zone.ToReader(afterFrom);
+        _afterTo = Zone.ToReader(afterTo);
+    }
+
+    private DateTime Asked(DateTime box, DateTime filled) => box == Zone.ToReader(filled) ? filled : Zone.FromReader(box);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ServerId == _loadedServer)
+            return;
+
+        // Another server has its own events, and the last comparison was of the server before.
+        string server = ServerId;
+        _loadedServer = server;
+        _run++;
+        _working = false;
+        _compared = null;
+        _message = null;
+        ShowEvents([]);
+
+        try
+        {
+            List<CompareEvent> events = await new MonitorClient(JS).AskAsync<List<CompareEvent>>(MonitorOperations.CompareEvents, new ServerRequest(server), _closing.Token);
+
+            if (server == ServerId)
+                ShowEvents(events);
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (server == ServerId)
+                _message = "This server's events couldn't be read, so pick the times yourself. " + MonitorClient.Reason(problem);
+        }
+    }
+
+    private void ShowEvents(IReadOnlyList<CompareEvent> events)
+    {
+        _event = NoEvent;
+        _happened = events;
+        _events = [new(NoEvent, "Pick an event"), .. events.Select((happened, index) => new QuasarOption<int>(index, Zone.When(happened.Time) + ": " + happened.Text))];
+    }
+
+    internal async Task PickEventAsync(int index)
+    {
+        if (_working)
+            return;
+
+        _event = index >= 0 && index < _happened.Count ? index : NoEvent;
+
+        if (_event == NoEvent)
+            return;
+
+        AroundEvent();
+        await CompareAsync();
+    }
+
+    // A new width around the event picked is a new comparison.
+    private async Task PickMinutesAsync(int minutes)
+    {
+        if (_working)
+            return;
+
+        _minutes = Math.Clamp(minutes, 1, MostMinutes);
+
+        if (_event == NoEvent)
+            return;
+
+        AroundEvent();
+        await CompareAsync();
+    }
+
+    private void AroundEvent()
+    {
+        DateTime time = _happened[_event].Time;
+        Fill(time.AddMinutes(-_minutes), time, time, time.AddMinutes(_minutes));
+    }
+
+    // The last minutes against the same minutes a day earlier, which takes the time of day out of it.
+    internal Task YesterdayAsync()
+    {
+        DateTime now = Whole(DateTime.UtcNow);
+        DateTime yesterday = Zone.FromReader(Zone.ToReader(now).AddDays(-1));
+        _event = NoEvent;
+        Fill(yesterday.AddMinutes(-_minutes), yesterday, now.AddMinutes(-_minutes), now);
+        return CompareAsync();
+    }
+
+    private async Task CompareAsync()
+    {
+        if (_working)
+            return;
+
+        int run = ++_run;
+        _working = true;
+        _message = null;
+        _compared = null;
+
+        try
+        {
+            ComparedView answer = await new MonitorClient(JS).AskAsync<ComparedView>(
+                MonitorOperations.CompareRead,
+                new CompareRequest(ServerId, Asked(_beforeFrom, _filled.BeforeFrom), Asked(_beforeTo, _filled.BeforeTo), Asked(_afterFrom, _filled.AfterFrom), Asked(_afterTo, _filled.AfterTo)),
+                _closing.Token);
+
+            // Another server was picked while this worked, so its figures don't belong on this tab.
+            if (run != _run)
+                return;
+
+            _message = answer.Problem;
+            _compared = answer.Problem == null ? answer : null;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab closed.
+        }
+        catch (JSException problem)
+        {
+            if (run == _run)
+                _message = "That didn't work. " + MonitorClient.Reason(problem);
+        }
+        finally
+        {
+            if (run == _run)
+                _working = false;
+        }
+    }
+
+    // Whole seconds, because the boxes can't show less.
+    private static DateTime Whole(DateTime time) => new(time.Ticks - (time.Ticks % TimeSpan.TicksPerSecond), time.Kind);
+
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+}

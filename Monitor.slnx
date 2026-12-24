@@ -5,12 +5,14 @@
     <Project Path="src/SenX.Monitor.Api/SenX.Monitor.Api.csproj" />
     <Project Path="src/SenX.Monitor.Magnetar/SenX.Monitor.Magnetar.csproj" />
     <Project Path="src/SenX.Monitor.QuasarCompanion/SenX.Monitor.QuasarCompanion.csproj" />
+    <Project Path="src/SenX.Monitor.Browser/SenX.Monitor.Browser.csproj" />
     <Project Path="src/SenX.Monitor/SenX.Monitor.csproj" />
     <Project Path="src/SenX.Monitor.Quasar/SenX.Monitor.Quasar.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/PreviewHost/PreviewHost.csproj" />
     <Project Path="samples/ApiConsumer/ApiConsumer.csproj" />
+    <Project Path="samples/ApiConsumer.Browser/ApiConsumer.Browser.csproj" />
     <Project Path="samples/ServerApiConsumer/ServerApiConsumer.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -235,6 +235,7 @@ internal sealed class ServerApi : IMonitorServerApi
     private static MonitorWorldPoint ToWorld(CensusRecord row) =>
         new(TimeOf(row.UnitsSinceStart), row.OnlinePlayers, row.Grids, row.Blocks, row.Pcu, row.PingMeanTenths / 10d)
         {
+            MayHoldCopies = row.Ownership == (uint)CensusOwnership.Unknown || row.PlayersElsewhere == Census.PlayersUnknown,
             ConcealedGrids = row.ConcealedGrids,
             ConcealedBlocks = row.ConcealedBlocks,
             StaticGrids = row.StaticGrids,

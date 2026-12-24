@@ -1,12 +1,5 @@
 using System.Globalization;
-using System.Security.Claims;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Components.Web;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.JSInterop;
+using SenX.Monitor.Browser.Data;
 using SenX.Monitor.Components;
 using SenX.Monitor.Contracts;
 using SenX.Monitor.Services;
@@ -17,8 +10,6 @@ namespace SenX.Monitor.Ui.Tests;
 /// <summary>The Advanced "Who allocates" measurement in Quasar: its history file, averages, the Costs tab, runs and the setting.</summary>
 public sealed class WhoAllocatesTests : IDisposable
 {
-    private static readonly ReaderClock Zone = new();
-
     private const string Server = "server-1";
 
     // An hour ago, on the minute. Anything past the retention setting is deleted as soon as a row goes in.
@@ -154,40 +145,38 @@ public sealed class WhoAllocatesTests : IDisposable
     }
 
     [Fact]
-    public async Task The_costs_tab_shows_the_column_with_its_help_link_only_when_measured()
+    public void The_costs_tab_has_it_only_when_measured()
     {
         HistoryStore store = NewStore();
         store.Add(Server, Total(0, (HistoryDimension.Grids, 7L, 10000U, 1536U)), Name);
-        string measured = await RenderAsync<CostsTab>(store, new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
+        CostsView measured = Costs(store);
 
         HistoryStore other = new(Path.Combine(_directory, "other"), _settings, NoLog.Instance);
         other.Add(Server, Total(0, (HistoryDimension.Grids, 7L, 10000U, null)), Name);
-        string off = await RenderAsync<CostsTab>(other, new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
+        CostsView off = Costs(other);
 
-        Assert.Contains("Alloc KB/f", measured, StringComparison.Ordinal);
-        Assert.Contains("1.5", measured, StringComparison.Ordinal);
-        Assert.Contains(HelpLinks.WhoAllocates, measured, StringComparison.Ordinal);
-        Assert.DoesNotContain("Alloc KB/f", off, StringComparison.Ordinal);
-        Assert.DoesNotContain(HelpLinks.WhoAllocates, off, StringComparison.Ordinal);
+        Assert.True(measured.Allocations);
+        Assert.Equal(1.5d, Assert.Single(measured.Rows).AllocKb!.Value, 3);
+        Assert.False(off.Allocations);
+        Assert.Null(Assert.Single(off.Rows).AllocKb);
     }
 
     [Fact]
-    public async Task A_server_that_can_t_count_allocations_shows_n_a_and_not_nothing_allocated()
+    public void A_server_that_can_t_count_allocations_says_so_and_not_nothing_allocated()
     {
         HistoryStore store = NewStore();
         store.Add(Server, Total(0, (HistoryDimension.Grids, 7L, 10000U, null)), Name);
         _settings.Triggers = new TriggerSettings { Allocations = true };
         _collector.NoteAllocationsUnavailable(Server, true);
 
-        string page = await RenderAsync<CostsTab>(store, new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server, ["RangeMinutes"] = 5 });
+        CostsView view = Costs(store);
 
-        Assert.Contains("Alloc KB/f", page, StringComparison.Ordinal);
-        Assert.Contains("n/a", page, StringComparison.Ordinal);
-        Assert.DoesNotContain(">0.0<", page, StringComparison.Ordinal);
+        Assert.True(view.Allocations);
+        Assert.Null(Assert.Single(view.Rows).AllocKb);
     }
 
     [Fact]
-    public async Task A_run_row_without_bytes_shows_n_a_not_zero()
+    public void A_run_row_without_bytes_has_no_figure_not_zero()
     {
         var mixed = new RunResultResponse
         {
@@ -198,25 +187,7 @@ public sealed class WhoAllocatesTests : IDisposable
             ],
         };
 
-        string page = await RenderAsync<RunReport>(NewStore(), new Dictionary<string, object?>(StringComparer.Ordinal) { ["Result"] = mixed });
-
-        Assert.Contains("12.5", page, StringComparison.Ordinal);
-        Assert.Contains("n/a", page, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_run_shows_the_column_only_when_it_was_measured()
-    {
-        var measured = new RunResultResponse { Rows = [new RunRow { List = RunLists.Grids, Name = "Ship", MainMsPerFrame = 1d, AllocKbPerFrame = 12.5d }] };
-        var off = new RunResultResponse { Rows = [new RunRow { List = RunLists.Grids, Name = "Ship", MainMsPerFrame = 1d }] };
-
-        string on = await RenderAsync<RunReport>(NewStore(), new Dictionary<string, object?>(StringComparer.Ordinal) { ["Result"] = measured });
-        string without = await RenderAsync<RunReport>(NewStore(), new Dictionary<string, object?>(StringComparer.Ordinal) { ["Result"] = off });
-
-        Assert.Contains("Alloc KB/f", on, StringComparison.Ordinal);
-        Assert.Contains("12.5", on, StringComparison.Ordinal);
-        Assert.Contains(HelpLinks.WhoAllocates, on, StringComparison.Ordinal);
-        Assert.DoesNotContain("Alloc KB/f", without, StringComparison.Ordinal);
+        Assert.Equal([12.5d, null], Assert.Single(RunViews.Of(mixed, "Main").Lists).Rows.Select(row => row.AllocKb));
     }
 
     [Fact]
@@ -241,84 +212,24 @@ public sealed class WhoAllocatesTests : IDisposable
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(false, false)]
-    public async Task The_incidents_tab_shows_n_a_by_each_Advanced_box_the_server_can_t_measure(bool notRunning, bool allocs)
+    public void The_settings_say_what_the_server_can_t_measure(bool notRunning, bool allocs)
     {
         HistoryStore store = NewStore();
+        store.NoteServer(new MonitorServer("node-1", "One", Server));
         var incidents = new MonitorIncidents(_servers, _directory, _settings, new MonitorBaselines(store, _settings, NoLog.Instance), NoLog.Instance);
         using var webhooks = new MonitorWebhooks(incidents, _settings, store, s_http, NoLog.Instance);
         _collector.NoteNotRunningUnavailable(Server, notRunning);
         _collector.NoteAllocationsUnavailable(Server, allocs);
 
-        string page = await RenderAsync<IncidentsTab>(
-            store,
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["ServerId"] = Server },
-            services =>
-            {
-                services.AddSingleton(incidents);
-                services.AddSingleton(webhooks);
-                services.AddSingleton<IAuthorizationService, AllowAll>();
-                services.AddSingleton<AuthenticationStateProvider, NoOne>();
-            });
+        SettingsView view = new MonitorSettingsPage(_servers, store, _collector, _settings, webhooks).Read(new ServerRequest(Server))!;
 
-        Assert.Equal(notRunning, page.Contains("Not running measures nothing there.", StringComparison.Ordinal));
-        Assert.Equal(allocs, page.Contains("Who allocates measures nothing there.", StringComparison.Ordinal));
-        Assert.Equal((notRunning ? 1 : 0) + (allocs ? 1 : 0), Count(page, "n/a on this server"));
+        Assert.Equal(notRunning, view.NotRunningUnavailable);
+        Assert.Equal(allocs, view.AllocationsUnavailable);
     }
 
-    private static int Count(string text, string part)
+    private CostsView Costs(HistoryStore store)
     {
-        int count = 0;
-
-        for (int at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
-            count++;
-
-        return count;
-    }
-
-    private async Task<string> RenderAsync<T>(HistoryStore store, Dictionary<string, object?> parameters, Action<ServiceCollection>? more = null) where T : IComponent
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(Microsoft.Extensions.Logging.Abstractions.NullLogger<>));
-        services.AddSingleton<IJSRuntime, NoJs>();
-        services.AddSingleton<NavigationManager, TestNavigation>();
-        services.AddSingleton(new MonitorAssets("_content/SenX.Monitor/"));
-        services.AddSingleton(Zone);
-        services.AddSingleton(store);
-        services.AddSingleton(_settings);
-        services.AddSingleton(_collector);
-        more?.Invoke(services);
-
-        await using ServiceProvider provider = services.BuildServiceProvider();
-        await using var renderer = new HtmlRenderer(provider, NullLoggerFactory.Instance);
-
-        return await renderer.Dispatcher.InvokeAsync(async () =>
-            (await renderer.RenderComponentAsync<T>(ParameterView.FromDictionary(parameters))).ToHtmlString());
-    }
-
-    private sealed class AllowAll : IAuthorizationService
-    {
-        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
-            Task.FromResult(AuthorizationResult.Success());
-
-        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName) =>
-            Task.FromResult(AuthorizationResult.Success());
-    }
-
-    private sealed class NoOne : AuthenticationStateProvider
-    {
-        public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
-            Task.FromResult(new AuthenticationState(new ClaimsPrincipal()));
-    }
-
-    private sealed class TestNavigation : NavigationManager
-    {
-        public TestNavigation() => Initialize("http://localhost/", "http://localhost/monitor");
-    }
-
-    private sealed class NoJs : IJSRuntime
-    {
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => default;
-
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => default;
+        store.NoteServer(new MonitorServer("node-1", "One", Server));
+        return new MonitorHistoryReads(_servers, store, new HistoryWindows(store), _collector, _settings).Costs(new CostsRequest(Server, "Grids"))!;
     }
 }

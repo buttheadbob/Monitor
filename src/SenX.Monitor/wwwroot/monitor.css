@@ -13,42 +13,6 @@
 /* A row keeps its controls together, next to what they belong to. Only the page header spreads out. */
 .monitor-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px 14px; }
 .monitor-header { justify-content: space-between; }
-.monitor-surface label { display: inline-flex; align-items: center; gap: 6px; color: var(--quasar-palette-text-secondary, #9aa4b2); }
-
-.monitor-surface select,
-.monitor-surface input[type="text"],
-.monitor-surface input[type="password"],
-.monitor-surface input[type="search"],
-.monitor-surface input[type="datetime-local"],
-.monitor-surface input[type="number"] {
-    background: var(--quasar-palette-surface, #1d2129);
-    color: inherit;
-    border: 1px solid var(--quasar-palette-lines-inputs, #3a414d);
-    border-radius: 4px;
-    padding: 4px 6px;
-}
-
-.monitor-surface button {
-    background: var(--quasar-palette-primary, #4c8bf5);
-    color: var(--quasar-palette-primary-contrast-text, #fff);
-    border: 0;
-    border-radius: 4px;
-    padding: 6px 12px;
-    cursor: pointer;
-}
-
-.monitor-surface button:disabled { opacity: 0.6; cursor: default; }
-
-/* A quieter button, and one that deletes. */
-.monitor-surface button.monitor-secondary { background: none; color: inherit; border: 1px solid var(--quasar-palette-lines-inputs, #3a414d); }
-.monitor-surface button.monitor-danger { background: var(--quasar-palette-error, #e5534b); color: #fff; }
-.monitor-surface button.monitor-danger-outline { background: none; color: var(--quasar-palette-error, #e5534b); border: 1px solid currentColor; }
-
-/* Asks before something that can't be undone. */
-.monitor-dialog { margin: auto; max-width: min(480px, calc(100vw - 32px)); padding: 16px; border-radius: 8px; border: 1px solid var(--quasar-palette-divider, #2c323c);
-    background: var(--quasar-palette-surface, #1d2129); color: var(--quasar-palette-text-primary, #e6e9ee); }
-.monitor-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-.monitor-dialog p { margin: 0 0 14px; }
 
 .monitor-link {
     color: var(--quasar-palette-primary, #4c8bf5);
@@ -60,13 +24,6 @@
 
 .monitor-link:hover { border-color: var(--quasar-palette-primary, #4c8bf5); }
 
-.monitor-notice {
-    border-left: 3px solid var(--quasar-palette-info, #56c8dc);
-    background: var(--quasar-palette-surface, #1d2129);
-    padding: 8px 12px;
-    margin: 0;
-}
-
 .monitor-hint { color: var(--quasar-palette-text-secondary, #9aa4b2); margin: 0; }
 .monitor-caption { color: var(--quasar-palette-text-secondary, #9aa4b2); margin: 0 0 4px; font-size: 12px; }
 .monitor-done { color: var(--quasar-palette-success, #3fb950); }
@@ -74,27 +31,11 @@
 /* Notices sit in one place, so one coming or going never moves what's above it. */
 .monitor-notices { display: flex; flex-direction: column; gap: 8px; }
 .monitor-notices:empty { display: none; }
-.monitor-banner { justify-content: space-between; }
 
 /* Text a browser wouldn't copy, ready to select by hand. */
 .monitor-copy-box { width: 100%; min-height: 120px; margin-top: 6px; font: 12px ui-monospace, Consolas, monospace; color: inherit;
     background: var(--quasar-palette-surface, #1d2129); border: 1px solid var(--quasar-palette-lines-inputs, #3a414d); border-radius: 4px; }
 .monitor-empty { color: var(--quasar-palette-text-secondary, #9aa4b2); margin: 4px 0 0; }
-
-/* Wraps onto a second line on a narrow screen, rather than making the whole page scroll sideways. */
-.monitor-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--quasar-palette-divider, #2c323c); }
-
-.monitor-tabs button {
-    background: none;
-    color: var(--quasar-palette-text-secondary, #9aa4b2);
-    border-radius: 0;
-    border-bottom: 2px solid transparent;
-}
-
-.monitor-tabs button[aria-current="page"] {
-    color: var(--quasar-palette-text-primary, #e6e9ee);
-    border-bottom-color: var(--quasar-palette-primary, #4c8bf5);
-}
 
 .monitor-tiles { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
 
@@ -125,14 +66,6 @@
 /* Lists as panels in two stacks: side by side on a wide screen, one above the other on a narrow one. */
 .monitor-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 14px; align-items: start; }
 .monitor-panel-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.monitor-panel { min-width: 0; border: 1px solid var(--quasar-palette-divider, #2c323c); border-radius: 6px; }
-.monitor-panel > summary { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; list-style: none; user-select: none; }
-.monitor-panel > summary::-webkit-details-marker { display: none; }
-.monitor-panel > summary::before { content: "\25B8"; color: var(--quasar-palette-text-secondary, #9aa4b2); }
-.monitor-panel[open] > summary::before { content: "\25BE"; }
-.monitor-panel > summary h2 { margin: 0; font-size: 1rem; }
-.monitor-panel > summary:focus-visible { outline: 2px solid var(--quasar-palette-primary, #4c8bf5); outline-offset: -2px; }
-.monitor-panel-body { overflow-x: auto; padding: 0 6px 6px; }
 
 .monitor-chart-wide { grid-column: 1 / -1; }
 
@@ -143,7 +76,7 @@
 .monitor-gauge-card .monitor-gauge { margin: 0; padding: 0; border: 0; background: none; min-width: 0; box-sizing: border-box; }
 .monitor-surface button.monitor-gauge-card:hover { background: var(--quasar-palette-hover-background, rgba(128, 128, 128, 0.12)); }
 .monitor-gauge-card:focus-visible { outline: 2px solid var(--quasar-palette-primary, #4c8bf5); outline-offset: 2px; }
-.monitor-gauge-card .monitor-gauge figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-gauge-card .monitor-gauge figcaption { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .monitor-surface button.monitor-gauge-lag { border: 2px solid var(--quasar-palette-error, #e5534b); }
 .monitor-gauge-lag-word { color: var(--quasar-palette-error, #e5534b); margin-right: 4px; }
 .monitor-gauge-empty { opacity: 0.6; }
@@ -197,22 +130,13 @@
 .monitor-gauge-value { stroke: var(--monitor-color); }
 .monitor-gauge text { fill: var(--quasar-palette-text-primary, #e6e9ee); font-size: 16px; font-weight: 600; }
 
+/* The figures under a chart. */
 .monitor-table { width: 100%; border-collapse: collapse; }
 .monitor-table th { text-align: left; color: var(--quasar-palette-text-secondary, #9aa4b2); font-weight: 500; }
 .monitor-table th,
 .monitor-table td { padding: 4px 8px; border-bottom: 1px solid var(--quasar-palette-table-lines, #2c323c); }
 .monitor-table td:not(:first-child),
 .monitor-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
-
-/* Words stay on the left: names, methods, owners, how long, and when. Only numbers line up on the right. */
-.monitor-table td.monitor-text,
-.monitor-table th.monitor-text { text-align: left; }
-.monitor-table td.monitor-wrap { white-space: normal; overflow-wrap: anywhere; }
-.monitor-table td.monitor-empty-row { text-align: left; color: var(--quasar-palette-text-secondary, #9aa4b2); }
-
-/* Long names stop with an ellipsis, so the figures stay in view. The cell's tooltip has the whole name. The tree keeps its indented names whole. */
-.monitor-table:not(.monitor-tree) td:first-child { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.monitor-table td.monitor-thread { white-space: nowrap; }
 
 /* Which threads a row ran on: a word, and a bar of game thread time against worker time. */
 .monitor-thread { white-space: nowrap; }
@@ -224,23 +148,6 @@
 .monitor-split { display: inline-block; width: 48px; height: 6px; margin-left: 6px; vertical-align: middle; border-radius: 3px; overflow: hidden; background: var(--quasar-palette-text-secondary, #9aa4b2); }
 .monitor-split-main { display: block; height: 100%; background: var(--quasar-palette-primary, #4c8bf5); }
 
-.monitor-table tr[aria-current="true"] td { background: var(--quasar-palette-hover-background, rgba(128, 128, 128, 0.12)); }
-/* A cell of buttons stays a table cell, so its row's line meets the rest of the row. */
-.monitor-actions { white-space: nowrap; text-align: right; }
-.monitor-actions > * + * { margin-left: 4px; }
-
-/* On a phone a wide table scrolls inside itself, so no column or button is out of reach. Buttons stay in view at the
-   right edge. Names stay on one line and stop with an ellipsis, with the whole name in the cell's tooltip, rather than
-   breaking mid-word; a first cell with no tooltip, such as a time, wraps between its words. */
-@media (max-width: 760px) {
-    .monitor-table { display: block; overflow-x: auto; max-width: 100%; }
-    .monitor-table td.monitor-actions { position: sticky; right: 0; background: var(--quasar-palette-surface, #1d2129); }
-    .monitor-table:not(.monitor-tree) td:first-child[title] { max-width: 16ch; }
-    .monitor-table:not(.monitor-tree) td:first-child:not([title]) { white-space: normal; overflow-wrap: normal; max-width: none; }
-    .monitor-actions { white-space: normal; }
-    .monitor-actions > * { margin: 2px 0 2px 4px; }
-}
-
 .monitor-entity-action {
     border: 1px solid var(--quasar-palette-divider, #2c323c);
     border-radius: 4px;
@@ -248,10 +155,12 @@
     color: inherit;
     font: inherit;
     padding: 1px 6px;
+    white-space: nowrap;
     cursor: pointer;
 }
 
 .monitor-entity-action:disabled { opacity: 0.6; cursor: default; }
+.monitor-profile-note { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 8px; }
 
 /* An open or closed chevron, like the panels'. */
 .monitor-surface button.monitor-tree-toggle {
@@ -263,42 +172,71 @@
     background: none;
     color: var(--quasar-palette-text-secondary, #9aa4b2);
     border: 1px solid transparent;
+    cursor: pointer;
 }
 
 .monitor-surface button.monitor-tree-toggle:hover,
 .monitor-surface button.monitor-tree-toggle:focus-visible { border-color: var(--quasar-palette-lines-inputs, #3a414d); }
 
-.monitor-settings summary { cursor: pointer; color: var(--quasar-palette-text-secondary, #9aa4b2); }
-.monitor-settings .monitor-row { justify-content: flex-start; margin-top: 8px; }
-.monitor-settings .monitor-hint { margin-top: 6px; }
-.monitor-field { display: inline-flex; flex-direction: column; gap: 2px; }
-.monitor-field small { color: var(--quasar-palette-text-secondary, #9aa4b2); font-size: 11px; }
+/* One color per meaning, then those for series with no meaning of their own. They are fixed, not from the theme:
+   a theme can use one color for two things, and two lines on a chart would look the same. */
+.monitor-c-physics { --monitor-color: #9c1028; }
+.monitor-c-network { --monitor-color: #c58200; }
+.monitor-c-session { --monitor-color: #3f6be6; }
+.monitor-c-other { --monitor-color: #8790a0; }
+.monitor-c-idle { --monitor-color: #587800; }
+.monitor-c-0 { --monitor-color: #0a9ad8; }
+.monitor-c-1 { --monitor-color: #cc4125; }
+.monitor-c-2 { --monitor-color: #5a0cc8; }
+.monitor-c-3 { --monitor-color: #b82aa0; }
+.monitor-c-4 { --monitor-color: #10a848; }
+.monitor-c-5 { --monitor-color: #3c445a; }
+.monitor-c-6 { --monitor-color: #522a08; }
+.monitor-c-7 { --monitor-color: #0c7a6c; }
 
-/* Evidence, one piece each, folded. */
-.monitor-evidence { border: 1px solid var(--quasar-palette-divider, #2c323c); border-radius: 6px; padding: 6px 10px; }
-.monitor-evidence > summary { cursor: pointer; font-weight: 600; }
-.monitor-evidence[open] > summary { margin-bottom: 8px; }
-.monitor-actions button { padding: 3px 8px; }
-
-/* One color per meaning, the same on every chart. */
-.monitor-c-physics { --monitor-color: var(--quasar-palette-error, #e5534b); }
-.monitor-c-network { --monitor-color: var(--quasar-palette-warning, #d9a441); }
-.monitor-c-session { --monitor-color: var(--quasar-palette-primary, #4c8bf5); }
-.monitor-c-other { --monitor-color: var(--quasar-palette-secondary, #a371f7); }
-.monitor-c-idle { --monitor-color: var(--quasar-palette-success, #3fb950); }
-
-/* Series with no meaning of their own, mixed from the palette so they follow the theme. */
-.monitor-c-0 { --monitor-color: var(--quasar-palette-info, #56c8dc); }
-.monitor-c-1 { --monitor-color: color-mix(in srgb, var(--quasar-palette-warning, #d9a441) 60%, var(--quasar-palette-error, #e5534b)); }
-.monitor-c-2 { --monitor-color: color-mix(in srgb, var(--quasar-palette-primary, #4c8bf5) 60%, var(--quasar-palette-success, #3fb950)); }
-.monitor-c-3 { --monitor-color: color-mix(in srgb, var(--quasar-palette-secondary, #a371f7) 60%, var(--quasar-palette-error, #e5534b)); }
-.monitor-c-4 { --monitor-color: color-mix(in srgb, var(--quasar-palette-success, #3fb950) 60%, var(--quasar-palette-warning, #d9a441)); }
-.monitor-c-5 { --monitor-color: color-mix(in srgb, var(--quasar-palette-text-secondary, #9aa4b2) 80%, var(--quasar-palette-primary, #4c8bf5)); }
-.monitor-c-6 { --monitor-color: color-mix(in srgb, var(--quasar-palette-info, #56c8dc) 60%, var(--quasar-palette-secondary, #a371f7)); }
-.monitor-c-7 { --monitor-color: color-mix(in srgb, var(--quasar-palette-warning, #d9a441) 45%, var(--quasar-palette-text-secondary, #9aa4b2)); }
+[data-theme="dark"] .monitor-c-physics { --monitor-color: #e8304a; }
+[data-theme="dark"] .monitor-c-network { --monitor-color: #f3ae35; }
+[data-theme="dark"] .monitor-c-session { --monitor-color: #7a92f0; }
+[data-theme="dark"] .monitor-c-other { --monitor-color: #bcc3cf; }
+[data-theme="dark"] .monitor-c-idle { --monitor-color: #50b272; }
+[data-theme="dark"] .monitor-c-0 { --monitor-color: #38c4f6; }
+[data-theme="dark"] .monitor-c-1 { --monitor-color: #e07a30; }
+[data-theme="dark"] .monitor-c-2 { --monitor-color: #6c5cf0; }
+[data-theme="dark"] .monitor-c-3 { --monitor-color: #bc3cbc; }
+[data-theme="dark"] .monitor-c-4 { --monitor-color: #b8f45a; }
+[data-theme="dark"] .monitor-c-5 { --monitor-color: #f0f3f8; }
+[data-theme="dark"] .monitor-c-6 { --monitor-color: #a0611c; }
+[data-theme="dark"] .monitor-c-7 { --monitor-color: #08786a; }
 
 /* The "?" beside an Advanced measurement, and the short mark for a value the system can't give. */
 .monitor-help { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; box-sizing: border-box; margin-left: 4px; border-radius: 50%; border: 1px solid currentColor; font-size: 12px; line-height: 1; text-decoration: none; color: var(--quasar-palette-primary, #4c8bf5); vertical-align: middle; }
 .monitor-help:hover, .monitor-help:focus-visible { background: var(--quasar-palette-primary, #4c8bf5); color: var(--quasar-palette-primary-contrast-text, #fff); }
 .monitor-na { color: var(--quasar-palette-text-secondary, #9aa4b2); }
 .monitor-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Pages built from Quasar's own controls, which bring their own look. */
+.monitor-controls { align-items: end; }
+.monitor-events .monitor-when { width: 1%; white-space: nowrap; }
+.monitor-native .monitor-name { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-native tr.monitor-current > td { background: var(--quasar-palette-hover-background, rgba(128, 128, 128, 0.12)); }
+.monitor-native .monitor-panel-native summary h2 { display: inline; margin: 0; font-size: 1rem; }
+.monitor-native .monitor-panel-native .quasar-disclosure-body { overflow-x: auto; }
+.monitor-native .monitor-settings-list { display: flex; flex-direction: column; gap: 8px; }
+.monitor-native .monitor-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 8px 18px; margin: 8px 0; align-items: start; }
+/* The sections of a tab keep apart by themselves, whichever of them are there. */
+.monitor-native [role="tabpanel"] { display: flex; flex-direction: column; gap: 12px; }
+.monitor-native [role="tabpanel"] > * { min-width: 0; margin-top: 0; margin-bottom: 0; }
+/* So do the parts of a section, such as a button and the table under it, or a form and what saving it said. */
+.monitor-native section > * + *,
+.monitor-native .quasar-disclosure-body > * + * { margin-top: 10px; }
+.monitor-native [role="tabpanel"] > .monitor-notices:empty,
+.monitor-native [role="tabpanel"] > .monitor-details:empty { display: none; }
+.monitor-native .monitor-wrap { white-space: normal; overflow-wrap: anywhere; }
+.monitor-native .monitor-buttons { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.monitor-native .monitor-moment { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--quasar-palette-text-secondary, #9aa4b2); }
+.monitor-native .monitor-moment input {
+    font: inherit; font-size: 13px; color: var(--quasar-palette-text-primary, #e6e9ef); background: var(--quasar-palette-surface, #1d2129);
+    border: 1px solid var(--quasar-palette-lines-inputs, #3a414d); border-radius: 4px; padding: 6px 8px; }
+.monitor-native .monitor-tree-part { display: inline-flex; align-items: center; white-space: nowrap; }
+.monitor-native .monitor-tree-space { flex: none; width: 24px; }
+.monitor-native .monitor-details { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 80px; }

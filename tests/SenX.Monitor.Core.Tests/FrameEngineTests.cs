@@ -153,6 +153,39 @@ public class FrameEngineTests
     }
 
     [Fact]
+    public void An_idle_second_leaves_no_row_and_the_next_one_follows_a_gap()
+    {
+        long rows = FrameEngine.Rollups.Head;
+        FrameEngine.Idle = true;
+        Waits.ForMilliseconds(50);
+        SimulatedFrame();
+        FrameEngine.CommitSecondNow();
+        Assert.Equal(rows, FrameEngine.Rollups.Head);
+
+        FrameEngine.Idle = false;
+        SimulatedFrame();
+        FrameEngine.CommitSecondNow();
+        Assert.Equal(rows + 1L, FrameEngine.Rollups.Head);
+        Assert.True(FrameEngine.TryReadLatest(out RollupRecord row));
+        Assert.True(row.Flags.Has(RollupFlags.AfterGap));
+        Assert.Equal(1U, row.Frames);
+    }
+
+    [Fact]
+    public void A_server_at_full_speed_is_measured_even_when_its_host_calls_it_idle()
+    {
+        long rows = FrameEngine.Rollups.Head;
+        FrameEngine.Idle = true;
+
+        for (int i = 0; i < 60; i++)
+            SimulatedFrame();
+
+        FrameEngine.CommitSecondNow();
+
+        Assert.Equal(rows + 1L, FrameEngine.Rollups.Head);
+    }
+
+    [Fact]
     public void Second_boundary_raises_the_callback_once()
     {
         int calls = 0;

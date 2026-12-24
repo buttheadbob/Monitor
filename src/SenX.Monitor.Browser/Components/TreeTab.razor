@@ -1,0 +1,92 @@
+@inherits PageTab<TreeView>
+
+@* Where the frame went, part by part. *@
+<p class="monitor-hint">Where the frame went over this range. Total includes what's inside a part, and Self is what's left after those, so a large Self means time the parts below don't explain. All of it is game thread time, and Thread says where some of that is the game thread waiting for others.</p>
+
+<TabNotices Page="@Notices" Loaded="@(View != null)" Failed="@Failed" />
+
+@if (View is { Parts.Count: 0 })
+{
+    <QuasarInlineNotice Severity="QuasarSeverity.Info">Nothing collected for this range yet.</QuasarInlineNotice>
+}
+else if (View != null)
+{
+    <QuasarTable T="TreePart" Items="@_shown" RowKey="@(part => PageText.Count(part.Id))" Label="Parts of the frame" ShowPager="false" Dense="true">
+        <HeaderContent>
+            <QuasarTableColumn T="TreePart" Title="Part" Sortable="false">
+                <CellTemplate Context="part">
+                    <span class="monitor-tree-part" style="padding-left: @(part.Depth * 16)px">
+                        @if (part.HasParts)
+                        {
+                            bool open = !_closed.Contains(part.Id);
+                            <button type="button" class="monitor-tree-toggle" aria-expanded="@(open ? "true" : "false")" aria-label="@("Parts of " + part.Name)" @onclick="@(() => Toggle(part.Id))">@(open ? "▾" : "▸")</button>
+                        }
+                        else
+                        {
+                            <span class="monitor-tree-space"></span>
+                        }
+                        @part.Name
+                        @if (part.Advanced)
+                        {
+                            <HelpLink Href="@HelpLinks.NotRunning" Subject="Not running" />
+                        }
+                        @if (part.TotalMs == null)
+                        {
+                            <HelpLink Href="@HelpLinks.NotAvailable" Subject="figures that show n/a" />
+                        }
+                    </span>
+                </CellTemplate>
+            </QuasarTableColumn>
+            <QuasarTableColumn T="TreePart" Title="Total ms/f" Sortable="false" Align="QuasarAlign.End" CellText="@(part => Number(part.TotalMs, "0.00"))" />
+            <QuasarTableColumn T="TreePart" Title="Self ms/f" Sortable="false" Align="QuasarAlign.End" CellText="@(part => Number(part.SelfMs, "0.00"))" />
+            <QuasarTableColumn T="TreePart" Title="Share of frame" Sortable="false" Align="QuasarAlign.End" CellText="@(part => part.SharePercent == null ? "n/a" : Number(part.SharePercent, "0.0") + "%")" />
+            <QuasarTableColumn T="TreePart" Title="Thread" Sortable="false" CellText="@(part => part.Thread)" />
+        </HeaderContent>
+    </QuasarTable>
+}
+
+@code {
+    private readonly HashSet<int> _closed = [];
+    private List<TreePart> _shown = [];
+
+    protected override string Operation => MonitorOperations.TreeRead;
+
+    protected override object Request => new RangeRequest(ServerId, RangeMinutes);
+
+    // Every figure here is for the range.
+    protected override void RangeChanged() => Forget();
+
+    protected override Task ArrivedAsync(TreeView view)
+    {
+        Rebuild();
+        return Task.CompletedTask;
+    }
+
+    private void Toggle(int id)
+    {
+        if (!_closed.Remove(id))
+            _closed.Add(id);
+
+        Rebuild();
+    }
+
+    // Everything further in than a closed part, up to the next one that isn't, is inside it.
+    private void Rebuild()
+    {
+        var shown = new List<TreePart>();
+        int hiddenBelow = int.MaxValue;
+
+        foreach (TreePart part in View?.Parts ?? [])
+        {
+            if (part.Depth > hiddenBelow)
+                continue;
+
+            hiddenBelow = _closed.Contains(part.Id) ? part.Depth : int.MaxValue;
+            shown.Add(part);
+        }
+
+        _shown = shown;
+    }
+
+    private static string Number(double? value, string format) => value is { } number ? PageText.Num(number, format) : "n/a";
+}

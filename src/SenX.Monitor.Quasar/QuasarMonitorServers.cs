@@ -7,25 +7,30 @@ namespace SenX.Monitor.Quasar;
 /// <summary>Reaches real servers through Quasar's companion channel.</summary>
 internal sealed class QuasarMonitorServers(IQuasarCompanionChannel channel) : IMonitorServers
 {
-    // While a replaced node and its replacement are both connected, one of them is followed until the old one goes.
+    // Every server is asked in turn, so one that never answers holds up the rest for this long, not the channel's 30 seconds.
+    private static readonly TimeSpan s_longestPull = TimeSpan.FromSeconds(10);
+
+    // While a replaced node and its replacement are both connected, only the first in Quasar's list is followed. That list
+    // goes by host and then server name, so it can be either of them.
     public IReadOnlyList<MonitorServer> Connected() =>
         channel.GetConnectedServers().Select(ToMonitorServer).DistinctBy(server => server.HistoryId, StringComparer.Ordinal).ToList();
 
     // A cluster slot stays the same when its node is replaced, and a cluster server id doesn't.
     private static MonitorServer ToMonitorServer(QuasarCompanionServer server) => new(
         server.ServerId,
-        server.DisplayName,
+        string.IsNullOrWhiteSpace(server.DisplayName) ? server.ServerId : server.DisplayName,
         server.ClusterId.Length > 0 && server.ClusterSlot.Length > 0 ? server.ClusterId + "/" + server.ClusterSlot : server.ServerId,
         server.ClusterDisplayName)
     {
         AgentId = server.AgentId,
+        ClusterId = server.ClusterId,
     };
 
     public Task<RuntimeInfoResponse> RuntimeInfoAsync(string serverId, CancellationToken cancellationToken) =>
         channel.SendAsync<RuntimeInfoRequest, RuntimeInfoResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RuntimeInfoOperation, new RuntimeInfoRequest(), cancellationToken);
 
     public Task<byte[]> PullHistoryAsync(string serverId, HistoryPullRequest request, CancellationToken cancellationToken) =>
-        channel.SendAsync<HistoryPullRequest, byte[]>(serverId, MonitorProtocol.PluginId, MonitorProtocol.HistoryPullOperation, request, cancellationToken);
+        channel.SendAsync<HistoryPullRequest, byte[]>(serverId, MonitorProtocol.PluginId, MonitorProtocol.HistoryPullOperation, request, s_longestPull, cancellationToken);
 
     public Task<IdentityResponse> LookUpAsync(string serverId, IdentityRequest request, CancellationToken cancellationToken) =>
         channel.SendAsync<IdentityRequest, IdentityResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.IdentityLookupOperation, request, cancellationToken);
