@@ -113,6 +113,25 @@ public sealed class ChartBuilderTests : IDisposable
     private ChartData Chart(string view, string id, HistoryDimension list = HistoryDimension.Grids) =>
         _charts.Build(view, Server, 5, list).Charts.Single(chart => chart.Id == id);
 
+    private HistoryBatch Grid(int second, long key)
+    {
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
+        batch.Groups.Add(new HistoryGroup { UnitsSinceStart = TimeSpan.FromSeconds(second).Ticks, Dimension = HistoryDimension.Grids, Key = key, Representative = key, MainUnits = 10000U });
+        return batch;
+    }
+
+    [Fact]
+    public void A_renamed_grid_is_one_line_under_its_new_name()
+    {
+        _store.Add(Server, Grid(1, 7L), (_, _) => "Large Grid 1234");
+        _store.Add(Server, Grid(2, 7L), (_, _) => "Miner");
+
+        ChartLine line = Assert.Single(Chart("costs", "costs").Lines);
+
+        Assert.Equal("Miner", line.Name);
+        Assert.Equal(2, line.Values.Count(value => value != null));
+    }
+
     [Fact]
     public void Every_line_has_a_value_for_every_time()
     {
@@ -425,6 +444,34 @@ public sealed class ChartBuilderTests : IDisposable
         Assert.True(factions.Stacked);
         Assert.Equal(2d, factions.Lines.Single(line => line.Name == "F5").Values[0]);
         Assert.Equal(1d, factions.Lines.Single(line => line.Name == "F6").Values[0]);
+    }
+
+    [Fact]
+    public void A_faction_with_a_new_tag_is_one_band_and_one_colour()
+    {
+        _store.Add(Server, Players(-240, (1L, 5L), (2L, 5L)), Name);
+        _store.Add(Server, Players(-180, (1L, 5L)), (list, key) => list == HistoryDimension.Factions ? "NEW" : Name(list, key));
+
+        ChartLine band = Assert.Single(Chart("world", "factionsOnline").Lines);
+        Assert.Equal("NEW", band.Name);
+        Assert.Equal([2d, 1d], band.Values);
+
+        // Player 2 left before the new tag, and still has the faction's colour.
+        Assert.Single(Chart("world", "online").Lines.Select(line => line.Color).Distinct());
+    }
+
+    [Fact]
+    public void Players_and_factions_with_one_name_get_their_ids_as_well()
+    {
+        HistoryBatch batch = Players(-180, (1L, 5L), (2L, 6L));
+        batch.Factions.Add(new HistoryFaction { FactionId = 5L, Blocks = 10U });
+        batch.Factions.Add(new HistoryFaction { FactionId = 6L, Blocks = 20U });
+        _store.Add(Server, batch, (_, _) => "Same");
+
+        Assert.Equal(["Same 1", "Same 2"], Chart("world", "playerPing").Lines.Select(line => line.Name).Order());
+        Assert.Equal(["Same 1", "Same 2"], Chart("world", "online").Rows!.Order());
+        Assert.Equal(["Same 5", "Same 6"], Chart("world", "factionsOnline").Lines.Select(line => line.Name).Order());
+        Assert.Equal(["Same 5", "Same 6"], Chart("world", "blocksByFaction").Lines.Select(line => line.Name).Order());
     }
 
     [Fact]

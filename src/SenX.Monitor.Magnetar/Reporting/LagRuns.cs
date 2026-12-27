@@ -89,7 +89,7 @@ internal static class LagRuns
             result => Finish(context, view, args, result, clusterProblem),
             wantsClusters && clusterProblem == null,
             view.ToString().ToLowerInvariant(),
-            context.Caller.Name);
+            GameNames.Short(context.Caller.Name));
 
         if (started != CaptureStart.Started)
             return RunWords.Refused(started);
@@ -202,7 +202,7 @@ internal static class LagRuns
             MonitorLog.Info(report.ToString());
             ChatReply.Send(context, report);
 
-            RunService.Publish(result, clusterProblem, context.Caller.Name);
+            RunService.Publish(result, clusterProblem, GameNames.Short(context.Caller.Name));
 
             if (args.Gps && view == LagView.Grids)
             {

@@ -1,7 +1,7 @@
 # Run by build.ps1 before every build. Increments the build number (fourth part) of the version in
 # AssemblyVersion.cs, which the Torch, Magnetar and Quasar builds all compile, and copies it everywhere else a version
-# is written: the Torch manifest, the Quasar plugin manifest (quasar-plugin.json), the sample plugin's manifest and the
-# copy of it in the wiki, the live test's probe plugin, and the changelog's heading for this release. So every build
+# is written: the Torch manifest, the Quasar plugin manifest (quasar-plugin.json), the sample plugin's manifest,
+# the live test's probe plugin, and the changelog's heading for this release. So every build
 # carries the same version.
 # MagnetarHub compiles this folder too: it is listed in Monitor.xml's SourceDirectories.
 # To start a new release, edit the first three parts in AssemblyVersion.cs by hand (for example 0.2.0.0).
@@ -42,7 +42,6 @@ using System.Reflection;
         @{ Path = "$repo/src/SenX.Monitor.Torch/manifest.xml"; Pattern = $inManifest; Version = $infoVersion }
         @{ Path = "$repo/quasar-plugin.json"; Pattern = $inJson; Version = $dotNetVersion }
         @{ Path = "$repo/samples/ApiConsumer/quasar-plugin.json"; Pattern = $inJson; Version = $dotNetVersion }
-        @{ Path = "$repo/docs/wiki/API.md"; Pattern = $inJson; Version = $dotNetVersion }
         @{ Path = "$repo/tests/LiveTest/probe/probe-src/LiveProbe.cs"; Pattern = $inCode; Version = $dotNetVersion }
     )
     $texts = @{ $versionFile = $versionText }

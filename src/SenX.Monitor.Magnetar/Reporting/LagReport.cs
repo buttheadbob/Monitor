@@ -478,7 +478,7 @@ internal static class LagReport
     }
 
     // Null while the session loads or unloads, and a report can be built then.
-    internal static string FactionOfOwner(long owner) => MySession.Static?.Factions?.TryGetPlayerFaction(owner)?.Tag ?? "<no faction>";
+    internal static string FactionOfOwner(long owner) => MySession.Static?.Factions?.TryGetPlayerFaction(owner)?.Tag is { } tag ? GameNames.Short(tag) : "<no faction>";
 
     private static Dictionary<string, RollupRow> FactionRows(CaptureResult result)
     {
@@ -777,7 +777,7 @@ internal static class LagReport
             case HistoryDimension.Factions:
                 return key == SenX.Monitor.Core.Census.NoFaction
                     ? "<no faction>"
-                    : MySession.Static?.Factions?.TryGetFactionById(key)?.Tag ?? "(faction " + key.ToString(CultureInfo.InvariantCulture) + ")";
+                    : MySession.Static?.Factions?.TryGetFactionById(key)?.Tag is { } tag ? GameNames.Short(tag) : "(faction " + key.ToString(CultureInfo.InvariantCulture) + ")";
             default:
                 return KeyNames.Describe(key);
         }
@@ -952,9 +952,9 @@ internal static class LagReport
             case MyCubeBlock block:
                 string subtype = block.BlockDefinition?.Id.SubtypeName ?? string.Empty;
                 string name = subtype.Length == 0 ? block.GetType().Name : subtype;
-                return name + " on '" + (block.CubeGrid?.DisplayName ?? "<no grid>") + "'";
+                return name + " on '" + (NameOf(block.CubeGrid)) + "'";
             case MyCubeGrid grid:
-                return grid.DisplayName;
+                return NameOf(grid);
             case MyEntity entity:
                 return entity.GetType().Name;
             default:
@@ -997,7 +997,7 @@ internal static class LagReport
             return null;
 
         var center = grid.PositionComp.WorldAABB.Center;
-        string name = grid.DisplayName.Replace(':', ' ');
+        string name = NameOf(grid).Replace(':', ' ');
 
         return string.Create(CultureInfo.InvariantCulture, $"GPS:{name}:{center.X:0.00}:{center.Y:0.00}:{center.Z:0.00}:#FF75C9F1:");
     }
@@ -1087,7 +1087,7 @@ internal static class LagReport
         try
         {
             if (!Capture.Idle && entity is MyCubeGrid grid && grid.DisplayName is { } name)
-                s_removedGrids.Note(grid.EntityId, name);
+                s_removedGrids.Note(grid.EntityId, GameNames.Short(name));
         }
         catch (Exception exception)
         {
@@ -1104,12 +1104,21 @@ internal static class LagReport
             return s_removedGrids.Find(id) is { } name ? name + number + " (removed)" : "(removed grid " + id.ToString(CultureInfo.InvariantCulture) + ")";
 
         if (!details)
-            return grid.DisplayName + number;
+            return NameOf(grid) + number;
 
         var owners = grid.BigOwners;
         return owners.Count == 0
-            ? grid.DisplayName + number + " (no owners)"
-            : grid.DisplayName + number + " (" + string.Join(", ", owners.Select(OwnerWithFaction)) + ")";
+            ? NameOf(grid) + number + " (no owners)"
+            : NameOf(grid) + number + " (" + OwnersOf(owners) + ")";
+    }
+
+    // Everyone tied for the most blocks is an owner, and a player can hand blocks to any number of others.
+    private const int MostOwners = 5;
+
+    private static string OwnersOf(List<long> owners)
+    {
+        string named = string.Join(", ", owners.Take(MostOwners).Select(OwnerWithFaction));
+        return owners.Count <= MostOwners ? named : named + " and " + (owners.Count - MostOwners).ToString(CultureInfo.InvariantCulture) + " more";
     }
 
     private static string OwnerWithFaction(long owner)
@@ -1124,8 +1133,9 @@ internal static class LagReport
         if (key == RollupTable.NoKey)
             return "Nobody";
 
-        return MySession.Static?.Players?.TryGetIdentity(key)?.DisplayName
-               ?? "(identity " + key.ToString(CultureInfo.InvariantCulture) + ")";
+        return MySession.Static?.Players?.TryGetIdentity(key)?.DisplayName is { } name
+            ? GameNames.Short(name)
+            : "(identity " + key.ToString(CultureInfo.InvariantCulture) + ")";
     }
 
     private static string TypeName(RollupRow row)
@@ -1153,8 +1163,11 @@ internal static class LagReport
         if (!(Find(blockId) is MyProgrammableBlock block))
             return "(removed programmable block)";
 
-        return "'" + block.DisplayNameText + "' in '" + (block.CubeGrid?.DisplayName ?? "<no grid>") + "'";
+        return "'" + GameNames.Short(block.DisplayNameText) + "' in '" + (NameOf(block.CubeGrid)) + "'";
     }
+
+    /// <summary>A grid's name, cut if it's too long to repeat on every row.</summary>
+    internal static string NameOf(MyCubeGrid? grid) => grid == null ? "<no grid>" : GameNames.Short(grid.DisplayName);
 
     private static MyEntity? Find(long id) =>
         MyEntities.TryGetEntityById(id, out MyEntity entity) ? entity : null;

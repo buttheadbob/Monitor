@@ -26,7 +26,7 @@ public sealed class PublicApiTests : IDisposable
     {
         var settings = new MonitorSettings(_directory);
         _store = new HistoryStore(_directory, settings, NoLog.Instance);
-        _runs = new MonitorRuns(_servers, _directory, settings, new NoLifetime(), NoLog.Instance) { PollEvery = TimeSpan.FromMilliseconds(1) };
+        _runs = new MonitorRuns(_servers, _directory, settings, new NoLifetime(), NoLog.Instance) { PollEvery = TimeSpan.FromMilliseconds(1), TryAgainAfter = TimeSpan.Zero };
 
         var baselines = new MonitorBaselines(_store, settings, NoLog.Instance);
         var incidents = new MonitorIncidents(_servers, _directory, settings, baselines, NoLog.Instance);
@@ -374,7 +374,8 @@ public sealed class PublicApiTests : IDisposable
         _runs.NoteRunFinished(History, 5L);
         _servers.FailResults = true;
 
-        await Assert.ThrowsAsync<TimeoutException>(() => _runs.CollectFinishedRunsAsync(s_server, CancellationToken.None));
+        await _runs.CollectFinishedRunsAsync(s_server, CancellationToken.None);
+        Assert.Empty(_runs.List(History));
 
         _servers.FailResults = false;
         await _runs.CollectFinishedRunsAsync(s_server, CancellationToken.None);

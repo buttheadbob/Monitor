@@ -304,6 +304,14 @@ public sealed class MonitorIncidents(IMonitorServers servers, string directory, 
                 }
             }
 
+            if (report != null)
+            {
+                GameNames.Shorten(report.SlowCalls);
+
+                if (report.Run != null)
+                    GameNames.Shorten(report.Run);
+            }
+
             lock (_gate)
             {
                 evidence.Report = report;

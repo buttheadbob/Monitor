@@ -2,6 +2,19 @@
 
 What changed in each release, for server admins and plugin authors. The wiki has the details.
 
+## 1.0.0.1
+
+Mostly changes to the Quasar plugin. The Torch plugin gets those it shares. The format that servers send history in is the same as before, so servers don't have to be updated at the same time.
+
+- **A renamed grid, player, faction or script shows its new name.** Monitor kept the first name it saw until Quasar restarted. It now asks the server again every 5 minutes, and after the server restarts. On the charts and the board's heatmaps, a renamed one stays a single line, under its newest name, and Compare shows the name it has in the second stretch. For the charts of players and factions, that starts with history kept from this version on, and older history is still shown.
+- **Full charts works through a hosted Quasar panel.** The page looked for its scripts and styles at an address that a hosted panel doesn't pass on, so it was blank there.
+- **A run is no longer lost when its server can't be reached for a moment.** If the server still has the result, it's added to the list once the server answers, and only once, unless Quasar itself restarts first. If it hasn't, the Runs tab says why.
+- **A server that stops answering holds up the others for less time.** Each wait now ends after 10 seconds, not 30.
+- **The board's Blocks by faction, latest shows only the factions there are now.** It also counted factions that were gone.
+- **Two players with the same name no longer hide each other** in the list of players who cost time while offline.
+- **Monitor is now licensed under the GNU AGPL, version 3 or later.** That covers all of it, the API and the samples too.
+- **Very long names are cut to 200 characters,** so one can't fill the disk or stop a server's history. Updating Monitor on the servers too makes them send the short name.
+
 ## 0.1.0.1
 
 ### Update both parts together

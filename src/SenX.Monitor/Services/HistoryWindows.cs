@@ -416,7 +416,9 @@ public sealed class HistoryWindows(HistoryStore store)
 
         List<WindowRow> first = before.ToList();
         List<WindowRow> second = after.ToList();
-        Dictionary<string, string> names = first.Concat(second).GroupBy(IdentityOf, StringComparer.Ordinal).ToDictionary(row => row.Key, row => row.First().Name, StringComparer.Ordinal);
+
+        // One renamed in between goes by the name it has in the second stretch.
+        Dictionary<string, string> names = first.Concat(second).GroupBy(IdentityOf, StringComparer.Ordinal).ToDictionary(row => row.Key, row => row.Last().Name, StringComparer.Ordinal);
 
         return RunComparison.Join(first.ToDictionary(IdentityOf, row => row.TotalMs, StringComparer.Ordinal), second.ToDictionary(IdentityOf, row => row.TotalMs, StringComparer.Ordinal), identity => names[identity]);
     }

@@ -81,6 +81,9 @@ docs/chart-benchmark/*.png
 # Crash dumps from command line tools
 *.stackdump
 
+# The wiki's pages and pictures live in the wiki's own repository, Monitor.wiki
+docs/wiki/
+
 # Everything that starts with a dot stays out of the repository, apart from these two files.
 .*
 !.gitignore

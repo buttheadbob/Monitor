@@ -5,12 +5,13 @@ using Xunit;
 namespace SenX.Monitor.Ui.Tests;
 
 /// <summary>
-/// MIT asks for the licence in every copy, so each package Monitor builds must carry Monitor's own and uPlot's.
+/// Monitor's licence, the AGPL, and uPlot's, MIT, both ask to be in every copy, so each package Monitor builds must carry Monitor's own and uPlot's.
 /// Torch's zip is built by its project, and Quasar keeps the repository with the static files beside it.
 /// </summary>
 public sealed class PackagingTests
 {
     private const string MitGrant = "Permission is hereby granted, free of charge";
+    private const string Agpl = "GNU AFFERO GENERAL PUBLIC LICENSE";
 
     private static string RepoRoot()
     {
@@ -41,8 +42,8 @@ public sealed class PackagingTests
         Assert.Equal(Path.Combine(root, "src", "SenX.Monitor", "wwwroot", "lib", "uplot", "LICENSE"), notices["uPlot-LICENSE"]);
         Assert.Contains(pack.Elements("Copy"), copy => ((string?)copy.Attribute("SourceFiles"))?.Contains("@(PluginNotice)", StringComparison.Ordinal) == true);
 
-        foreach (string notice in notices.Values)
-            Assert.Contains(MitGrant, File.ReadAllText(notice), StringComparison.Ordinal);
+        Assert.Contains(Agpl, File.ReadAllText(notices["LICENSE"]), StringComparison.Ordinal);
+        Assert.Contains(MitGrant, File.ReadAllText(notices["uPlot-LICENSE"]), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -53,6 +54,6 @@ public sealed class PackagingTests
         string assets = manifest.RootElement.GetProperty("staticAssets").GetString()!;
 
         Assert.Contains(MitGrant, File.ReadAllText(Path.Combine(root, assets, "lib", "uplot", "LICENSE")), StringComparison.Ordinal);
-        Assert.Contains(MitGrant, File.ReadAllText(Path.Combine(root, "LICENSE")), StringComparison.Ordinal);
+        Assert.Contains(Agpl, File.ReadAllText(Path.Combine(root, "LICENSE")), StringComparison.Ordinal);
     }
 }

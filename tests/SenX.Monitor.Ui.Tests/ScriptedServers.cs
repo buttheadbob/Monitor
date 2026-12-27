@@ -54,6 +54,11 @@ internal sealed class ScriptedServers : IMonitorServers
     /// <summary>While true, asking for a run's result fails, the way a dropped connection does.</summary>
     public bool FailResults { get; set; }
 
+    /// <summary>What it then fails with, when a test needs something other than a timeout.</summary>
+    public Exception? FailWith { get; set; }
+
+    public int ResultsAsked { get; private set; }
+
     /// <summary>While set and not finished, a request to start doesn't come back.</summary>
     public TaskCompletionSource? HoldStart { get; set; }
 
@@ -80,8 +85,10 @@ internal sealed class ScriptedServers : IMonitorServers
 
     public Task<RunResultResponse> RunResultAsync(string serverId, RunResultRequest request, CancellationToken cancellationToken)
     {
+        ResultsAsked++;
+
         if (FailResults)
-            return Task.FromException<RunResultResponse>(new TimeoutException("A test said so."));
+            return Task.FromException<RunResultResponse>(FailWith ?? new TimeoutException("A test said so."));
 
         return Task.FromResult(Hold is { Task.IsCompleted: false } ? new RunResultResponse { State = RunState.Running } : Result);
     }

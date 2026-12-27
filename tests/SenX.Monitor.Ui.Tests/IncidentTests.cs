@@ -487,6 +487,26 @@ public sealed class IncidentTests : IDisposable
     }
 
     [Fact]
+    public async Task Very_long_names_in_evidence_are_cut()
+    {
+        Open();
+
+        _servers.Incidents[1L] = new IncidentResultResponse
+        {
+            State = RunState.Finished,
+            Reason = "SimSpeed",
+            SlowCalls = [new SlowCallRow { Name = new string('x', 5000) }],
+            Run = new RunResultResponse { State = RunState.Finished, Rows = [new RunRow { Name = new string('y', 5000) }] },
+        };
+
+        await _incidents.CollectEvidenceAsync(s_server, _started.Ticks, CancellationToken.None);
+
+        IncidentResultResponse report = _incidents.Load(Server, Only().Id)!.Evidence[0].Report!;
+        Assert.Equal(GameNames.LongestText, report.SlowCalls[0].Name.Length);
+        Assert.Equal(GameNames.LongestText, report.Run!.Rows[0].Name.Length);
+    }
+
+    [Fact]
     public async Task Evidence_arrives_when_the_worker_has_it()
     {
         Open();

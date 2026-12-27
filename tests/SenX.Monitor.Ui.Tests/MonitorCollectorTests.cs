@@ -129,6 +129,155 @@ public sealed class MonitorCollectorTests : IDisposable
         Assert.Equal("Grid Name 8802 moved from the game thread to worker threads", jump.Text);
     }
 
+    // One more total, with these grids in it.
+    private async Task PullGridsAsync(params long[] keys)
+    {
+        long since = FrameEngine.UnitsSinceStart(Clock.Now());
+        Sweep.WriteForTests([.. keys.Select(key => new GroupRecord { UnitsSinceStart = since, Dimension = GroupDimension.Grids, Key = key, Representative = key, MainUnits = 500U })]);
+        await _collector.PullAsync(s_server, CancellationToken.None);
+    }
+
+    private string? NameOfGrid(long key) => _collector.NameOf(Server, HistoryDimension.Grids, key);
+
+    [Fact]
+    public async Task A_renamed_grid_gets_its_new_name_after_a_while()
+    {
+        await CatchUpAsync();
+        _servers.Naming = _ => "Large Grid 1234";
+        await PullGridsAsync(8810L);
+
+        _servers.Naming = _ => "Miner";
+        await PullGridsAsync(8810L);
+        Assert.Equal("Large Grid 1234", NameOfGrid(8810L));
+
+        _collector.AskNamesAgainAfter = TimeSpan.Zero;
+        await PullGridsAsync(8810L);
+
+        Assert.Equal("Miner", NameOfGrid(8810L));
+        Assert.Equal("Miner", Assert.Single(_store.LatestGroups(Server, HistoryDimension.Grids)).Name);
+    }
+
+    [Fact]
+    public async Task A_restarted_server_is_asked_for_names_again()
+    {
+        await CatchUpAsync();
+        _servers.Naming = _ => "Large Grid 1234";
+        await PullGridsAsync(8811L);
+
+        _servers.Naming = _ => "Miner";
+        HistoryWriter.StartedUtcTicks += TimeSpan.TicksPerDay;
+        await PullGridsAsync(8811L);
+
+        Assert.Equal("Miner", NameOfGrid(8811L));
+    }
+
+    [Fact]
+    public async Task A_grid_that_is_gone_keeps_the_name_it_had()
+    {
+        await CatchUpAsync();
+        _servers.Naming = _ => "Miner";
+        await PullGridsAsync(8812L);
+
+        _collector.AskNamesAgainAfter = TimeSpan.Zero;
+        _servers.Naming = query => "(removed grid " + query.Key.ToString(CultureInfo.InvariantCulture) + ")";
+        await PullGridsAsync(8812L, 8813L);
+
+        Assert.Equal("Miner", NameOfGrid(8812L));
+        Assert.Equal("(removed grid 8813)", NameOfGrid(8813L));
+
+        // Back and gone again, before its name was asked for in between.
+        await PullGridsAsync(8812L);
+        Assert.Equal("Miner", NameOfGrid(8812L));
+    }
+
+    [Theory]
+    [InlineData(HistoryDimension.Grids, "(removed grid 7)", true)]
+    [InlineData(HistoryDimension.Grids, "Old name (removed)", true)]
+    [InlineData(HistoryDimension.Owners, "(identity 7)", true)]
+    [InlineData(HistoryDimension.Factions, "(faction 7)", true)]
+    [InlineData(HistoryDimension.Scripts, "(removed programmable block)", true)]
+    [InlineData(HistoryDimension.Owners, "(identity 8)", false)]
+    [InlineData(HistoryDimension.Grids, "New name", false)]
+    public void Only_the_servers_words_for_something_gone_are_no_name(HistoryDimension kind, string answer, bool expected) =>
+        Assert.Equal(expected, MonitorCollector.IsPlaceholder(new IdentityAnswer { Kind = kind, Key = 7L, Name = answer }, "Old name"));
+
+    [Fact]
+    public async Task A_grid_removed_during_a_run_keeps_its_plain_name()
+    {
+        await CatchUpAsync();
+        _servers.Naming = _ => "Miner";
+        await PullGridsAsync(8821L);
+
+        _collector.AskNamesAgainAfter = TimeSpan.Zero;
+        _servers.Naming = _ => "Miner (removed)";
+        await PullGridsAsync(8821L);
+
+        Assert.Equal("Miner", NameOfGrid(8821L));
+    }
+
+    [Fact]
+    public async Task A_very_long_name_is_cut_and_never_through_a_character()
+    {
+        await CatchUpAsync();
+        _servers.Naming = query => new string('x', GameNames.Longest - (query.Key == 8818L ? 0 : 1)) + "\U0001F680" + new string('y', 5000);
+        await PullGridsAsync(8818L, 8819L);
+
+        Assert.Equal(new string('x', GameNames.Longest), NameOfGrid(8818L));
+        Assert.Equal(new string('x', GameNames.Longest - 1), NameOfGrid(8819L));
+    }
+
+    [Fact]
+    public async Task A_server_that_gave_no_names_is_left_alone_for_a_while_even_when_watched()
+    {
+        await CatchUpAsync();
+        _collector.Watch(Server);
+        Assert.True(_collector.Due(Server, DateTime.UtcNow));
+
+        _servers.FailLookups = true;
+        await Assert.ThrowsAsync<TimeoutException>(() => PullGridsAsync(8820L));
+
+        Assert.False(_collector.Due(Server, DateTime.UtcNow));
+        Assert.True(_collector.Due(Server, DateTime.UtcNow.AddSeconds(31)));
+    }
+
+    [Fact]
+    public async Task History_is_stored_when_only_the_check_for_new_names_fails()
+    {
+        await CatchUpAsync();
+        await PullGridsAsync(8814L);
+        int lookups = _servers.Lookups;
+
+        _collector.AskNamesAgainAfter = TimeSpan.Zero;
+        _servers.FailLookups = true;
+        await PullGridsAsync(8814L);
+
+        Assert.True(_servers.Lookups > lookups);
+        Assert.Equal(Sweep.Rows.Head, _store.Position(Server).NextGroups);
+        Assert.Equal("Name 8814", NameOfGrid(8814L));
+
+        // Not asked again until the usual wait is over.
+        lookups = _servers.Lookups;
+        _collector.AskNamesAgainAfter = TimeSpan.FromMinutes(5);
+        await PullGridsAsync(8814L);
+        Assert.Equal(lookups, _servers.Lookups);
+    }
+
+    [Fact]
+    public async Task A_name_history_stopped_mentioning_is_forgotten()
+    {
+        await CatchUpAsync();
+        await PullGridsAsync(8815L);
+        await Task.Delay(20);
+        await PullGridsAsync(8816L);
+
+        _collector.ForgetOldNames(TimeSpan.FromDays(1));
+        Assert.NotNull(NameOfGrid(8815L));
+
+        _collector.ForgetOldNames(TimeSpan.Zero);
+        Assert.Null(NameOfGrid(8815L));
+        Assert.NotNull(NameOfGrid(8816L));
+    }
+
     // One grid of 10 blocks, 4 of them one type, so 6 are armor.
     private struct TypedWorld : ICensusSource
     {
@@ -242,6 +391,12 @@ public sealed class MonitorCollectorTests : IDisposable
 
         public int Lookups { get; private set; }
 
+        /// <summary>What a thing is called now. Unset, it's "Name" and its key.</summary>
+        public Func<IdentityQuery, string>? Naming { get; set; }
+
+        /// <summary>While true, asking for names fails, the way a frozen server does.</summary>
+        public bool FailLookups { get; set; }
+
         public List<IdentityQuery> Queries { get; } = [];
 
         /// <summary>Where group rows start for a pull. Unset, none are sent, because other tests share the ring.</summary>
@@ -302,12 +457,16 @@ public sealed class MonitorCollectorTests : IDisposable
         public Task<IdentityResponse> LookUpAsync(string serverId, IdentityRequest request, CancellationToken cancellationToken)
         {
             Lookups++;
+
+            if (FailLookups)
+                return Task.FromException<IdentityResponse>(new TimeoutException("A test said so."));
+
             var response = new IdentityResponse();
 
             Queries.AddRange(request.Queries);
 
             foreach (IdentityQuery query in request.Queries)
-                response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = "Name " + query.Key.ToString(CultureInfo.InvariantCulture) });
+                response.Answers.Add(new IdentityAnswer { Kind = query.Kind, Key = query.Key, Name = Naming?.Invoke(query) ?? "Name " + query.Key.ToString(CultureInfo.InvariantCulture) });
 
             return Task.FromResult(response);
         }

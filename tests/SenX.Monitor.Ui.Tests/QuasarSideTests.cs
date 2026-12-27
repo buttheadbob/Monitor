@@ -1,9 +1,13 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Quasar.Plugin.Abstractions;
 using Quasar.Plugin.Abstractions.Companion;
+using Quasar.Plugin.Abstractions.Manifests;
 using Quasar.Plugin.Abstractions.Operations;
 using Quasar.Plugin.Abstractions.Security;
 using SenX.Monitor.Browser.Data;
@@ -85,6 +89,44 @@ public sealed class QuasarSideTests : IDisposable
     [InlineData("", "2")]
     public void A_node_whose_cluster_or_slot_is_missing_goes_by_its_own_id(string cluster, string slot) =>
         Assert.Equal("server-a", Assert.Single(Connected(new QuasarCompanionServer("server-a", "agent-a", "First") { ClusterId = cluster, ClusterSlot = slot })).HistoryId);
+
+    [Fact]
+    public async Task A_server_that_never_answers_is_waited_for_10_seconds_whatever_the_collector_asks()
+    {
+        var channel = new ListedServers([]);
+        var servers = new QuasarMonitorServers(channel);
+
+        await servers.PullHistoryAsync("node-1", new HistoryPullRequest(), CancellationToken.None);
+        await servers.LookUpAsync("node-1", new IdentityRequest(), CancellationToken.None);
+        await servers.RunResultAsync("node-1", new RunResultRequest(), CancellationToken.None);
+        await servers.IncidentResultAsync("node-1", new IncidentResultRequest(), CancellationToken.None);
+        await servers.RuntimeInfoAsync("node-1", CancellationToken.None);
+        await servers.SetTriggersAsync("node-1", new TriggerSettings(), CancellationToken.None);
+
+        Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(10), 6), channel.Waits);
+    }
+
+    [Fact]
+    public void The_full_boards_files_are_found_under_a_hosted_panels_prefix()
+    {
+        var services = new ServiceCollection();
+
+        new MonitorQuasarPlugin().ConfigureServices(services, new QuasarPluginContext
+        {
+            Manifest = new QuasarPluginManifest { Id = MonitorOperations.PluginId, DisplayName = "Monitor", Version = "1.0.0.0", EntryAssembly = "x.dll", EntryType = "X", ProjectPath = "x.csproj" },
+            InstallDirectory = _directory,
+            PluginDirectory = _directory,
+            CacheDirectory = _directory,
+            Configuration = new ConfigurationBuilder().Build(),
+            Environment = new HostingEnvironment(),
+        });
+
+        MonitorAssets assets = services.Select(service => service.ImplementationInstance).OfType<MonitorAssets>().Single();
+        var page = new Uri("https://panels.example/panel-1/" + BoardPage.PageRoute);
+
+        Assert.Contains("src=\"../" + assets.Base + "board.js\"", BoardPage.Html(assets.Base), StringComparison.Ordinal);
+        Assert.Equal("https://panels.example/panel-1/_quasar/plugins/senx.monitor/board.js", new Uri(page, "../" + assets.Base + "board.js").AbsoluteUri);
+    }
 
     private static ClaimsPrincipal Reader(string? name, params string[] policies) =>
         new(new ClaimsIdentity([.. name == null ? Array.Empty<Claim>() : [new Claim(ClaimTypes.Name, name)], .. policies.Select(policy => new Claim("may", policy))], "test"));
@@ -216,6 +258,25 @@ public sealed class QuasarSideTests : IDisposable
 
         public Task<TResponse> SendAsync<TRequest, TResponse>(string serverId, string companionPluginId, string operation, TRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public List<TimeSpan> Waits { get; } = [];
+
+        public Task<TResponse> SendAsync<TRequest, TResponse>(string serverId, string companionPluginId, string operation, TRequest request, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            Waits.Add(timeout);
+            return Task.FromResult(JsonSerializer.Deserialize<TResponse>(typeof(TResponse) == typeof(byte[]) ? "\"\"" : "{}") ?? throw new InvalidOperationException("No answer."));
+        }
+    }
+
+    private sealed class HostingEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Test";
+
+        public string ApplicationName { get; set; } = "Test";
+
+        public string ContentRootPath { get; set; } = string.Empty;
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     // Allows a reader the policies they were made with.

@@ -97,13 +97,40 @@ public sealed class MonitorRuns(
     // Over the channel's own limit, so this is for a server that took the request and never answered it.
     private static readonly TimeSpan s_startLimit = TimeSpan.FromSeconds(45);
 
+    // A result that can't be read this many times never will be, and it mustn't keep the runs after it waiting.
+    private const int MostTries = 10;
+
+    /// <summary>How long a result that couldn't be read is left before it's asked for again.</summary>
+    internal TimeSpan TryAgainAfter { get; init; } = TimeSpan.FromSeconds(30);
+
+    // The finished run each server couldn't send, how often it was asked, and when to ask again.
+    private readonly ConcurrentDictionary<string, (long RunId, int Tries, DateTime Next)> _unread = new(StringComparer.Ordinal);
+
+    // What the page was told of a run nobody here started and that couldn't be read, so the next run that's kept can take it back.
+    private readonly ConcurrentDictionary<string, string> _unreadTold = new(StringComparer.Ordinal);
+
+    private const string RestartedDuringRun = "The server restarted, so the run may have no result.";
+
+    // More than the worker keeps, so a run it can still send is always recognised.
+    private const int LatestSaved = 16;
+
     private readonly object _saveGate = new();
+
+    // The latest runs saved for each server, by when they ended. Run numbers start again when a server restarts, and a run
+    // can start before the restart is noticed, so a number alone doesn't say whether a run is saved already.
+    private readonly Dictionary<string, List<(long Ended, string Id)>> _latestSaved = new(StringComparer.Ordinal);
     private readonly FailureNotes _saveFailures = new(TimeSpan.FromMinutes(10));
     private readonly ConcurrentDictionary<string, ActiveRun> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _problems = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _nextPluginRun = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _otherRuns = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string Server, long RunId), bool> _followed = new();
+
+    // Runs followed here. A follower and the collector both hear that a run finished, in either order, and it's saved once.
+    private readonly object _followGate = new();
+    private readonly Dictionary<(string Server, long RunId), FollowedRun> _followed = [];
+
+    // The last run on each server whose follower gave up, until its result turns up or another run starts.
+    private readonly ConcurrentDictionary<string, long> _lost = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<long>> _finished = new(StringComparer.Ordinal);
 
     // What's saved, by each server's folder name and then run id, so listing runs reads no files. It's filled once off
@@ -113,6 +140,18 @@ public sealed class MonitorRuns(
     private readonly HashSet<(string Folder, string Id)> _deletedWhileIndexing = [];
     private int _indexStarted;
     private volatile bool _indexed;
+
+    private enum FollowedRun
+    {
+        /// <summary>Its follower is still asking for the result.</summary>
+        Going,
+
+        /// <summary>The collector has heard that it finished, and left it to its follower.</summary>
+        FinishHeard,
+
+        /// <summary>Its follower has its answer, and the collector hasn't heard yet that it finished.</summary>
+        Answered,
+    }
 
     // A run going on a server, and everyone waiting to hear how it turns out. Each waiter is one of their own, so one
     // giving up never touches the run or anyone else's wait.
@@ -282,7 +321,6 @@ public sealed class MonitorRuns(
         if (!_running.TryAdd(history, active))
             return "A run is already going on this server.";
 
-        _problems.TryRemove(history, out _);
         active.Request.RequestedBy = active.RequestedBy;
         // Who started a run on a live server is always written, so as a note, which the Debug logs setting never hides.
         logger.LogNote("Monitor is measuring {Server} for {Seconds} s, for {RequestedBy}.", server.Name, active.Request.Seconds, active.RequestedBy);
@@ -299,10 +337,18 @@ public sealed class MonitorRuns(
                 return message;
             }
 
+            // Only now, because a refused start leaves the last run's story as it was.
+            _problems.TryRemove(history, out _);
+            _lost.TryRemove(history, out _);
+
             if (forPlugin)
                 _nextPluginRun[history] = active.Ends + s_pluginGap;
 
-            _followed[(history, started.RunId)] = true;
+            lock (_followGate)
+            {
+                _followed[(history, started.RunId)] = FollowedRun.Going;
+            }
+
             Changed?.Invoke();
 
             // Not tied to the page's token, because this must outlive the page. Only Quasar stopping ends it.
@@ -406,7 +452,8 @@ public sealed class MonitorRuns(
 
     /// <summary>
     /// Saves the finished runs nobody here was following, so a chat command's run is on the page with the others, and
-    /// so is one whose start timed out. One that can't be read stays for the next pull.
+    /// so is one whose start timed out. One that can't be read is asked for again later, and never fails the pull, because
+    /// lag evidence and settings come after it.
     /// </summary>
     public async Task CollectFinishedRunsAsync(MonitorServer server, CancellationToken cancellationToken)
     {
@@ -417,13 +464,64 @@ public sealed class MonitorRuns(
 
         while (waiting.TryPeek(out long runId))
         {
-            if (!_followed.TryRemove((history, runId), out _))
+            if (!LeftToFollower(history, runId))
             {
-                RunResultResponse result = await servers.RunResultAsync(server.Id, new RunResultRequest { RunId = runId }, cancellationToken).ConfigureAwait(false);
+                (long RunId, int Tries, DateTime Next) unread = _unread.TryGetValue(history, out var before) && before.RunId == runId ? before : (runId, 0, default);
+
+                if (DateTime.UtcNow < unread.Next)
+                    return;
+
+                RunResultResponse result;
+                bool gaveUp = false;
+
+                try
+                {
+                    result = await servers.RunResultAsync(server.Id, new RunResultRequest { RunId = runId }, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    if (unread.Tries + 1 < MostTries)
+                    {
+                        _unread[history] = (runId, unread.Tries + 1, DateTime.UtcNow + TryAgainAfter);
+                        return;
+                    }
+
+                    gaveUp = true;
+                    logger.LogWarning(exception, "Monitor could not read a finished run from {Server}, so it isn't kept.", server.Name);
+                    result = new RunResultResponse { State = RunState.Failed, Problem = "The server finished the run, but its result couldn't be read. (" + exception.Message + ")" };
+                }
+
+                _unread.TryRemove(history, out _);
+
+                // The page says its follower gave up on it, and here is how it went after all.
+                bool wasLost = _lost.TryGetValue(history, out long lost) && lost == runId;
 
                 if (result.State == RunState.Finished)
                 {
-                    Save(history, result);
+                    bool saved = Save(history, result) != null;
+
+                    if (wasLost)
+                    {
+                        _lost.TryRemove(history, out _);
+
+                        if (saved)
+                            _problems.TryRemove(history, out _);
+                    }
+
+                    if (saved && _unreadTold.TryRemove(history, out string? told))
+                        ((ICollection<KeyValuePair<string, string>>)_problems).Remove(new KeyValuePair<string, string>(history, told));
+
+                    Changed?.Invoke();
+                }
+                else if (wasLost || (gaveUp && !_running.ContainsKey(history)))
+                {
+                    // Nobody here waited for a chat command's run, but it's told too when it can't be read. A run going now comes first.
+                    if (wasLost)
+                        _lost.TryRemove(history, out _);
+                    else
+                        _unreadTold[history] = result.Problem ?? NoLongerThere;
+
+                    _problems[history] = result.Problem ?? NoLongerThere;
                     Changed?.Invoke();
                 }
             }
@@ -432,17 +530,94 @@ public sealed class MonitorRuns(
         }
     }
 
+    // True when a finished run's own follower is getting its result, or already has it.
+    private bool LeftToFollower(string history, long runId)
+    {
+        lock (_followGate)
+        {
+            if (!_followed.TryGetValue((history, runId), out FollowedRun state))
+                return false;
+
+            if (state == FollowedRun.Answered)
+                _followed.Remove((history, runId));
+            else
+                _followed[(history, runId)] = FollowedRun.FinishHeard;
+
+            return true;
+        }
+    }
+
+    // A follower that got no answer leaves the run to the collector, which reads it once it hears that it finished. If it
+    // has heard already, it's told again.
+    private void StopFollowing(string history, long runId, bool answered)
+    {
+        lock (_followGate)
+        {
+            // Forgotten, because the server restarted.
+            if (!_followed.TryGetValue((history, runId), out FollowedRun state))
+            {
+                // If it was the new process's run after all, the collector finds it and clears this.
+                if (!answered)
+                {
+                    _problems[history] = RestartedDuringRun;
+                    _lost[history] = runId;
+                }
+
+                return;
+            }
+
+            if (answered && state == FollowedRun.Going)
+            {
+                _followed[(history, runId)] = FollowedRun.Answered;
+                return;
+            }
+
+            _followed.Remove((history, runId));
+
+            if (answered)
+                return;
+
+            _lost[history] = runId;
+
+            if (state == FollowedRun.FinishHeard)
+                NoteRunFinished(history, runId);
+        }
+    }
+
     /// <summary>Forgets a restarted server's runs, because its run numbers have started again.</summary>
     public void ForgetRuns(string serverId)
     {
-        _finished.TryRemove(serverId, out _);
+        bool wasLost;
 
-        foreach ((string Server, long RunId) key in _followed.Keys)
+        lock (_followGate)
         {
-            if (key.Server == serverId)
-                _followed.TryRemove(key, out _);
+            _finished.TryRemove(serverId, out _);
+            _unread.TryRemove(serverId, out _);
+            wasLost = _lost.TryRemove(serverId, out _);
+
+            if (wasLost)
+                _problems[serverId] = RestartedDuringRun;
+
+            foreach ((string Server, long RunId) key in _followed.Keys.Where(key => key.Server == serverId).ToList())
+                _followed.Remove(key);
         }
+
+        if (wasLost)
+            Changed?.Invoke();
     }
+
+    /// <summary>Forgets a server that's gone, once its history has been cleared.</summary>
+    public void Forget(string serverId)
+    {
+        ForgetRuns(serverId);
+        _problems.TryRemove(serverId, out _);
+        _unreadTold.TryRemove(serverId, out _);
+
+        lock (_saveGate)
+            _latestSaved.Remove(serverId);
+    }
+
+    private const string NoLongerThere = "The server no longer has that run's result.";
 
     private async Task FollowAsync(MonitorServer server, ActiveRun active, long runId)
     {
@@ -450,6 +625,7 @@ public sealed class MonitorRuns(
         CancellationToken stopping = lifetime.ApplicationStopping;
         DateTime giveUp = active.Ends + s_grace;
         RunOutcome outcome = new(null, null, null, null, "The server never finished that run.");
+        bool answered = false;
 
         try
         {
@@ -462,6 +638,8 @@ public sealed class MonitorRuns(
                 if (result.State == RunState.Running)
                     continue;
 
+                answered = true;
+
                 if (result.State == RunState.Finished)
                 {
                     result.RequestedBy = active.RequestedBy;
@@ -470,7 +648,7 @@ public sealed class MonitorRuns(
                 }
                 else
                 {
-                    _problems[history] = result.Problem ?? "The run failed. The details are in the server log.";
+                    _problems[history] = result.Problem ?? (result.State == RunState.Unknown ? NoLongerThere : "The run failed. The details are in the server log.");
                     outcome = new RunOutcome(null, null, null, null, _problems[history]);
                 }
 
@@ -479,18 +657,22 @@ public sealed class MonitorRuns(
 
             _problems[history] = "The server never finished that run.";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
             // Quasar is shutting down.
         }
-        catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+        catch (Exception exception)
         {
-            // A server restarting mid-run ends up here.
-            _problems[history] = "The server stopped answering, so the run has no result. (" + exception.Message + ")";
+            if (logger.IsEnabled(MonitorLogLevel.Debug))
+                logger.LogDebug(exception, "Monitor lost touch with a run on {Server}.", server.Name);
+
+            // A server restarting mid-run ends up here, and so does one that's only out of reach for a moment.
+            _problems[history] = "The server stopped answering, so the run has no result yet. If the server still has it, it's added once the server answers. (" + exception.Message + ")";
             outcome = new RunOutcome(null, null, null, null, _problems[history]);
         }
         finally
         {
+            StopFollowing(history, runId, answered);
             _running.TryRemove(history, out _);
             active.End(outcome);
             Changed?.Invoke();
@@ -689,6 +871,8 @@ public sealed class MonitorRuns(
 
     private string? Save(string serverId, RunResultResponse result)
     {
+        GameNames.Shorten(result);
+
         try
         {
             string folder = Folder(serverId);
@@ -698,6 +882,14 @@ public sealed class MonitorRuns(
             // A page's run and a lag run are saved from different threads, and either could take the other's name.
             lock (_saveGate)
             {
+                if (!_latestSaved.TryGetValue(serverId, out List<(long Ended, string Id)>? latest))
+                    _latestSaved[serverId] = latest = LatestOnDisk(folder);
+
+                int already = result.EndedUtcTicks == 0L ? -1 : latest.FindIndex(run => run.Ended == result.EndedUtcTicks);
+
+                if (already >= 0)
+                    return latest[already].Id;
+
                 DateTime time = DateTime.UtcNow;
                 id = time.ToString(IdFormat, CultureInfo.InvariantCulture);
 
@@ -709,6 +901,10 @@ public sealed class MonitorRuns(
                 }
 
                 StateFiles.Write(Path.Combine(folder, id + ".json"), StateJson.Serialize(result));
+                latest.Add((result.EndedUtcTicks, id));
+
+                if (latest.Count > LatestSaved)
+                    latest.RemoveAt(0);
             }
 
             if (TryTimeOf(id, out DateTime saved))
@@ -725,6 +921,27 @@ public sealed class MonitorRuns(
             _problems[serverId] = "The run finished, but it couldn't be saved.";
             return null;
         }
+    }
+
+    // Quasar can restart between saving a run and hearing from the server that it finished.
+    private static List<(long Ended, string Id)> LatestOnDisk(string folder)
+    {
+        var latest = new List<(long Ended, string Id)>();
+
+        foreach (string path in Directory.GetFiles(folder, "*.json").OrderByDescending(path => path, StringComparer.Ordinal).Take(LatestSaved).Reverse())
+        {
+            try
+            {
+                if (StateJson.Deserialize<RunResultResponse>(File.ReadAllText(path)) is { } run)
+                    latest.Add((run.EndedUtcTicks, Path.GetFileNameWithoutExtension(path)));
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                // The list of runs says so already when it reads this one.
+            }
+        }
+
+        return latest;
     }
 
     // A server's name for the log, as the other services write it, or its history id once it isn't connected.

@@ -121,9 +121,8 @@ public sealed class MonitorHistoryReads(
             .Select(player => new WorldPlayer(NameOf(server, HistoryDimension.Owners, player.IdentityId), NameOf(server, HistoryDimension.Factions, player.FactionId), player.PingMs))
             .ToList();
 
-        // Both lists get their names from the same lookup, so a name is enough to match them.
-        HashSet<string> online = players.Select(player => player.Name).ToHashSet(StringComparer.Ordinal);
-        List<StoredGroup> offline = store.LatestGroups(server, HistoryDimension.Owners).Where(owner => !online.Contains(owner.Name)).ToList();
+        HashSet<long> online = world.Players.Select(player => player.IdentityId).ToHashSet();
+        List<StoredGroup> offline = store.LatestGroups(server, HistoryDimension.Owners).Where(owner => !online.Contains(owner.Key)).ToList();
         List<StoredBlockType> types = store.LatestBlockTypes(server);
 
         return new WorldView

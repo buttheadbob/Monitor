@@ -8,7 +8,7 @@ namespace SenX.Monitor.Quasar;
 internal sealed class QuasarMonitorServers(IQuasarCompanionChannel channel) : IMonitorServers
 {
     // Every server is asked in turn, so one that never answers holds up the rest for this long, not the channel's 30 seconds.
-    private static readonly TimeSpan s_longestPull = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan s_longestWait = TimeSpan.FromSeconds(10);
 
     // While a replaced node and its replacement are both connected, only the first in Quasar's list is followed. That list
     // goes by host and then server name, so it can be either of them.
@@ -27,22 +27,22 @@ internal sealed class QuasarMonitorServers(IQuasarCompanionChannel channel) : IM
     };
 
     public Task<RuntimeInfoResponse> RuntimeInfoAsync(string serverId, CancellationToken cancellationToken) =>
-        channel.SendAsync<RuntimeInfoRequest, RuntimeInfoResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RuntimeInfoOperation, new RuntimeInfoRequest(), cancellationToken);
+        channel.SendAsync<RuntimeInfoRequest, RuntimeInfoResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RuntimeInfoOperation, new RuntimeInfoRequest(), s_longestWait, cancellationToken);
 
     public Task<byte[]> PullHistoryAsync(string serverId, HistoryPullRequest request, CancellationToken cancellationToken) =>
-        channel.SendAsync<HistoryPullRequest, byte[]>(serverId, MonitorProtocol.PluginId, MonitorProtocol.HistoryPullOperation, request, s_longestPull, cancellationToken);
+        channel.SendAsync<HistoryPullRequest, byte[]>(serverId, MonitorProtocol.PluginId, MonitorProtocol.HistoryPullOperation, request, s_longestWait, cancellationToken);
 
     public Task<IdentityResponse> LookUpAsync(string serverId, IdentityRequest request, CancellationToken cancellationToken) =>
-        channel.SendAsync<IdentityRequest, IdentityResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.IdentityLookupOperation, request, cancellationToken);
+        channel.SendAsync<IdentityRequest, IdentityResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.IdentityLookupOperation, request, s_longestWait, cancellationToken);
 
     public Task<RunStartResponse> StartRunAsync(string serverId, RunStartRequest request, CancellationToken cancellationToken) =>
         channel.SendAsync<RunStartRequest, RunStartResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RunStartOperation, request, cancellationToken);
 
     public Task<RunResultResponse> RunResultAsync(string serverId, RunResultRequest request, CancellationToken cancellationToken) =>
-        channel.SendAsync<RunResultRequest, RunResultResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RunResultOperation, request, cancellationToken);
+        channel.SendAsync<RunResultRequest, RunResultResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.RunResultOperation, request, s_longestWait, cancellationToken);
 
     public Task<IncidentResultResponse> IncidentResultAsync(string serverId, IncidentResultRequest request, CancellationToken cancellationToken) =>
-        channel.SendAsync<IncidentResultRequest, IncidentResultResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.IncidentResultOperation, request, cancellationToken);
+        channel.SendAsync<IncidentResultRequest, IncidentResultResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.IncidentResultOperation, request, s_longestWait, cancellationToken);
 
     public Task<DrillRootsResponse> DrillRootsAsync(string serverId, DrillRootsRequest request, CancellationToken cancellationToken) =>
         channel.SendAsync<DrillRootsRequest, DrillRootsResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.DrillRootsOperation, request, cancellationToken);
@@ -63,5 +63,5 @@ internal sealed class QuasarMonitorServers(IQuasarCompanionChannel channel) : IM
         channel.SendAsync<AuditResultRequest, AuditResultResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.AuditResultOperation, request, cancellationToken);
 
     public Task<TriggerSetResponse> SetTriggersAsync(string serverId, TriggerSettings settings, CancellationToken cancellationToken) =>
-        channel.SendAsync<TriggerSettings, TriggerSetResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.TriggerSetOperation, settings, cancellationToken);
+        channel.SendAsync<TriggerSettings, TriggerSetResponse>(serverId, MonitorProtocol.PluginId, MonitorProtocol.TriggerSetOperation, settings, s_longestWait, cancellationToken);
 }

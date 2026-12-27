@@ -1,7 +1,7 @@
 {
   "id": "senx.monitor.sample",
   "displayName": "Monitor API sample",
-  "version": "0.1.0.1",
+  "version": "1.0.0.1",
   "entryAssembly": "ApiConsumer.dll",
   "browserAssembly": "ApiConsumer.Browser.dll",
   "entryType": "ApiConsumer.ApiConsumerPlugin",

@@ -4,11 +4,11 @@ Monitor shows what slows down a Space Engineers dedicated server.
 
 It measures the server while the server runs, and it keeps working during the worst lag. It tells you which grids, blocks, scripts, mods and players cost the most time.
 
-![The Monitor page in Quasar, Overview tab, with a sim speed gauge, number tiles and a chart of what uses the frame](docs/wiki/images/overview.png)
+![The Monitor page in Quasar, Overview tab, with a sim speed gauge, number tiles and a chart of what uses the frame](https://raw.githubusercontent.com/wiki/buttheadbob/Monitor/images/overview.png)
 
 *The Overview tab in Quasar, on a test server.*
 
-**Status:** pre-release.
+**Status:** released, on MagnetarHub and QuasarHub.
 
 **Source:** https://github.com/buttheadbob/Monitor
 
@@ -48,8 +48,6 @@ All instructions are in the wiki:
 - [Quick start](https://github.com/buttheadbob/Monitor/wiki/Quick-start): find out what is slow in five minutes.
 - [The wiki's home page](https://github.com/buttheadbob/Monitor/wiki) lists every page: commands, the Quasar pages, lag alerts, settings, the API and troubleshooting.
 
-The same pages are in [docs/wiki](docs/wiki) in the source.
-
 ## Security notes
 
 Monitor makes a few calls into the operating system. They are all in one file, `src/SenX.Monitor.Magnetar/Native/OsTrace.cs`. Each one only reads timing. None writes outside Monitor's own memory, and none needs extra rights. The Magnetar and Quasar plugins never start a process. The Torch build opens the admin's own browser when they press **Open full charts**, and serves those charts on `127.0.0.1` only (see [docs/Torch.md](docs/Torch.md)).
@@ -88,7 +86,7 @@ Mentions are turned off in every post, so a grid called "@everyone" can't ping a
 Quasar keeps everything in the `monitor` folder inside its install folder:
 
 - `settings.json`: the settings, with a `Version` field that says which defaults the file was saved with. It also holds the Discord webhooks, which are never sent back to a page. If `settings.json` is damaged, a copy is kept beside it as `settings.json.damaged-` and the time, and never removed.
-- One folder per server, with `server.json`, `position.json` and `runtime.json`, and history in tiers: `seconds` (one file an hour), and `minutes`, `groups`, `allocs`, `others`, `census`, `blocktypes`, `players`, `factions` and `markers` (one file a day each).
+- One folder per server, with `server.json`, `position.json` and `runtime.json`, and history in tiers: `seconds` (one file an hour), and `minutes`, `groups`, `allocs`, `others`, `census`, `blocktypes`, `playersbyid`, `factionsbyid` and `markers` (one file a day each). The player and faction files hold names with the game's ids. Versions before 1.0.0.1 kept them without ids in `players` and `factions`. Those are still read, and are deleted like the rest.
 - In each server's folder, `runs` and `incidents` folders, with one JSON file per run or incident.
 
 History older than the days you keep is deleted. The Torch build keeps the same files in its own folder under Torch's storage folder.
@@ -103,6 +101,6 @@ Monitor never asks for more rights, and has no feature that changes them.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+AGPL-3.0 or later. See [LICENSE](LICENSE). It covers all of Monitor, the API and the samples too.
 
 Monitor's charts use [uPlot](https://github.com/leeoniya/uPlot) 1.6.32 by Leon Sorokin, under the MIT licence. The unchanged release files and their licence are in `src/SenX.Monitor/wwwroot/lib/uplot`. The Torch build's `Monitor.zip` carries both licences: `LICENSE` and `uPlot-LICENSE`.

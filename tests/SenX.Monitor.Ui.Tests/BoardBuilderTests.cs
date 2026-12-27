@@ -73,6 +73,67 @@ public sealed class BoardBuilderTests : IDisposable
     private BoardPanel Panel(string id, string server = Server) =>
         Board(server).Sections.SelectMany(section => section.Panels).Single(panel => panel.Id == id);
 
+    // One player in one faction, a minute and four minutes in, and each renamed in between.
+    private void AddRenamed()
+    {
+        foreach ((int minute, string when) in new[] { (1, "old"), (4, "new") })
+        {
+            var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };
+            batch.Census.Add(new HistoryCensus { UnitsSinceStart = TimeSpan.FromMinutes(minute).Ticks });
+            batch.Players.Add(new HistoryPlayer { IdentityId = 5L, FactionId = 9L, PingMs = 10U });
+            batch.Factions.Add(new HistoryFaction { FactionId = 9L, Blocks = 1000U, OnlineMembers = 1U });
+            _store.Add(Server, batch, (kind, _) => kind + " " + when);
+        }
+    }
+
+    [Fact]
+    public void The_block_tree_is_empty_once_every_faction_is_gone()
+    {
+        AddRenamed();
+
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };
+        batch.Census.Add(new HistoryCensus { UnitsSinceStart = TimeSpan.FromMinutes(6).Ticks });
+        _store.Add(Server, batch, (kind, _) => kind + " x");
+
+        Assert.Empty(Panel("worldFactionTree").Tree!);
+    }
+
+    [Fact]
+    public void A_renamed_faction_is_in_the_block_tree_once()
+    {
+        AddRenamed();
+
+        BoardNode faction = Assert.Single(Panel("worldFactionTree").Tree!);
+        Assert.Equal("Factions new", faction.Name);
+        Assert.Equal(1000d, faction.Value, 6);
+    }
+
+    [Theory]
+    [InlineData("worldFactionBlocks", "Factions new")]
+    [InlineData("worldPlayerPing", "Owners new")]
+    [InlineData("worldOnline", "Owners new")]
+    public void A_renamed_player_or_faction_is_one_line_under_its_new_name(string panel, string name)
+    {
+        AddRenamed();
+
+        ChartLine line = Assert.Single(Panel(panel).Chart!.Lines);
+        Assert.Equal(name, line.Name);
+        Assert.Equal(2, line.Values.Count(value => value.HasValue));
+    }
+
+    [Fact]
+    public void A_renamed_grid_is_one_row_of_a_heatmap_under_its_new_name()
+    {
+        foreach ((int minute, string name) in new[] { (0, "Large Grid 1"), (4, "Miner") })
+        {
+            var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks };
+            batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Grids, Key = 1L, MainUnits = 20000U, UnitsSinceStart = TimeSpan.FromMinutes(minute).Ticks });
+            _store.Add(Server, batch, (_, _) => name);
+        }
+
+        Assert.Equal("Miner", Assert.Single(Panel("heatGrids").Heat!.Names));
+    }
+
     // Whole totals every two minutes: a grid is in all of them and another only in the first.
     private void AddGroups(string server, int totals = 3)
     {
@@ -264,9 +325,9 @@ public sealed class BoardBuilderTests : IDisposable
     [Fact]
     public void The_page_never_holds_a_script_of_its_own()
     {
-        string page = BoardPage.Html("/_quasar/plugins/senx.monitor/");
+        string page = BoardPage.Html("_quasar/plugins/senx.monitor/");
 
-        Assert.Contains("src=\"/_quasar/plugins/senx.monitor/board.js\"", page, StringComparison.Ordinal);
+        Assert.Contains("src=\"../_quasar/plugins/senx.monitor/board.js\"", page, StringComparison.Ordinal);
         Assert.Contains("data-api=\"../" + BoardPage.DataRoute + "\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("<script>", page, StringComparison.Ordinal);
     }

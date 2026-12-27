@@ -75,7 +75,7 @@ commands registered.
 
 - `shots/` has the screenshots, `tour-log.txt` (one line for each step, PASS or FAIL with the reason), and `axe-report.json`. A failing step also leaves a `FAILED-<step>.png`.
 - `work/` has the generated world and seed files. Both folders are ignored by git.
-- The screenshots are plain PNGs. Most of the wiki's pictures in `docs/wiki/images/` show this test's server. The ones captioned "made-up data" show `samples/PreviewHost`.
+- The screenshots are plain PNGs. Most of the wiki's pictures show this test's server. The ones captioned "made-up data" show `samples/PreviewHost`.
 
 ## How it works
 
