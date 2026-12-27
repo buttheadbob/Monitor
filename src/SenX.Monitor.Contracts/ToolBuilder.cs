@@ -153,7 +153,7 @@ public static class ToolBuilder
         first.TryGetValue(identity, out MonitorRow? was);
         second.TryGetValue(identity, out MonitorRow? now);
 
-        return new MonitorComparedRow((was ?? now)!.Name, identity.Id, Cost(was), Cost(now));
+        return new MonitorComparedRow((now ?? was)!.Name, identity.Id, Cost(was), Cost(now));
     }
 
     private static double? Cost(MonitorRow? row) => row == null ? null : row.MainMs + row.WorkerMs;

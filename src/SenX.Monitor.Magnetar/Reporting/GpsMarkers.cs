@@ -29,7 +29,7 @@ internal static class GpsMarkers
             string figure = byAlloc
                 ? (result.PerFrame(row.AllocBytes) / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " Alloc KB/f"
                 : (result.PerFrame(row.TotalUnits) / 10000d).ToString("0.00", CultureInfo.InvariantCulture) + " ms/f";
-            places.Add((grid.DisplayName + " (" + figure + ")", grid.PositionComp.WorldAABB.Center));
+            places.Add((LagReport.NameOf(grid) + " (" + figure + ")", grid.PositionComp.WorldAABB.Center));
         }
 
         return Send(identity, places);

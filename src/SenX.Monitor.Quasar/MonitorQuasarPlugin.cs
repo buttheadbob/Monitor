@@ -29,7 +29,8 @@ public sealed class MonitorQuasarPlugin : IQuasarPlugin
     public void ConfigureServices(IServiceCollection services, QuasarPluginContext context)
     {
         services.AddSingleton<IMonitorServers, QuasarMonitorServers>();
-        services.AddMonitorUi(Path.Combine(context.InstallDirectory, "monitor"), "/_quasar/plugins/" + MonitorProtocol.PluginId + "/");
+        // Relative, because a hosted panel serves all of Quasar under a prefix of its own.
+        services.AddMonitorUi(Path.Combine(context.InstallDirectory, "monitor"), "_quasar/plugins/" + MonitorProtocol.PluginId + "/");
         AddPageReads(services, context.PluginId);
     }
 

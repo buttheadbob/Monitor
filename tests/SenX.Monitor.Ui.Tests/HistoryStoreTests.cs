@@ -621,6 +621,68 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void Ids_of_players_and_factions_survive_a_restart_through_their_files()
+    {
+        HistoryBatch batch = WithPlayers(0, 1L);
+        batch.Factions.Add(new HistoryFaction { FactionId = 5L, Blocks = 10U });
+        NewStore().Add(Server, batch, Name);
+
+        HistoryStore store = NewStore();
+        StoredPlayer player = Assert.Single(store.Players(Server, s_started.AddMinutes(-90), s_started.AddMinutes(30)));
+        Assert.Equal(1L, player.IdentityId);
+        Assert.Equal(5L, player.FactionId);
+        Assert.Equal(5L, Assert.Single(store.Factions(Server, s_started.AddMinutes(-90), s_started.AddMinutes(30))).FactionId);
+    }
+
+    [Fact]
+    public void Players_and_factions_kept_before_ids_were_are_still_read_and_joined_by_name()
+    {
+        void WriteOld(string tier, Action<BinaryWriter> rows)
+        {
+            string folder = Path.Combine(_directory, StateFiles.FolderFor(Server), tier);
+            Directory.CreateDirectory(folder);
+            using var writer = new BinaryWriter(File.Create(Path.Combine(folder, s_started.AddMinutes(-5).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".bin")));
+            rows(writer);
+        }
+
+        WriteOld("players", writer =>
+        {
+            foreach (string name in new[] { "Grid 1", "Someone else" })
+            {
+                writer.Write(s_started.AddMinutes(-5).Ticks);
+                writer.Write(name);
+                writer.Write("F5");
+
+                for (uint figure = 1U; figure <= 5U; figure++)
+                    writer.Write(figure);
+            }
+        });
+
+        WriteOld("factions", writer =>
+        {
+            writer.Write(s_started.AddMinutes(-5).Ticks);
+            writer.Write("F5");
+
+            for (uint figure = 1U; figure <= 4U; figure++)
+                writer.Write(figure);
+        });
+
+        HistoryBatch batch = WithPlayers(0, 1L);
+        batch.Factions.Add(new HistoryFaction { FactionId = 5L, Blocks = 10U });
+        NewStore().Add(Server, batch, Name);
+
+        HistoryStore store = NewStore();
+        List<StoredPlayer> players = store.Players(Server, s_started.AddMinutes(-90), s_started.AddMinutes(30));
+        Assert.Equal([1L, null, 1L], players.Select(row => row.IdentityId));
+        Assert.Equal([5L, 5L, 5L], players.Select(row => row.FactionId));
+        Assert.Equal(1U, players[0].PingMs);
+
+        List<StoredFaction> factions = store.Factions(Server, s_started.AddMinutes(-90), s_started.AddMinutes(30));
+        Assert.Equal([5L, 5L], factions.Select(row => row.FactionId));
+        Assert.Equal(1U, factions[0].Blocks);
+    }
+
+    [Fact]
     public void A_players_traffic_survives_a_restart_through_their_files()
     {
         HistoryBatch batch = WithPlayers(0, 1L);
@@ -714,6 +776,57 @@ public sealed class HistoryStoreTests : IDisposable
 
         string[] left = Directory.GetFiles(Path.Combine(_directory, StateFiles.FolderFor(Server), "minutes"), "*.bin");
         Assert.Empty(left);
+    }
+
+    [Theory]
+    [InlineData("players")]
+    [InlineData("factions")]
+    [InlineData("playersbyid")]
+    [InlineData("factionsbyid")]
+    public void Names_of_players_and_factions_past_retention_are_deleted(string tier)
+    {
+        string folder = Path.Combine(_directory, StateFiles.FolderFor(Server), tier);
+        Directory.CreateDirectory(folder);
+        string old = Path.Combine(folder, DateTime.UtcNow.AddDays(-30).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".bin");
+        File.WriteAllBytes(old, []);
+
+        new HistoryStore(_directory, new MonitorSettings(_directory) { RetentionDays = 1 }, NoLog.Instance).Add(Server, Batch(0, 125), Name);
+
+        Assert.False(File.Exists(old));
+    }
+
+    // RED and BLU were both there before ids were kept. BLU went, and then RED took its tag.
+    [Fact]
+    public void A_name_taken_later_doesnt_bring_its_old_owners_history_along()
+    {
+        string folder = Path.Combine(_directory, StateFiles.FolderFor(Server), "factions");
+        Directory.CreateDirectory(folder);
+        DateTime old = s_started.AddMinutes(-5);
+
+        using (var writer = new BinaryWriter(File.Create(Path.Combine(folder, old.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".bin"))))
+        {
+            foreach (string tag in new[] { "RED", "BLU" })
+            {
+                writer.Write(old.Ticks);
+                writer.Write(tag);
+
+                for (uint figure = 1U; figure <= 4U; figure++)
+                    writer.Write(figure);
+            }
+        }
+
+        HistoryStore store = NewStore();
+
+        foreach ((int second, string tag) in new[] { (0, "RED"), (120, "BLU") })
+        {
+            HistoryBatch batch = WithPlayers(second, 1L);
+            batch.Factions.Add(new HistoryFaction { FactionId = 5L, Blocks = 10U });
+            store.Add(Server, batch, (_, _) => tag);
+        }
+
+        List<StoredFaction> factions = NewStore().Factions(Server, s_started.AddMinutes(-90), s_started.AddMinutes(30));
+
+        Assert.Equal([("RED", 5L), ("BLU", null), ("RED", 5L), ("BLU", 5L)], factions.Select(row => (row.Name, row.FactionId)));
     }
 
     [Fact]

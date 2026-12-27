@@ -66,4 +66,4 @@ These need a live game or a stand-in:
 - `!monitor top` and `!monitor mods`, and `CodeOwner`'s mod and plugin names
 - The wrapper check in `LogicHooks`, and the seven composite call sites under real Harmony
 
-Before relying on this phase, run the whole suite on both runtimes and on Linux, plus the offline checks `--apply`, `--commands` and `--physics` through PatchCheck (see [Build from source](wiki/Build-from-source.md#after-a-game-update)).
+Before relying on this phase, run the whole suite on both runtimes and on Linux, plus the offline checks `--apply`, `--commands` and `--physics` through PatchCheck (see [Build from source](https://github.com/buttheadbob/Monitor/wiki/Build-from-source#after-a-game-update)).

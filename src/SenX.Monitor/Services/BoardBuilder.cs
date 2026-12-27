@@ -309,9 +309,15 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
 
     private static List<BoardPanel> WorldPanels(BoardReads reads, Dictionary<string, ChartData> byId, string serverId, DateTime from, DateTime to)
     {
-        List<BoardNode> factions = reads.Factions(serverId, from, to)
-            .GroupBy(row => row.Name, StringComparer.Ordinal)
-            .Select(faction => Leaf(faction.Key, faction.Last().Blocks))
+        List<StoredFaction> stored = reads.Factions(serverId, from, to);
+
+        // Every pass has a player row, even with nobody on, so a pass with no factions left counts too.
+        DateTime latest = stored.Select(row => row.Time).Concat(reads.Players(serverId, from, to).Select(row => row.Time)).DefaultIfEmpty().Max();
+
+        // Only the latest rows, so a renamed faction isn't there twice and one that's gone isn't there at all.
+        List<BoardNode> factions = stored
+            .Where(row => row.Time == latest)
+            .Select(faction => Leaf(faction.Name, faction.Blocks))
             .Where(node => node.Value > 0d)
             .OrderByDescending(node => node.Value)
             .Take(TreeRows)
@@ -439,7 +445,7 @@ public sealed class BoardBuilder(HistoryStore store, IMonitorServers servers, Mo
 
         for (int row = 0; row < top.Count; row++)
         {
-            string name = top[row][0].Name;
+            string name = ChartBuilder.NameOf(top[row]);
             names.Add(shared.Contains(name) ? name + " " + top[row][0].Identity : name);
 
             foreach (StoredGroup group in top[row])

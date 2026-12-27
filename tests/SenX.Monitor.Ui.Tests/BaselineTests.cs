@@ -254,6 +254,17 @@ public sealed class HistoryWindowsTests : IDisposable
     }
 
     [Fact]
+    public void One_renamed_between_two_stretches_is_one_row_under_its_later_name()
+    {
+        ComparedRow row = Assert.Single(HistoryWindows.Compare(
+            [new WindowRow("Large Grid 1", 7L, 1d, 0d, 0d, 0d, 1d)],
+            [new WindowRow("Miner", 7L, 3d, 0d, 0d, 0d, 1d)]));
+
+        Assert.Equal("Miner", row.Name);
+        Assert.Equal(2d, row.Change!.Value, 6);
+    }
+
+    [Fact]
     public void Two_stretches_line_up_by_name_biggest_change_first()
     {
         List<ComparedRow> rows = HistoryWindows.Compare(

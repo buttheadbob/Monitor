@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using SenX.Monitor.Components.Charts;
 using SenX.Monitor.Contracts;
 
@@ -326,28 +327,29 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
     {
         List<StoredGroup> rows = store.Groups(serverId, HistoryDimension.RpcsSent, from, to);
         List<StoredGroup> latest = store.LatestGroups(serverId, HistoryDimension.RpcsSent);
-        HashSet<string> top = Top(latest, rows, row => row.BytesPerSecond);
+        HashSet<GroupIdentity> top = Top(latest, rows, row => row.BytesPerSecond);
 
-        return CostChart("rpcsSent", rows.Where(row => top.Contains(row.Name)).ToList(), latest, " KB/s", row => row.BytesPerSecond / 1024d);
+        return CostChart("rpcsSent", rows.Where(row => top.Contains(new GroupIdentity(row))).ToList(), latest, " KB/s", row => row.BytesPerSecond / 1024d);
     }
 
     private List<ChartData> Costs(string serverId, HistoryDimension list, DateTime from, DateTime to, string id = "costs")
     {
         List<StoredGroup> rows = store.Groups(serverId, list, from, to);
         List<StoredGroup> latest = store.LatestGroups(serverId, list);
-        HashSet<string> top = Top(latest, rows, row => row.MainMs + row.WorkerMs);
+        HashSet<GroupIdentity> top = Top(latest, rows, row => row.MainMs + row.WorkerMs);
 
-        return [CostChart(id, rows.Where(row => top.Contains(row.Name)).ToList(), latest, " ms/f", row => row.MainMs + row.WorkerMs)];
+        return [CostChart(id, rows.Where(row => top.Contains(new GroupIdentity(row))).ToList(), latest, " ms/f", row => row.MainMs + row.WorkerMs)];
     }
 
     // What's costliest now. A quiet list can have nothing in the latest total, and the range may still have plenty to show.
-    private static HashSet<string> Top(List<StoredGroup> latest, List<StoredGroup> rows, Func<StoredGroup, double> value)
+    // Something renamed is still the same thing, so its rows from before are found by its id.
+    private static HashSet<GroupIdentity> Top(List<StoredGroup> latest, List<StoredGroup> rows, Func<StoredGroup, double> value)
     {
-        IEnumerable<string> names = latest.Count > 0
-            ? latest.Select(row => row.Name)
-            : rows.GroupBy(row => row.Name, StringComparer.Ordinal).OrderByDescending(group => group.Max(value)).Select(group => group.Key);
+        IEnumerable<GroupIdentity> costliest = latest.Count > 0
+            ? latest.Select(row => new GroupIdentity(row))
+            : rows.GroupBy(row => new GroupIdentity(row)).OrderByDescending(group => group.Max(value)).Select(group => group.Key);
 
-        return names.Take(LinesPerList).ToHashSet(StringComparer.Ordinal);
+        return costliest.Take(LinesPerList).ToHashSet();
     }
 
     // The costliest parts of one mod, with their lines named without the mod in front.
@@ -380,7 +382,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 
         foreach (List<StoredGroup> group in groups)
         {
-            string name = group[0].Name;
+            string name = NameOf(group);
 
             if (!seen.Add(name))
                 shared.Add(name);
@@ -388,6 +390,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
 
         return shared;
     }
+
+    /// <summary>What one thing's rows are called: its newest name, because it may have been renamed since the first.</summary>
+    internal static string NameOf(List<StoredGroup> group) => group[group.Count - 1].Name;
 
     /// <summary>
     /// The rows with the same <see cref="StoredGroup.Identity"/> together, in the order each first turns up and keeping
@@ -448,7 +453,7 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                     values[at] = Rounded(sum);
             }
 
-            string name = group[0].Name;
+            string name = NameOf(group);
             string label = shared.Contains(name) ? name + " " + group[0].Identity : name;
 
             lines.Add((new ChartLine(label, string.Empty, values), name, ranks.TryGetValue(new GroupIdentity(group[0]), out int rank) ? rank : int.MaxValue));
@@ -745,29 +750,63 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
 
 
-        List<IGrouping<string, StoredPlayer>> named = players
+        List<IGrouping<(long?, string), StoredPlayer>> named = players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Name, StringComparer.Ordinal)
+            .GroupBy(row => Who(row.IdentityId, row.Name))
             .OrderByDescending(group => group.Count())
             .Take(TimelineRows)
             .ToList();
 
+        List<string> labels = Labels(named.ConvertAll(player => (player.Last().IdentityId, player.Last().Name)));
         var lines = new List<ChartLine>(named.Count);
 
-        List<string> factions = named.Select(player => player.Last().Faction).Distinct(StringComparer.Ordinal).ToList();
+        // Someone who left before their faction got a new tag still has its colour.
+        Dictionary<(long?, string), string> tags = NewestTags(players);
+        List<string> factions = named.Select(player => TagOf(player.Last())).Distinct(StringComparer.Ordinal).ToList();
         List<string> colors = ChartColors.Apart(factions);
 
-        foreach (IGrouping<string, StoredPlayer> player in named)
+        string TagOf(StoredPlayer row) => tags[Who(row.FactionId, row.Faction)];
+
+        foreach (IGrouping<(long?, string), StoredPlayer> player in named)
         {
             var values = new double?[times.Length];
 
             foreach (StoredPlayer row in player)
                 values[Array.BinarySearch(times, Seconds(row.Time))] = lines.Count;
 
-            lines.Add(new ChartLine(player.Key, colors[factions.IndexOf(player.Last().Faction)], values));
+            lines.Add(new ChartLine(labels[lines.Count], colors[factions.IndexOf(TagOf(player.Last()))], values));
         }
 
-        return new ChartData("online", string.Empty, false, null, 0d, times, lines) { Rows = named.ConvertAll(group => group.Key) };
+        return new ChartData("online", string.Empty, false, null, 0d, times, lines) { Rows = labels };
+    }
+
+    // A renamed player or faction is still the same one. A row from before ids were kept only has its name.
+    private static (long? Id, string Name) Who(long? id, string name) => id.HasValue ? (id, string.Empty) : (null, name);
+
+    // Two can have the same name, and then the id tells their lines apart, as it does for grids.
+    private static List<string> Labels(List<(long? Id, string Name)> things)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var shared = new HashSet<string>(things.Where(thing => !seen.Add(thing.Name)).Select(thing => thing.Name), StringComparer.Ordinal);
+
+        return things.ConvertAll(thing => thing.Id is { } id && shared.Contains(thing.Name) ? thing.Name + " " + id.ToString(CultureInfo.InvariantCulture) : thing.Name);
+    }
+
+    private static List<ChartLine> Labelled(List<(long? Id, ChartLine Line)> lines)
+    {
+        List<string> labels = Labels(lines.ConvertAll(entry => (entry.Id, entry.Line.Name)));
+
+        return lines.Select((entry, at) => entry.Line with { Name = labels[at] }).ToList();
+    }
+
+    private static Dictionary<(long?, string), string> NewestTags(List<StoredPlayer> players)
+    {
+        var tags = new Dictionary<(long?, string), string>();
+
+        foreach (StoredPlayer row in players)
+            tags[Who(row.FactionId, row.Faction)] = row.Faction;
+
+        return tags;
     }
 
     private static ChartData FactionsOnline(List<StoredPlayer> players)
@@ -775,9 +814,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
 
 
-        List<ChartLine> lines = players
+        List<ChartLine> lines = Labelled(players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Faction, StringComparer.Ordinal)
+            .GroupBy(row => Who(row.FactionId, row.Faction))
             .Select(faction =>
             {
                 var values = new double?[times.Length];
@@ -786,9 +825,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 foreach (StoredPlayer row in faction)
                     values[Array.BinarySearch(times, Seconds(row.Time))] += 1d;
 
-                return new ChartLine(faction.Key, string.Empty, values);
+                return (faction.Last().FactionId, new ChartLine(faction.Last().Faction, string.Empty, values));
             })
-            .ToList();
+            .ToList());
 
         // Stacked, so one order, by name, keeps the legend matching the stack.
         return new ChartData("factionsOnline", string.Empty, true, null, 0d, times, Colored(lines.OrderBy(line => line.Name, StringComparer.Ordinal).ToList())) { Whole = true };
@@ -800,8 +839,8 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         double[] times = factions.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
 
 
-        List<ChartLine> lines = factions
-            .GroupBy(row => row.Name, StringComparer.Ordinal)
+        List<ChartLine> lines = Labelled(factions
+            .GroupBy(row => Who(row.FactionId, row.Name))
             .OrderByDescending(faction => faction.Last().Blocks)
             .Take(LinesPerList)
             .Select(faction =>
@@ -811,9 +850,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 foreach (StoredFaction row in faction)
                     values[Array.BinarySearch(times, Seconds(row.Time))] = row.Blocks;
 
-                return new ChartLine(faction.Key, string.Empty, values);
+                return (faction.Last().FactionId, new ChartLine(faction.Last().Name, string.Empty, values));
             })
-            .ToList();
+            .ToList());
 
         return new ChartData("blocksByFaction", string.Empty, false, null, 0d, times, Colored(Biggest(lines))) { Whole = true };
     }
@@ -824,9 +863,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
         double[] times = players.Select(row => Seconds(row.Time)).Distinct().Order().ToArray();
 
 
-        List<ChartLine> lines = players
+        List<ChartLine> lines = Labelled(players
             .Where(row => row.Name.Length > 0)
-            .GroupBy(row => row.Name, StringComparer.Ordinal)
+            .GroupBy(row => Who(row.IdentityId, row.Name))
             .OrderByDescending(player => player.Average(value))
             .Take(PlayerLines)
             .Select(player =>
@@ -836,9 +875,9 @@ public sealed class ChartBuilder(IHistoryReads store, IMonitorServers servers)
                 foreach (StoredPlayer row in player)
                     values[Array.BinarySearch(times, Seconds(row.Time))] = value(row);
 
-                return new ChartLine(player.Key, string.Empty, values);
+                return (player.Last().IdentityId, new ChartLine(player.Last().Name, string.Empty, values));
             })
-            .ToList();
+            .ToList());
 
         return new ChartData(id, unit, false, null, 0d, times, Colored(Biggest(lines)));
     }

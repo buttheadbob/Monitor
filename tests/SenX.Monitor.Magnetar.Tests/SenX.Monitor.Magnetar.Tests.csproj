@@ -34,10 +34,6 @@
        PluginSdk's standalone channel. It references nothing of Monitor's, so its records don't clash with Monitor's. -->
   <ItemGroup>
     <Compile Include="..\..\samples\ServerApiConsumer\*.cs" LinkBase="ServerApiConsumer" />
-    <!-- The wiki page that copies the sample, and the files it copies, so a test checks the copies wherever it runs. -->
-    <EmbeddedResource Include="..\..\docs\wiki\API.md" LogicalName="Wiki/API.md" />
-    <EmbeddedResource Include="..\..\samples\ServerApiConsumer\MonitorChannel.cs" LogicalName="Sample/MonitorChannel.cs" />
-    <EmbeddedResource Include="..\..\samples\ServerApiConsumer\LagNotesCommands.cs" LogicalName="Sample/LagNotesCommands.cs" />
   </ItemGroup>
 
   <ItemGroup>

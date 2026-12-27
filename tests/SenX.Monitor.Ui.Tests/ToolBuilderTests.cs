@@ -30,6 +30,14 @@ public sealed class ToolBuilderTests
     }
 
     [Fact]
+    public void Comparing_names_a_renamed_row_as_it_is_in_the_second_stretch()
+    {
+        MonitorComparison comparison = ToolBuilder.Compare(Reply(Row("Large Grid 1", 1L, 1d)), Reply(Row("Miner", 1L, 3d)));
+
+        Assert.Equal("Miner", Assert.Single(Assert.Single(comparison.Lists).Rows).Name);
+    }
+
+    [Fact]
     public void Comparing_joins_rows_with_no_id_on_their_names()
     {
         MonitorComparison comparison = ToolBuilder.Compare(Reply(Row("A mod", null, 1d)), Reply(Row("A mod", null, 3d)));

@@ -128,7 +128,7 @@
       <PluginFile Include="manifest.xml" />
       <PluginFile Include="$(OutDir)SenX.Monitor*.dll" />
       <PluginFile Include="$(OutDir)SenX.Monitor*.pdb" />
-      <!-- MIT asks for the licence in every copy: Monitor's own, and uPlot's, because the board's uPlot is built into the
+      <!-- Both licences ask to be in every copy: Monitor's own, and uPlot's, because the board's uPlot is built into the
            DLL. Torch loads only the .dll files from the zip, so these sit beside them unread. -->
       <PluginNotice Include="..\..\LICENSE" ZipName="LICENSE" />
       <PluginNotice Include="..\SenX.Monitor\wwwroot\lib\uplot\LICENSE" ZipName="uPlot-LICENSE" />

@@ -141,7 +141,7 @@ internal static class PlayerCommands
             double gridMain = totals.PerFrame(row.MainUnits);
             double gridWorker = totals.PerFrame(row.WorkerUnits);
 
-            table.Row(grid.DisplayName, Ms(gridMain), ShareOf(gridMain, frame), Ms(gridWorker), RankOf(everyGrid, row.TotalUnits));
+            table.Row(LagReport.NameOf(grid), Ms(gridMain), ShareOf(gridMain, frame), Ms(gridWorker), RankOf(everyGrid, row.TotalUnits));
         }
 
         if (mine.Count > MaxGridsShown)
@@ -228,9 +228,9 @@ internal static class PlayerCommands
             return "The server is busy, and a test would add to that. Try again when it's settled.";
 
         int seconds = Math.Min(Math.Max(s_settings.PlayerTestSeconds, 1), CaptureArgs.MaxSeconds);
-        string name = grid.DisplayName;
+        string name = LagReport.NameOf(grid);
 
-        CaptureStart started = Capture.TryStart(seconds, new CaptureFilter { GridId = grid.EntityId }, result => Report(context, name, result), label: "test", requester: player.DisplayName);
+        CaptureStart started = Capture.TryStart(seconds, new CaptureFilter { GridId = grid.EntityId }, result => Report(context, name, result), label: "test", requester: GameNames.Short(player.DisplayName));
 
         switch (started)
         {

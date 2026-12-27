@@ -16,7 +16,7 @@ using VRage.Game.ModAPI;
 using VRage.Plugins;
 using VRage.Utils;
 
-[assembly: AssemblyVersion("0.1.0.1")]
+[assembly: AssemblyVersion("1.0.0.1")]
 
 namespace SenX.Monitor.LiveProbe;
 

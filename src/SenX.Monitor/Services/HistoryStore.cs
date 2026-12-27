@@ -104,6 +104,12 @@ internal readonly record struct GroupIdentity(long Key, string? Name)
 /// </summary>
 public sealed record StoredPlayer(DateTime Time, string Name, string Faction, uint PingMs)
 {
+    /// <summary>Which player it is, whatever their name was then. Not there on a row kept before 1.0.0.1.</summary>
+    public long? IdentityId { get; init; }
+
+    /// <summary>Which faction they were in, whatever its tag was then. Not there on a row kept before 1.0.0.1.</summary>
+    public long? FactionId { get; init; }
+
     public uint SentBytesPerSecond { get; init; }
 
     public uint ReceivedBytesPerSecond { get; init; }
@@ -113,8 +119,12 @@ public sealed record StoredPlayer(DateTime Time, string Name, string Faction, ui
     public uint QueuedBytes { get; init; }
 }
 
-/// <summary>A faction at a moment, by name, so its line carries on across restarts.</summary>
-public sealed record StoredFaction(DateTime Time, string Name, uint Blocks, uint Pcu, uint Grids, uint OnlineMembers);
+/// <summary>A faction at a moment.</summary>
+public sealed record StoredFaction(DateTime Time, string Name, uint Blocks, uint Pcu, uint Grids, uint OnlineMembers)
+{
+    /// <summary>Which faction it is, whatever its tag was then. Not there on a row kept before 1.0.0.1.</summary>
+    public long? FactionId { get; init; }
+}
 
 /// <summary>A census pass, with the time worked out.</summary>
 public sealed record StoredCensus(DateTime Time, HistoryCensus Row);
@@ -828,6 +838,8 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
                 List<StoredPlayer> online = batch.Players.ConvertAll(player =>
                     new StoredPlayer(time, nameOf(HistoryDimension.Owners, player.IdentityId), nameOf(HistoryDimension.Factions, player.FactionId), player.PingMs)
                     {
+                        IdentityId = player.IdentityId,
+                        FactionId = player.FactionId,
                         SentBytesPerSecond = player.SentBytesPerSecond,
                         ReceivedBytesPerSecond = player.ReceivedBytesPerSecond,
                         RpcsPerSecond = player.RpcsPerSecond,
@@ -1173,7 +1185,10 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
 
         var names = new Names();
 
-        return ReadDays(server, "players", from, to, reader => ReadPlayer(reader, names), row => row.Time);
+        List<StoredPlayer> before = ReadDays(server, "players", from, to, reader => ReadPlayer(reader, names), row => row.Time);
+        List<StoredPlayer> rows = ReadDays(server, PlayersById, from, to, reader => ReadPlayerById(reader, names), row => row.Time);
+
+        return before.Count == 0 ? rows : InTimeOrder([.. WithIds(before, rows), .. rows], row => row.Time);
     }
 
     /// <summary>Each faction's size over time, a row per faction per minute.</summary>
@@ -1191,7 +1206,46 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
 
         var names = new Names();
 
-        return ReadDays(server, "factions", from, to, reader => ReadFaction(reader, names), row => row.Time);
+        List<StoredFaction> before = ReadDays(server, "factions", from, to, reader => ReadFaction(reader, names), row => row.Time);
+        List<StoredFaction> rows = ReadDays(server, FactionsById, from, to, reader => ReadFactionById(reader, names), row => row.Time);
+
+        if (before.Count == 0)
+            return rows;
+
+        Dictionary<string, long> ids = FirstIds(rows, row => row.Name, row => row.FactionId);
+
+        return InTimeOrder([.. before.Select(row => row with { FactionId = IdOf(ids, row.Name) }), .. rows], row => row.Time);
+    }
+
+    // Rows were kept by name alone before 1.0.0.1, in "players" and "factions", and those files are still read. Rows with
+    // ids go in files of their own, because a row of one kind can't be told from a row of the other in the same file.
+    private const string PlayersById = "playersbyid";
+    private const string FactionsById = "factionsbyid";
+
+    // An older row belongs to whoever had its name when ids were first kept, so nobody's line breaks at the update.
+    private static IEnumerable<StoredPlayer> WithIds(List<StoredPlayer> before, List<StoredPlayer> rows)
+    {
+        Dictionary<string, long> players = FirstIds(rows, row => row.Name, row => row.IdentityId);
+        Dictionary<string, long> factions = FirstIds(rows, row => row.Faction, row => row.FactionId);
+
+        return before.Select(row => row with { IdentityId = IdOf(players, row.Name), FactionId = IdOf(factions, row.Faction) });
+    }
+
+    private static long? IdOf(Dictionary<string, long> ids, string name) => ids.TryGetValue(name, out long id) ? id : null;
+
+    private static Dictionary<string, long> FirstIds<T>(List<T> rows, Func<T, string> nameOf, Func<T, long?> idOf)
+    {
+        var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+        var named = new HashSet<long>();
+
+        // Only the first name of each: a name it took later may have been someone else's before.
+        foreach (T row in rows)
+        {
+            if (idOf(row) is { } id && named.Add(id) && !ids.ContainsKey(nameOf(row)))
+                ids[nameOf(row)] = id;
+        }
+
+        return ids;
     }
 
     /// <summary>How the server's garbage collector is set up, once it has said.</summary>
@@ -1853,19 +1907,19 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         server.RecentPlayers.AddRange(rows);
         Trim(server.RecentPlayers, time - s_recent, row => row.Time);
 
-        Append(server, "players", FileName(time, DayFiles), rows, static (writer, stored) =>
+        Append(server, PlayersById, FileName(time, DayFiles), rows, static (writer, stored) =>
         {
             foreach (StoredPlayer row in stored)
                 WritePlayer(writer, row);
         });
 
         List<StoredFaction> factionRows = factions
-            .ConvertAll(row => new StoredFaction(time, nameOf(HistoryDimension.Factions, row.FactionId), row.Blocks, row.Pcu, row.Grids, row.OnlineMembers));
+            .ConvertAll(row => new StoredFaction(time, nameOf(HistoryDimension.Factions, row.FactionId), row.Blocks, row.Pcu, row.Grids, row.OnlineMembers) { FactionId = row.FactionId });
 
         server.RecentFactions.AddRange(factionRows);
         Trim(server.RecentFactions, time - s_recent, row => row.Time);
 
-        Append(server, "factions", FileName(time, DayFiles), factionRows, static (writer, stored) =>
+        Append(server, FactionsById, FileName(time, DayFiles), factionRows, static (writer, stored) =>
         {
             foreach (StoredFaction row in stored)
                 WriteFaction(writer, row);
@@ -2362,7 +2416,26 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         writer.Write(row.ReceivedBytesPerSecond);
         writer.Write(row.RpcsPerSecond);
         writer.Write(row.QueuedBytes);
+        WriteId(writer, row.IdentityId);
+        WriteId(writer, row.FactionId);
     }
+
+    // An id can be any number, so whether there is one is written too.
+    private static void WriteId(BinaryWriter writer, long? id)
+    {
+        writer.Write(id.HasValue);
+        writer.Write(id ?? 0L);
+    }
+
+    private static long? ReadId(BinaryReader reader)
+    {
+        bool known = reader.ReadBoolean();
+        long id = reader.ReadInt64();
+        return known ? id : null;
+    }
+
+    private static StoredPlayer ReadPlayerById(BinaryReader reader, Names names) =>
+        ReadPlayer(reader, names) with { IdentityId = ReadId(reader), FactionId = ReadId(reader) };
 
     private static StoredPlayer ReadPlayer(BinaryReader reader, Names names) => new(
         new DateTime(reader.ReadInt64(), DateTimeKind.Utc),
@@ -2384,7 +2457,11 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
         writer.Write(row.Pcu);
         writer.Write(row.Grids);
         writer.Write(row.OnlineMembers);
+        WriteId(writer, row.FactionId);
     }
+
+    private static StoredFaction ReadFactionById(BinaryReader reader, Names names) =>
+        ReadFaction(reader, names) with { FactionId = ReadId(reader) };
 
     private static StoredFaction ReadFaction(BinaryReader reader, Names names) => new(
         new DateTime(reader.ReadInt64(), DateTimeKind.Utc),
@@ -2677,6 +2754,8 @@ public sealed class HistoryStore(string directory, MonitorSettings settings, IMo
             Prune(server, "players", oldestDay);
             Prune(server, "markers", oldestDay);
             Prune(server, "factions", oldestDay);
+            Prune(server, PlayersById, oldestDay);
+            Prune(server, FactionsById, oldestDay);
         });
     }
 

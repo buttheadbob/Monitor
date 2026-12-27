@@ -37,7 +37,22 @@ public sealed class MonitorCollector(
     private DateTime _nextQuietPrune;
     private DateTime _nextFaultLog;
     private readonly ConcurrentDictionary<string, DateTime> _watched = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string Server, HistoryDimension Kind, long Key), string> _names = new();
+
+    // Each name, when the server was last asked for it, and whether a restart since means it has to be asked again.
+    private readonly ConcurrentDictionary<(string Server, HistoryDimension Kind, long Key), KnownName> _names = new();
+
+    private readonly record struct KnownName(string Name, DateTime Asked, bool AskAgain = false);
+
+    // The server goes on working on a request this side has given up on, for up to 30 seconds. Asking again before that would
+    // only pile more on it, and it answers just a few at a time, for all of its plugins.
+    private static readonly TimeSpan s_afterNoNames = TimeSpan.FromSeconds(30);
+
+    private readonly ConcurrentDictionary<string, DateTime> _notBefore = new(StringComparer.Ordinal);
+
+    // A name that can change is asked for again and again while history mentions it. One the server hasn't been asked for
+    // in this long, while it was asked for others, is forgotten, so names don't pile up.
+    private static readonly TimeSpan s_namesLast = TimeSpan.FromDays(1);
+
     private readonly ConcurrentDictionary<string, string> _problems = new(StringComparer.Ordinal);
 
     // A healthy server's figures are never older than this, as it's pulled every 30 seconds.
@@ -100,7 +115,13 @@ public sealed class MonitorCollector(
 
     /// <summary>The name of something in history, once it's known.</summary>
     public string? NameOf(string serverId, HistoryDimension kind, long key) =>
-        _names.GetValueOrDefault((serverId, kind, key));
+        _names.TryGetValue((serverId, kind, key), out KnownName known) ? known.Name : null;
+
+    /// <summary>
+    /// How old a name gets before the server is asked for it again, because grids, players, factions and scripts can be
+    /// renamed. A test shortens it.
+    /// </summary>
+    internal TimeSpan AskNamesAgainAfter { get; set; } = TimeSpan.FromMinutes(5);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -196,7 +217,12 @@ public sealed class MonitorCollector(
         {
             incidents.Forget(removed);
             _figuresFrom.TryRemove(removed, out _);
+            _notBefore.TryRemove(removed, out _);
+            runs.Forget(removed);
+            ForgetNames(removed);
         }
+
+        ForgetOldNames(s_namesLast);
 
         // After that, because a server it removed has nothing left to prune.
         foreach (KnownServer server in store.KnownServers())
@@ -214,8 +240,11 @@ public sealed class MonitorCollector(
         }
     }
 
-    private bool Due(string serverId, DateTime now)
+    internal bool Due(string serverId, DateTime now)
     {
+        if (_notBefore.TryGetValue(serverId, out DateTime notBefore) && now < notBefore)
+            return false;
+
         bool watched = _watched.TryGetValue(serverId, out DateTime seen) && now - seen < s_watching;
         if (!watched && now < _nextPull.GetValueOrDefault(serverId))
             return false;
@@ -371,25 +400,67 @@ public sealed class MonitorCollector(
         _startsNoted[server.HistoryId] = startedUtcTicks;
     }
 
+    // These keep their ids through a restart, and can be renamed. Any other key means something only to its own process, and
+    // its name never changes there.
+    private static bool CanBeRenamed(HistoryDimension kind) =>
+        kind is HistoryDimension.Grids or HistoryDimension.Owners or HistoryDimension.Factions or HistoryDimension.Scripts;
+
+    // After a restart. A name that may have changed meanwhile is asked for again the next time history mentions it, and is
+    // kept until then.
     private void ForgetProcessKeys(string serverId)
+    {
+        foreach (KeyValuePair<(string Server, HistoryDimension Kind, long Key), KnownName> known in _names)
+        {
+            if (known.Key.Server != serverId)
+                continue;
+
+            if (CanBeRenamed(known.Key.Kind))
+                _names[known.Key] = known.Value with { AskAgain = true };
+            else
+                _names.TryRemove(known.Key, out _);
+        }
+    }
+
+    private void ForgetNames(string serverId)
     {
         foreach ((string Server, HistoryDimension Kind, long Key) key in _names.Keys)
         {
-            bool stable = key.Kind is HistoryDimension.Grids or HistoryDimension.Owners or HistoryDimension.Factions or HistoryDimension.Scripts;
-            if (key.Server == serverId && !stable)
+            if (key.Server == serverId)
                 _names.TryRemove(key, out _);
+        }
+    }
+
+    // Measured from the last time each server was asked for any name, so a server that's away keeps its names.
+    internal void ForgetOldNames(TimeSpan after)
+    {
+        var lastAsked = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        foreach (KeyValuePair<(string Server, HistoryDimension Kind, long Key), KnownName> known in _names)
+        {
+            if (!lastAsked.TryGetValue(known.Key.Server, out DateTime last) || known.Value.Asked > last)
+                lastAsked[known.Key.Server] = known.Value.Asked;
+        }
+
+        foreach (KeyValuePair<(string Server, HistoryDimension Kind, long Key), KnownName> known in _names)
+        {
+            if (CanBeRenamed(known.Key.Kind) && lastAsked.TryGetValue(known.Key.Server, out DateTime last) && last - known.Value.Asked > after)
+                _names.TryRemove(known.Key, out _);
         }
     }
 
     private async Task ResolveNamesAsync(MonitorServer server, HistoryBatch batch, CancellationToken cancellationToken)
     {
         string history = server.HistoryId;
+        DateTime now = DateTime.UtcNow;
         var missing = new Dictionary<(HistoryDimension Kind, long Key), IdentityQuery>();
+        var old = new Dictionary<(HistoryDimension Kind, long Key), IdentityQuery>();
 
         void Need(HistoryDimension kind, long key, long representative)
         {
-            if (!_names.ContainsKey((history, kind, key)))
+            if (!_names.TryGetValue((history, kind, key), out KnownName known))
                 missing[(kind, key)] = new IdentityQuery { Kind = kind, Key = key, Representative = representative };
+            else if (CanBeRenamed(kind) && (known.AskAgain || now - known.Asked >= AskNamesAgainAfter))
+                old[(kind, key)] = new IdentityQuery { Kind = kind, Key = key, Representative = representative };
         }
 
         // Thread jumps aren't asked about. They cover every object, and the server answers on its game thread, so
@@ -416,15 +487,77 @@ public sealed class MonitorCollector(
         foreach (HistoryFaction faction in batch.Factions)
             Need(HistoryDimension.Factions, faction.FactionId, 0L);
 
-        foreach (IdentityQuery[] queries in missing.Values.Chunk(MonitorProtocol.MaxIdentityQueries))
+        await AskNamesAsync(server, missing.Values, now, cancellationToken).ConfigureAwait(false);
+
+        if (old.Count == 0)
+            return;
+
+        // Marked before asking, so a server that can't answer is asked again after the usual wait, not at every pull.
+        foreach ((HistoryDimension kind, long key) in old.Keys)
         {
-            IdentityResponse response = await servers.LookUpAsync(server.Id, new IdentityRequest { Queries = [.. queries] }, cancellationToken).ConfigureAwait(false);
+            if (_names.TryGetValue((history, kind, key), out KnownName known))
+                _names[(history, kind, key)] = known with { Asked = now, AskAgain = false };
+        }
+
+        try
+        {
+            await AskNamesAsync(server, old.Values, now, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // These all have a name already, so history is stored under it and nothing is lost.
+            if (logger.IsEnabled(MonitorLogLevel.Debug))
+                logger.LogDebug(exception, "Monitor could not check for new names on {Server}.", server.Name);
+        }
+    }
+
+    private async Task AskNamesAsync(MonitorServer server, IEnumerable<IdentityQuery> wanted, DateTime now, CancellationToken cancellationToken)
+    {
+        string history = server.HistoryId;
+
+        foreach (IdentityQuery[] queries in wanted.Chunk(MonitorProtocol.MaxIdentityQueries))
+        {
+            IdentityResponse response;
+
+            try
+            {
+                response = await servers.LookUpAsync(server.Id, new IdentityRequest { Queries = [.. queries] }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is TimeoutException or InvalidOperationException)
+            {
+                _notBefore[history] = DateTime.UtcNow + s_afterNoNames;
+                throw;
+            }
 
             foreach (IdentityAnswer answer in response.Answers)
             {
+                // Something removed since has no name any more, and the one it had says more. That goes for one its owner
+                // named just like that too, because nothing tells the two apart.
+                if (_names.TryGetValue((history, answer.Kind, answer.Key), out KnownName had) && IsPlaceholder(answer, had.Name))
+                {
+                    _names[(history, answer.Kind, answer.Key)] = had with { Asked = now };
+                    continue;
+                }
+
                 // A block type's name goes without the game's prefix, worked out once here, so every row of that type shares the one string.
-                _names[(history, answer.Kind, answer.Key)] = answer.Kind == HistoryDimension.BlockCounts && answer.Name is { } typeName ? BlockTypeNames.Plain(typeName) : answer.Name;
+                string name = answer.Kind == HistoryDimension.BlockCounts && answer.Name is { } typeName ? BlockTypeNames.Plain(typeName) : answer.Name;
+                _names[(history, answer.Kind, answer.Key)] = new KnownName(CanBeRenamed(answer.Kind) ? GameNames.Short(name) : name, now);
             }
         }
+    }
+
+    // What a server answers for something it can't find any more. The words are LagReport.NameFor's, in the worker.
+    internal static bool IsPlaceholder(IdentityAnswer answer, string had)
+    {
+        string id = answer.Key.ToString(CultureInfo.InvariantCulture);
+
+        return answer.Kind switch
+        {
+            HistoryDimension.Grids => answer.Name == "(removed grid " + id + ")" || answer.Name == had + " (removed)",
+            HistoryDimension.Owners => answer.Name == "(identity " + id + ")",
+            HistoryDimension.Factions => answer.Name == "(faction " + id + ")",
+            HistoryDimension.Scripts => answer.Name == "(removed programmable block)",
+            _ => false,
+        };
     }
 }

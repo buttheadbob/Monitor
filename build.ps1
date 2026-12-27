@@ -10,7 +10,7 @@
 #
 # The Torch build is a WPF build for .NET Framework 4.8, so it builds on Windows only. It finds Torch through
 # TorchBinaries or TorchDir (Setup.ps1). Magnetar finds the Dedicated Server and PluginSdk.dll as
-# docs/wiki/Build-from-source.md says. The Quasar plugin is built by tools/Package-Local.ps1, which needs Quasar's app
+# the wiki's Build from source page says. The Quasar plugin is built by tools/Package-Local.ps1, which needs Quasar's app
 # folder.
 param(
     [string]$Target = 'all',

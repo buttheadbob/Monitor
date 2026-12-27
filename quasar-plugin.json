@@ -1,7 +1,7 @@
 {
   "id": "senx.monitor",
   "displayName": "Monitor",
-  "version": "0.1.0.1",
+  "version": "1.0.0.1",
   "entryAssembly": "SenX.Monitor.Quasar.dll",
   "browserAssembly": "SenX.Monitor.Browser.dll",
   "entryType": "SenX.Monitor.Quasar.MonitorQuasarPlugin",

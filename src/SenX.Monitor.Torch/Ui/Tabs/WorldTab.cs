@@ -118,9 +118,8 @@ public sealed class WorldTab : MonitorTab
         _blocksByFaction.Show(Slices(world, faction => faction.Blocks));
         _membersByFaction.Show(Slices(world, faction => faction.OnlineMembers));
 
-        // Both lists get their names from the same lookup, so a name is enough to match them.
-        HashSet<string> online = world.Players.Select(player => NameFor(HistoryDimension.Owners, player.IdentityId)).ToHashSet(StringComparer.Ordinal);
-        List<StoredGroup> offline = Services.Store.LatestGroups(ServerId, HistoryDimension.Owners).Where(owner => !online.Contains(owner.Name)).ToList();
+        HashSet<long> online = world.Players.Select(player => player.IdentityId).ToHashSet();
+        List<StoredGroup> offline = Services.Store.LatestGroups(ServerId, HistoryDimension.Owners).Where(owner => !online.Contains(owner.Key)).ToList();
 
         _offlineSection.Visibility = Look.VisibleIf(offline.Count > 0);
         _offline.Show(offline);

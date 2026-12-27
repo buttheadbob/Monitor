@@ -228,9 +228,9 @@ internal static class ClusterReport
 
             view.Grids.Add(new GridView
             {
-                Name = grid.DisplayName,
-                Owner = owner == 0L ? "Nobody" : MySession.Static?.Players?.TryGetIdentity(owner)?.DisplayName ?? "Unknown",
-                Faction = MySession.Static?.Factions?.TryGetPlayerFaction(owner)?.Tag ?? "<no faction>",
+                Name = LagReport.NameOf(grid),
+                Owner = owner == 0L ? "Nobody" : GameNames.Short(MySession.Static?.Players?.TryGetIdentity(owner)?.DisplayName ?? "Unknown"),
+                Faction = LagReport.FactionOfOwner(owner),
                 Position = position,
                 PerFrame = timed ? result.PerFrame(row.TotalUnits) : 0d,
                 Id = grid.EntityId,

@@ -177,6 +177,18 @@ public sealed class BrowserHistoryTests : IDisposable
     }
 
     [Fact]
+    public void Someone_online_does_not_hide_an_offline_player_of_the_same_name()
+    {
+        var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };
+        batch.Players.Add(new HistoryPlayer { IdentityId = 1L, FactionId = 5L });
+        batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Owners, Key = 1L, MainUnits = 10_000U });
+        batch.Groups.Add(new HistoryGroup { Dimension = HistoryDimension.Owners, Key = 2L, MainUnits = 20_000U });
+        _store.Add(Server, batch, (_, _) => "Same");
+
+        Assert.Single(_reads.World(new RangeRequest(Server, 5))!.Offline);
+    }
+
+    [Fact]
     public void The_network_and_world_tabs_get_players_and_factions()
     {
         var batch = new HistoryBatch { StartedUtcTicks = _started.Ticks, HasDetail = true };
